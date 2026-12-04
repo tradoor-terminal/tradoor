@@ -1,7 +1,7 @@
 /**
  * Training, over the workspace: paper trading on Binance's BTC, ETH and SOL
  * perpetuals at their live prices (see ./model and bins/server/src/training.rs).
- * The one-minute chart, with indicators and drawings as anywhere, and the
+ * The chart — one minute, or longer to read the trend — with indicators and drawings as anywhere, and the
  * account's trades drawn on it; the order ticket beside it — market or limit,
  * long or short, the coin's leverage, a take profit and stop loss — and under
  * it the positions with what they make now, the resting orders, the trades
@@ -24,7 +24,8 @@ import type { ChartPanel } from '../panels/ChartPanel';
 import { domTrade } from '../panels/DomTrade';
 import { DEFAULT_STUDIES, type ChartPanelState, type DomPanelState } from '../workspace/model';
 import { readStyles } from '../lib/study-style';
-import { detached, holdDetached, setPanelMarket } from '../workspace/store';
+import { detached, holdDetached, setPanelMarket, setPanelTimeframe } from '../workspace/store';
+import { tfLabel, tfMs } from '../lib/timeframes';
 import {
   asJournal,
   candleOf,
@@ -68,6 +69,8 @@ const DECIMALS: Record<string, number> = { BTCUSDT: 1, ETHUSDT: 2, SOLUSDT: 3 };
 const SIZE_STEPS = [0.1, 0.25, 0.5, 1];
 
 type Tab = 'positions' | 'orders' | 'history' | 'stats';
+/** The timeframes the training chart offers: the minute to trade on, and the longer ones to read the trend on. */
+const TRAINING_TIMEFRAMES = ['1m', '5m', '15m', '1h', '4h', '1d'];
 
 function startPanel(): ChartPanelState {
   const saved = (readJson(PANEL_KEY) ?? {}) as Partial<ChartPanelState>;
@@ -77,7 +80,7 @@ function startPanel(): ChartPanelState {
     type: 'chart',
     link: null,
     market,
-    timeframe: '1m',
+    timeframe: TRAINING_TIMEFRAMES.find((t) => t === saved.timeframe) ?? '1m',
     studies: typeof saved.studies === 'string' ? saved.studies : DEFAULT_STUDIES,
     hidden: typeof saved.hidden === 'string' ? saved.hidden : '',
     removed: typeof saved.removed === 'string' ? saved.removed : '',
@@ -135,7 +138,7 @@ export function Training(props: { chart: typeof ChartPanel }) {
   const panel = () => detached[TRAINING_CHART]!;
   createEffect(() => {
     const p = panel();
-    writePref(PANEL_KEY, JSON.stringify({ market: p.market, studies: p.studies, hidden: p.hidden, removed: p.removed, studyStyles: p.studyStyles, log: p.log, paneWeights: p.paneWeights, legendShut: p.legendShut }));
+    writePref(PANEL_KEY, JSON.stringify({ market: p.market, timeframe: p.timeframe, studies: p.studies, hidden: p.hidden, removed: p.removed, studyStyles: p.studyStyles, log: p.log, paneWeights: p.paneWeights, legendShut: p.legendShut }));
   });
   const symbol = () => symbolOfMarket(panel().market);
   const decimals = (s: string) => DECIMALS[s] ?? 2;
@@ -256,7 +259,13 @@ export function Training(props: { chart: typeof ChartPanel }) {
       </For>
       <span class="dim tr-venue">{tl('Binance perp')}</span>
       <span class="sep" />
-      <span class="tb num on">{tl('1m')}</span>
+      <For each={TRAINING_TIMEFRAMES}>
+        {(t) => (
+          <button class="tb num" classList={{ on: panel().timeframe === t }} onClick={() => setPanelTimeframe(TRAINING_CHART, t)}>
+            {tfLabel(t)}
+          </button>
+        )}
+      </For>
       <span class="sep" />
       <button class="tb tr-dom-toggle" classList={{ on: domShown() }} data-tip="The order book beside the chart: click a bid or an ask to rest an order there" onClick={() => setDomShown((v) => !v)}>
         DOM
@@ -269,12 +278,13 @@ export function Training(props: { chart: typeof ChartPanel }) {
   // minute its right edge reaches — not with every second's read of the account,
   // each of which would send the chart the whole list again.
   const minute = createMemo(() => Math.floor(now() / 60_000) * 60_000);
-  const overlay = createMemo(() => shapes(state(), runTrades(), symbol(), minute()), [], { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+  const step = () => tfMs(panel().timeframe);
+  const overlay = createMemo(() => shapes(state(), runTrades(), symbol(), minute(), step()), [], { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
   /** The details over a marked candle: the trades entered or closed there, and the position opened there. */
   const hover = (time: number) => {
-    const candle = candleOf(time);
-    const list = marked(runTrades(), symbol(), candle);
-    const open = state()?.positions.find((p) => p.symbol === symbol() && Math.abs(candleOf(p.openedAt) - candle) <= 60_000);
+    const candle = candleOf(time, step());
+    const list = marked(runTrades(), symbol(), candle, step());
+    const open = state()?.positions.find((p) => p.symbol === symbol() && Math.abs(candleOf(p.openedAt, step()) - candle) <= step());
     if (list.length === 0 && !open) return null;
     const d = decimals(symbol());
     return (

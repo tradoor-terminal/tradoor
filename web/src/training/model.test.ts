@@ -110,3 +110,11 @@ Deno.test('the details come up on the candles a trade was entered and closed on'
   assertEquals(marked([t], 'BTCUSDT', 600_000).length, 1);
   assertEquals(marked([t], 'ETHUSDT', 120_000).length, 0);
 });
+
+Deno.test('on a longer timeframe, the marks sit on its candles', () => {
+  const t = closed({ openedAt: 125_000, closedAt: 605_000 });
+  const out = shapes(null, [t], 'BTCUSDT', 0, 300_000);
+  assertEquals(out[0]!.points.map((p) => p.time), [0, 600_000], 'five-minute candles');
+  assertEquals(marked([t], 'BTCUSDT', 0, 300_000).length, 1);
+  assertEquals(marked([t], 'BTCUSDT', 1_200_000, 300_000).length, 0);
+});

@@ -226,8 +226,8 @@ export interface Shape {
 }
 
 const BOX: Style = { profitLine: '#d1d4dc', stopLine: '#f2364566', profitFill: '#d1d4dc1a', stopFill: '#f236451a', riskUnit: 'cash', lot: 1, compact: true };
-/** How far an open position's box runs past now. */
-const AHEAD = 20 * 60_000;
+/** How far an open position's box runs past now, in candles. */
+const AHEAD = 20;
 
 /** A position box needs a stop on one side of the entry and a target on the other: what it has, or, missing one, the other mirrored. */
 function levels(side: Side, entry: number, stop: number | null, target: number | null): { stop: number; target: number } | null {
@@ -254,8 +254,8 @@ function box(side: Side, from: number, to: number, entry: number, stop: number, 
 }
 
 const MINUTE = 60_000;
-/** The one-minute candle a moment falls in. */
-export const candleOf = (ms: number): number => Math.floor(ms / MINUTE) * MINUTE;
+/** The candle, one minute long unless `step` says otherwise, a moment falls in. */
+export const candleOf = (ms: number, step = MINUTE): number => Math.floor(ms / step) * step;
 const BULL = '#089981';
 const BEAR = '#f23645';
 
@@ -276,12 +276,12 @@ const glyph = (time: number, price: number, text: string, color: string, size: n
  * the open position as a box running on, its stop the stop loss or else the
  * liquidation price; and each resting order as a line.
  */
-export function shapes(s: State | null, trades: readonly ClosedTrade[], symbol: string, now: number): Shape[] {
+export function shapes(s: State | null, trades: readonly ClosedTrade[], symbol: string, now: number, step = MINUTE): Shape[] {
   const out: Shape[] = [];
   for (const t of trades.filter((x) => x.symbol === symbol).slice(0, 60)) {
     const tone = t.net >= 0 ? BULL : BEAR;
-    const entered = candleOf(t.openedAt);
-    const closed = candleOf(t.closedAt);
+    const entered = candleOf(t.openedAt, step);
+    const closed = candleOf(t.closedAt, step);
     out.push({ kind: 'trendline', points: [{ time: entered, price: t.entry }, { time: closed, price: t.exit }], label: null, style: { color: `${tone}cc`, width: 1, dash: 'dashed' } });
     out.push(glyph(entered, t.entry, t.side === 'long' ? '▲' : '▼', t.side === 'long' ? BULL : BEAR, 14));
     out.push(glyph(closed, t.exit, '●', tone, 10));
@@ -289,18 +289,18 @@ export function shapes(s: State | null, trades: readonly ClosedTrade[], symbol: 
   const p = s?.positions.find((x) => x.symbol === symbol);
   if (p) {
     const at = levels(p.side, p.entry, p.sl ?? p.liquidation, p.tp);
-    if (at) out.push(box(p.side, p.openedAt, now + AHEAD, p.entry, at.stop, at.target, p.qty));
+    if (at) out.push(box(p.side, p.openedAt, now + AHEAD * step, p.entry, at.stop, at.target, p.qty));
   }
   for (const o of s?.orders.filter((x) => x.symbol === symbol) ?? []) {
     const label = `${o.side === 'buy' ? 'Buy' : 'Sell'} limit ${Number(o.qty.toPrecision(4))}`;
-    out.push({ kind: 'trendline', points: [{ time: o.createdAt, price: o.price }, { time: now + AHEAD, price: o.price }], label, style: { color: '#ffc247', width: 1, dash: 'dashed', textColor: '#ffc247', priceLabels: true } });
+    out.push({ kind: 'trendline', points: [{ time: o.createdAt, price: o.price }, { time: now + AHEAD * step, price: o.price }], label, style: { color: '#ffc247', width: 1, dash: 'dashed', textColor: '#ffc247', priceLabels: true } });
   }
   return out;
 }
 
 /** The trades marked on or beside `candle` — entered or closed there — for the details over it. */
-export function marked(trades: readonly ClosedTrade[], symbol: string, candle: number): ClosedTrade[] {
-  const near = (ms: number) => Math.abs(candleOf(ms) - candle) <= MINUTE;
+export function marked(trades: readonly ClosedTrade[], symbol: string, candle: number, step = MINUTE): ClosedTrade[] {
+  const near = (ms: number) => Math.abs(candleOf(ms, step) - candle) <= step;
   return trades.filter((t) => t.symbol === symbol && (near(t.openedAt) || near(t.closedAt))).slice(0, 3);
 }
 
