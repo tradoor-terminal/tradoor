@@ -12,7 +12,7 @@
 //! time, downloaded beside the data, checked against its checksum, added up,
 //! deleted, and marked read so a restart carries on. Bitget's markets are read
 //! the same way from its files of every trade, a day at a time (days of UTC+8,
-//! cut into parts of 100,000 trades; kept since 2024-05). An archived hour stands
+//! cut into parts of 100,000 trades; kept since 2024-04-20). An archived hour stands
 //! over one added up from recorded minutes: the archive misses no trade, and a
 //! recorder that restarted did.
 
@@ -144,7 +144,8 @@ pub fn start(pool: deadpool_postgres::Pool, doh: &Arc<Doh>, data_dir: PathBuf, h
     Ok(())
 }
 
-/// Bitget's files of every trade: `{SPBL|UMCBL}/{SYMBOL}/{YYYYMMDD}_{NNN}.zip`.
+/// Bitget's files of every trade: `{SPBL|UMCBL}/{SYMBOL}/{YYYYMMDD}_{NNN}.zip`,
+/// from 2026-08-18 `.../{SYMBOL}_{YYYYMMDD}_{NNN}.zip`; a day is out some days after.
 const BITGET_TRADES: &str = "https://img.bitgetimg.com/online/trades";
 
 /// `binance-perp:BTCUSDT@2026-01-01`: a recorded market on Binance or Bitget, and its first day.
@@ -303,7 +304,8 @@ fn bitget_url(market: &str, period: Period, part: u32) -> Option<String> {
         _ => return None,
     };
     let Period::Day(y, mo, d) = period else { return None };
-    Some(format!("{BITGET_TRADES}/{kind}/{}/{y}{mo:02}{d:02}_{part:03}.zip", m.symbol))
+    let named = if (y, mo, d) >= (2026, 8, 18) { format!("{}_", m.symbol) } else { String::new() };
+    Some(format!("{BITGET_TRADES}/{kind}/{}/{named}{y}{mo:02}{d:02}_{part:03}.zip", m.symbol))
 }
 
 /// Every period of a market not read yet, one at a time, the oldest first.
@@ -790,6 +792,11 @@ mod tests {
         assert_eq!(
             bitget_url("bitget-perp:BTCUSDT", Period::Day(2024, 12, 1), 2).as_deref(),
             Some("https://img.bitgetimg.com/online/trades/UMCBL/BTCUSDT/20241201_002.zip")
+        );
+        assert_eq!(
+            bitget_url("bitget-spot:ETHUSDT", Period::Day(2026, 12, 8), 20).as_deref(),
+            Some("https://img.bitgetimg.com/online/trades/SPBL/ETHUSDT/ETHUSDT_20261208_020.zip"),
+            "the name it gives from 2026-08-18"
         );
         let now = day_ms("2026-03-04").unwrap() + 10 * HOUR;
         let names: Vec<String> = bitget_days(day_ms("2026-02-27").unwrap(), now).iter().map(|p| p.name()).collect();
