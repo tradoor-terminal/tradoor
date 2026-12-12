@@ -304,7 +304,7 @@ fn every(state: &AppState) -> Response {
 
 /// `GET /api/admin/promos`: every card in its turn, with its counts.
 pub async fn admin_list(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Some(answer) = refused(&state, &headers) {
+    if let Some(answer) = refused(&state, &headers).await {
         return answer;
     }
     every(&state)
@@ -312,7 +312,7 @@ pub async fn admin_list(State(state): State<AppState>, headers: HeaderMap) -> Re
 
 /// `POST /api/admin/promos`: a new card, without a picture yet.
 pub async fn create(State(state): State<AppState>, headers: HeaderMap, Json(draft): Json<Draft>) -> Response {
-    if let Some(answer) = refused(&state, &headers) {
+    if let Some(answer) = refused(&state, &headers).await {
         return answer;
     }
     let c = match checked(&draft) {
@@ -340,7 +340,7 @@ pub async fn create(State(state): State<AppState>, headers: HeaderMap, Json(draf
 
 /// `PUT /api/admin/promos/{id}`: a card's words, link, dates or switch changed.
 pub async fn update(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<i64>, Json(draft): Json<Draft>) -> Response {
-    if let Some(answer) = refused(&state, &headers) {
+    if let Some(answer) = refused(&state, &headers).await {
         return answer;
     }
     let c = match checked(&draft) {
@@ -364,7 +364,7 @@ pub async fn update(State(state): State<AppState>, headers: HeaderMap, Path(id):
 
 /// `PUT /api/admin/promos/{id}/image`: the card's picture, the bytes as the body.
 pub async fn upload(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<i64>, body: Bytes) -> Response {
-    if let Some(answer) = refused(&state, &headers) {
+    if let Some(answer) = refused(&state, &headers).await {
         return answer;
     }
     if body.len() > MAX_IMAGE {
@@ -397,7 +397,7 @@ pub struct Order {
 /// `PUT /api/admin/promos/order`: the cards' turn, first shown first. Cards
 /// left out keep their order after the ones named.
 pub async fn reorder(State(state): State<AppState>, headers: HeaderMap, Json(order): Json<Order>) -> Response {
-    if let Some(answer) = refused(&state, &headers) {
+    if let Some(answer) = refused(&state, &headers).await {
         return answer;
     }
     let cards = state.promos.cards();
@@ -436,7 +436,7 @@ fn in_turn(now: &[i64], wanted: &[i64]) -> Vec<i64> {
 
 /// `DELETE /api/admin/promos/{id}`: the card gone, counts and all.
 pub async fn delete(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<i64>) -> Response {
-    if let Some(answer) = refused(&state, &headers) {
+    if let Some(answer) = refused(&state, &headers).await {
         return answer;
     }
     let gone = async { anyhow::Ok(state.pool.get().await?.execute("DELETE FROM promo WHERE id = $1", &[&id]).await?) };

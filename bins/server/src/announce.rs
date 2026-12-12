@@ -150,7 +150,7 @@ pub async fn current(State(state): State<AppState>) -> Response {
 
 /// `GET /api/admin/announcement`: the one up, and the last few, for the status page.
 pub async fn read(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Some(answer) = refused(&state, &headers) {
+    if let Some(answer) = refused(&state, &headers).await {
         return answer;
     }
     let past = async {
@@ -163,7 +163,7 @@ pub async fn read(State(state): State<AppState>, headers: HeaderMap) -> Response
 
 /// `PUT /api/admin/announcement`: a new one up, in place of the last.
 pub async fn publish(State(state): State<AppState>, headers: HeaderMap, Json(draft): Json<Draft>) -> Response {
-    if let Some(answer) = refused(&state, &headers) {
+    if let Some(answer) = refused(&state, &headers).await {
         return answer;
     }
     let Checked { title, body, link, tone, place, image, days } = match checked(&draft) {
@@ -191,7 +191,7 @@ pub async fn publish(State(state): State<AppState>, headers: HeaderMap, Json(dra
 
 /// `DELETE /api/admin/announcement`: none up.
 pub async fn take_down(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Some(answer) = refused(&state, &headers) {
+    if let Some(answer) = refused(&state, &headers).await {
         return answer;
     }
     let ended = async { anyhow::Ok(state.announcements.pool.get().await?.execute("UPDATE announcement SET ended_at = $1 WHERE ended_at IS NULL", &[&now_ms()]).await?) };

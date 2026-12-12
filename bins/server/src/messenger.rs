@@ -681,7 +681,7 @@ pub async fn send(State(state): State<AppState>, headers: HeaderMap, Json(draft)
 /// `GET /api/admin/messenger`: the recent messages for the moderator, the newest
 /// first, each with the start of its sender's id to tell senders apart.
 pub async fn moderate_list(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Some(answer) = refused(&state, &headers) {
+    if let Some(answer) = refused(&state, &headers).await {
         return answer;
     }
     let room = state.messenger.room();
@@ -726,7 +726,7 @@ pub struct Mode {
 
 /// `POST /api/admin/messenger-mode`: the brake on or off — only accounts with a username write — kept across restarts.
 pub async fn moderate_mode(State(state): State<AppState>, headers: HeaderMap, Json(m): Json<Mode>) -> Response {
-    if let Some(answer) = refused(&state, &headers) {
+    if let Some(answer) = refused(&state, &headers).await {
         return answer;
     }
     let value = if m.accounts_only { "true" } else { "false" };
@@ -759,7 +759,7 @@ pub struct Action {
 /// `POST /api/admin/messenger/{id}`: a message taken down, or all its sender's,
 /// and its sender muted for so many hours.
 pub async fn moderate(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<i64>, Json(a): Json<Action>) -> Response {
-    if let Some(answer) = refused(&state, &headers) {
+    if let Some(answer) = refused(&state, &headers).await {
         return answer;
     }
     let found = {

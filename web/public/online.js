@@ -1,6 +1,9 @@
 // The owner's status page: reads /api/admin/status with the admin key every
 // fifteen seconds while shown. The key stays in this tab (sessionStorage) and
 // goes only in the Authorization header. Everything is written as text.
+// Two locks: the server first wants this browser's tradoor session to be the
+// admin account's (signed in with Telegram), and only then the key. The key's
+// form is not even shown to another account.
 'use strict';
 (() => {
   const STORE = 'tradoor-admin-key';
@@ -22,6 +25,19 @@
   };
   let key = stored();
   let timer = 0;
+  /** This browser's tradoor session, kept by the app on this origin once signed in. */
+  const session = () => {
+    try {
+      const s = localStorage.getItem('tradoor:session') ?? '';
+      return /^[0-9a-f]{64}$/.test(s) ? s : '';
+    } catch {
+      return '';
+    }
+  };
+  /** The headers every admin request carries: the session, and the key once given. */
+  const auth = () => ({ ...(session() ? { 'x-tradoor-session': session() } : {}), ...(key ? { authorization: `Bearer ${key}` } : {}) });
+  /** Whether the server knows this browser as the admin account: null when it could not say. */
+  let admitted = false;
 
   const remember = (value) => {
     key = value;
@@ -45,8 +61,33 @@
     $('gate').hidden = false;
     $('view').hidden = true;
     $('lock').hidden = true;
+    $('form').hidden = !admitted;
     set('gate-note', note, bad ? 'bad' : '');
-    $('key').focus();
+    if (admitted) $('key').focus();
+  }
+
+  /** Not the admin account: no key form, and the key this tab held let go. */
+  function refused(note) {
+    admitted = false;
+    remember('');
+    $('key').value = '';
+    locked(note, true);
+  }
+
+  /** The first lock: is this browser signed in as the admin account? */
+  async function gate() {
+    if (!session()) return refused('Sign in to tradoor with the admin Telegram account in this browser, then reload this page.');
+    let res;
+    try {
+      res = await fetch('/api/admin/gate', { headers: auth(), cache: 'no-store' });
+    } catch {
+      res = null;
+    }
+    if (res?.status === 404) return refused('The status page is off on this server: set TRADOOR_ADMIN_KEY and restart it.');
+    if (res?.status === 429) return refused('Too many refused requests from here: wait a minute.');
+    if (!res?.ok) return refused(res ? 'This account is not the admin\'s. Sign in with the admin Telegram account, then reload.' : 'No answer from the server.');
+    admitted = true;
+    return true;
   }
 
   function show(s) {
@@ -211,7 +252,7 @@
   let kind = 'private';
   let scriptsRead = 0;
   let scriptsAsked = 0;
-  const admin = (path, init = {}) => fetch(path, { ...init, cache: 'no-store', headers: { authorization: `Bearer ${key}`, ...(init.body ? { 'content-type': 'application/json' } : {}) } });
+  const admin = (path, init = {}) => fetch(path, { ...init, cache: 'no-store', headers: { ...auth(), ...(init.body ? { 'content-type': 'application/json' } : {}) } });
   const el = (tag, cls, text) => {
     const e = document.createElement(tag);
     if (cls) e.className = cls;
@@ -713,7 +754,7 @@
     const id = await save(editing, body);
     if (!id) return;
     if (file) {
-      const r = await fetch(`/api/admin/promos/${id}/image`, { method: 'PUT', cache: 'no-store', headers: { authorization: `Bearer ${key}`, 'content-type': file.type || 'application/octet-stream' }, body: file }).catch(() => null);
+      const r = await fetch(`/api/admin/promos/${id}/image`, { method: 'PUT', cache: 'no-store', headers: { ...auth(), 'content-type': file.type || 'application/octet-stream' }, body: file }).catch(() => null);
       if (!r?.ok) {
         set('pr-note', `Saved, but the picture was not: ${await why(r)}.`, 'bad');
         return void sponsors();
@@ -766,13 +807,16 @@
 
   async function read() {
     clearTimeout(timer);
-    if (!key) return locked('Kept in this tab only, until it is closed.');
+    if (!admitted && !(await gate())) return;
+    if (!key) return locked('Admin account confirmed. The key is kept in this tab only, until it is closed.');
     let res;
     try {
-      res = await fetch('/api/admin/status', { headers: { authorization: `Bearer ${key}` }, cache: 'no-store' });
+      res = await fetch('/api/admin/status', { headers: auth(), cache: 'no-store' });
     } catch {
       res = null;
     }
+    if (res?.status === 403) return refused('This account is not the admin\'s. Sign in with the admin Telegram account, then reload.');
+    if (res?.status === 401 && (await res.clone().json().catch(() => ({}))).signedOut) return refused('This browser was signed out of tradoor: sign in again, then reload.');
     if (res?.status === 401) {
       remember('');
       return locked('That key is not the one the server holds.', true);
@@ -795,6 +839,7 @@
   $('form').addEventListener('submit', (e) => {
     e.preventDefault();
     // Left in the field, so a password manager can offer to keep it.
+    if (!admitted) return;
     remember($('key').value.trim());
     void read();
   });

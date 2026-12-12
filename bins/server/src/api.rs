@@ -151,6 +151,7 @@ pub fn router(state: AppState, data_dir: PathBuf, web_dir: Option<PathBuf>) -> R
         .route("/admin/messenger/{id}", axum::routing::post(crate::messenger::moderate).layer(axum::extract::DefaultBodyLimit::max(crate::messenger::MAX_BODY)))
         .route("/admin/messenger-mode", axum::routing::post(crate::messenger::moderate_mode))
         .route("/admin/status", get(crate::presence::status))
+        .route("/admin/gate", get(crate::presence::gate))
         .route("/announcement", get(crate::announce::current))
         .route("/admin/announcement", get(crate::announce::read).put(crate::announce::publish).delete(crate::announce::take_down))
         .route("/promos", get(crate::promos::list))

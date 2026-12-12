@@ -738,7 +738,7 @@ pub async fn admin_rules(state: State<AppState>, headers: HeaderMap) -> axum::re
 
 async fn admin_list(State(state): State<AppState>, headers: HeaderMap, condition: &'static str) -> axum::response::Response {
     use axum::response::IntoResponse;
-    if let Some(answer) = crate::presence::refused(&state, &headers) {
+    if let Some(answer) = crate::presence::refused(&state, &headers).await {
         return answer;
     }
     let read = async {

@@ -347,7 +347,7 @@ fn no_store(body: Value) -> Response {
 /// `GET /api/admin/scripts`: every script, the last changed first, with its author's
 /// name — without its text, which `GET /api/admin/scripts/{id}` gives.
 pub async fn moderate_list(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<Listing>) -> Response {
-    if let Some(answer) = refused(&state, &headers) {
+    if let Some(answer) = refused(&state, &headers).await {
         return answer;
     }
     let mut filter: Vec<&str> = Vec::new();
@@ -403,7 +403,7 @@ pub async fn moderate_list(State(state): State<AppState>, headers: HeaderMap, Qu
 
 /// `GET /api/admin/scripts/{id}`: one script's text, to read before acting on it.
 pub async fn moderate_read(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Response {
-    if let Some(answer) = refused(&state, &headers) {
+    if let Some(answer) = refused(&state, &headers).await {
         return answer;
     }
     if !valid_id(&id) {
@@ -426,7 +426,7 @@ pub struct Action {
 
 /// `POST /api/admin/scripts/{id}`: removed (kept, run for no one), restored, or deleted for good.
 pub async fn moderate(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>, Json(a): Json<Action>) -> Response {
-    if let Some(answer) = refused(&state, &headers) {
+    if let Some(answer) = refused(&state, &headers).await {
         return answer;
     }
     if !valid_id(&id) {

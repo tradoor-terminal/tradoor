@@ -13,6 +13,13 @@
 //! right; and wrong ones are refused past a few a minute from one address, and
 //! from everyone together.
 //!
+//! The key alone is not enough: every admin request must also come from a
+//! live session of the admin account — signed in with Telegram, the account
+//! whose username is `@rsalianto` (a username is one account's for good) — so
+//! a leaked key opens nothing in another browser. The account is checked
+//! first, the key second. A server in local mode has one account, its owner's,
+//! and skips the account check.
+//!
 //! For the page's graph, the most here at once in each five minutes is kept in
 //! `presence_sample` for a week: a count, never who.
 use std::collections::{HashMap, HashSet};
@@ -318,28 +325,79 @@ pub async fn ping(State(state): State<AppState>, headers: HeaderMap) -> ApiResul
     Ok(Json(json!({ "online": state.presence.online().max(1), "dev": state.messenger.dev_at() })))
 }
 
-/// The answer for a request without the admin key; none for one with it.
-/// No key set is no page at all; a wrong one is refused, and past a few a minute not even read.
-pub fn refused(state: &AppState, headers: &HeaderMap) -> Option<Response> {
-    let presence = &state.presence;
-    if presence.key.is_none() {
-        return Some(StatusCode::NOT_FOUND.into_response());
+/// The admin account's username: the only account the status page answers.
+const ADMIN_USERNAME: &str = "rsalianto";
+
+/// Whether this request comes from a live Telegram session of the admin
+/// account. No session, or one that has ended, is answered without the database.
+async fn admin_session(state: &AppState, headers: &HeaderMap) -> bool {
+    if state.local.is_some() {
+        return true;
     }
-    if presence.admits(headers) {
-        return None;
+    let Some(token) = headers.get(crate::session::SESSION_HEADER).and_then(|v| v.to_str().ok()) else { return false };
+    let key = crate::session::hash(token);
+    if state.sessions.live_hash(&key).is_none() {
+        return false;
     }
+    let read = async {
+        let client = state.pool.get().await?;
+        let row = client
+            .query_opt(
+                "SELECT 1 FROM account_session s JOIN account_username u ON u.owner = s.owner
+                 WHERE s.token_hash = $1 AND s.provider = 'telegram' AND lower(u.name) = $2",
+                &[&key, &ADMIN_USERNAME],
+            )
+            .await?;
+        anyhow::Ok(row.is_some())
+    };
+    read.await.unwrap_or_else(|e| {
+        tracing::warn!(error = %e, "admin: the session's account");
+        false
+    })
+}
+
+/// A refusal counted against the wrong-key limits: past a few a minute, not even read.
+fn wrong(state: &AppState, headers: &HeaderMap, status: StatusCode, error: &str, what: &str) -> Response {
     let ip = limits::client(headers);
     let allowed = ip.as_deref().is_none_or(|ip| state.limits.take(WRONG_KEY, ip)) && state.limits.take(WRONG_KEYS, "all");
     if !allowed {
-        return Some(limits::too_many("wrong keys"));
+        return limits::too_many("wrong keys");
     }
-    tracing::warn!(from = ip.as_deref().unwrap_or("?"), "a wrong admin key");
-    Some((StatusCode::UNAUTHORIZED, Json(json!({ "error": "wrong key" }))).into_response())
+    tracing::warn!(from = ip.as_deref().unwrap_or("?"), "{what}");
+    (status, Json(json!({ "error": error, "admin": false }))).into_response()
+}
+
+/// The answer for a request that is not the admin's; none for one that is.
+/// No key set is no page at all. Then the account (a Telegram session of the
+/// admin's), then the key: either wrong is refused, and past a few a minute not even read.
+pub async fn refused(state: &AppState, headers: &HeaderMap) -> Option<Response> {
+    if state.presence.key.is_none() {
+        return Some(StatusCode::NOT_FOUND.into_response());
+    }
+    if !admin_session(state, headers).await {
+        return Some(wrong(state, headers, StatusCode::FORBIDDEN, "not the admin account", "an admin request from another account"));
+    }
+    if state.presence.admits(headers) {
+        return None;
+    }
+    Some(wrong(state, headers, StatusCode::UNAUTHORIZED, "wrong key", "a wrong admin key"))
+}
+
+/// `GET /api/admin/gate`: whether this browser is signed in as the admin
+/// account, before the key is asked for. Says nothing else.
+pub async fn gate(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if state.presence.key.is_none() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    if admin_session(&state, &headers).await {
+        return Json(json!({ "admin": true })).into_response();
+    }
+    wrong(&state, &headers, StatusCode::FORBIDDEN, "not the admin account", "an admin request from another account")
 }
 
 /// `GET /api/admin/status`: the counts and the server's state, for the key's holder.
 pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Some(answer) = refused(&state, &headers) {
+    if let Some(answer) = refused(&state, &headers).await {
         return answer;
     }
     let presence = &state.presence;
