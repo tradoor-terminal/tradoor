@@ -74,9 +74,16 @@
     locked(note, true);
   }
 
+  /** No admin session here: off to the app's home, with nothing said. */
+  function away() {
+    admitted = false;
+    remember('');
+    location.replace('/');
+  }
+
   /** The first lock: is this browser signed in as the admin account? */
   async function gate() {
-    if (!session()) return refused('Sign in to tradoor with the admin Telegram account in this browser, then reload this page.');
+    if (!session()) return away();
     let res;
     try {
       res = await fetch('/api/admin/gate', { headers: auth(), cache: 'no-store' });
@@ -85,7 +92,8 @@
     }
     if (res?.status === 404) return refused('The status page is off on this server: set TRADOOR_ADMIN_KEY and restart it.');
     if (res?.status === 429) return refused('Too many refused requests from here: wait a minute.');
-    if (!res?.ok) return refused(res ? 'This account is not the admin\'s. Sign in with the admin Telegram account, then reload.' : 'No answer from the server.');
+    if (res?.status === 403 || res?.status === 401) return away();
+    if (!res?.ok) return refused('No answer from the server.');
     admitted = true;
     return true;
   }
@@ -815,8 +823,8 @@
     } catch {
       res = null;
     }
-    if (res?.status === 403) return refused('This account is not the admin\'s. Sign in with the admin Telegram account, then reload.');
-    if (res?.status === 401 && (await res.clone().json().catch(() => ({}))).signedOut) return refused('This browser was signed out of tradoor: sign in again, then reload.');
+    if (res?.status === 403) return away();
+    if (res?.status === 401 && (await res.clone().json().catch(() => ({}))).signedOut) return away();
     if (res?.status === 401) {
       remember('');
       return locked('That key is not the one the server holds.', true);
