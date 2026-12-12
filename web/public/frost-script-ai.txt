@@ -73,6 +73,10 @@ hour minute dayofweek dayofmonth monthofyear     UTC; dayofweek 1 is Sunday,
                         2 Monday (as Pine; monday is the constant 2)
 isfirst islast          the first bar, the newest (on a chart, the forming one)
 lastbar                 Pine's last_bar_index
+rightedge               the plot's right edge as a shape's x (no Pine twin):
+                        rightedge - 40 is 40 bar widths in from the price axis,
+                        held there as the chart zooms. For profiles and columns
+                        pinned to the axis: box(rightedge - w, top, rightedge, bottom)
 interval                a bar's length in ms
 tick decimals           the market's price step, and how many decimals a price has
 

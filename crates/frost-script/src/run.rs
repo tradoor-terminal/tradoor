@@ -14,6 +14,7 @@ use crate::strategy::{Broker, Report, Signals};
 use crate::syntax::{At, Op};
 use crate::{Bars, BoxArt, Candles, Cell, Alerted, Error, Fill, LabelArt, LineArt, Mark, Output, Plot, Table, MAX_AHEAD, MAX_BOXES, MAX_LABELS, MAX_LINES, MAX_LIST, MAX_LOOKBACK, MAX_LOOP, MAX_MARKETS, MAX_STEPS, MAX_TIMEFRAMES, TABLE_COLUMNS, TABLE_ROWS};
 use tradoor_core::format::fixed;
+use tradoor_core::studies::{FROM_EDGE, RIGHT_EDGE};
 use tradoor_core::num::Within;
 use tradoor_core::time::{civil, month_index, week_index, weekday, year_of, DAY};
 
@@ -592,6 +593,8 @@ struct Machine<'a> {
     steps: u64,
     /// Steps a run may take.
     limit: u64,
+    /// The loops running now, the innermost last: a run that takes too long names it.
+    looping: Vec<At>,
     /// Each alert's text where it held on the newest bar.
     alerts: Vec<Option<String>>,
     plots: Vec<Vec<f64>>,
@@ -751,6 +754,7 @@ pub fn run_with<'a>(p: &Program, bars: &'a Bars<'a>, decimals: u8, broker: Optio
         states: p.sites.iter().map(|k| State::new(*k)).collect(),
         steps: 0,
         limit,
+        looping: Vec::new(),
         alerts: vec![None; p.alerts.len()],
         plots: vec![vec![NA; n]; p.plots.len()],
         plot_colors: p.plots.iter().map(|s| s.per_bar.then(|| vec![0; n])).collect(),
@@ -811,14 +815,49 @@ pub fn run_with<'a>(p: &Program, bars: &'a Bars<'a>, decimals: u8, broker: Optio
     let candles = p.candles.as_ref().zip(m.candles).map(|(spec, bars)| Candles { title: spec.title.clone(), ohlc: spec.ohlc, bars, paint: m.candle_paint });
     let marks = p.marks.iter().zip(m.marks).map(|(s, hits)| Mark { text: s.text.clone(), above: s.above, color: s.color, hits }).collect();
     let fills = p.fills.iter().map(|(upper, lower, color)| Fill { upper: *upper, lower: *lower, color: *color }).collect();
-    let reach = |x: f64| x.within(-MAX_AHEAD, n as f64 - 1.0 + MAX_AHEAD);
+    let reach = |x: f64| reach(x, n);
     let ok = |v: &[f64]| v.iter().all(|x| x.is_finite());
-    let lines = m.shapes.lines.into_iter().map(|(_, l)| l).filter(|l| ok(&[l.x1, l.y1, l.x2, l.y2])).map(|l| LineArt { x1: reach(l.x1), x2: reach(l.x2), ..l }).collect();
+    let lines = m.shapes.lines.into_iter().map(|(_, l)| l).filter(|l| ok(&[l.x1, l.y1, l.x2, l.y2])).map(|l| {
+        let (x1, x2) = span(l.x1, l.x2, n);
+        LineArt { x1, x2, ..l }
+    }).collect();
     let labels = m.shapes.labels.into_iter().map(|(_, l)| l).filter(|l| ok(&[l.x, l.y])).map(|l| LabelArt { x: reach(l.x), ..l }).collect();
-    let boxes = m.shapes.boxes.into_iter().map(|(_, b)| b).filter(|b| ok(&[b.x1, b.y1, b.x2, b.y2])).map(|b| BoxArt { x1: reach(b.x1), x2: reach(b.x2), ..b }).collect();
+    let boxes = m.shapes.boxes.into_iter().map(|(_, b)| b).filter(|b| ok(&[b.x1, b.y1, b.x2, b.y2])).map(|b| {
+        let (x1, x2) = span(b.x1, b.x2, n);
+        BoxArt { x1, x2, ..b }
+    }).collect();
     let table = (!m.cells.is_empty()).then_some(Table { down: p.table.0, across: p.table.1, cells: m.cells });
     let report = m.broker.map(|b| b.finish(bars));
     Ok((Output { own_pane: p.own_pane, plots, candles, fills, marks, backgrounds: m.backgrounds, bar_colors: m.bar_colors, lines, labels, boxes, table, wanted: m.wanted.iter().map(|w| w.to_string()).collect(), read: bars.others.iter().zip(&m.read).filter(|(_, r)| **r).map(|(o, _)| o.market.to_string()).collect(), overlay: p.overlay, title: p.title.clone(), alerts: p.alerts.iter().zip(m.alerts).map(|(&mark, text)| Alerted { mark, text }).collect() }, report))
+}
+
+/// A shape's place kept in reach: up to `MAX_AHEAD` bars either side of the bars, or, counted from
+/// the plot's right edge (`rightedge`), as far in as any chart is wide and `MAX_AHEAD` past it.
+fn reach(x: f64, n: usize) -> f64 {
+    if x > FROM_EDGE {
+        x.within(RIGHT_EDGE - EDGE_DEPTH, RIGHT_EDGE + MAX_AHEAD)
+    } else {
+        x.within(-MAX_AHEAD, n as f64 - 1.0 + MAX_AHEAD)
+    }
+}
+
+/// How far in from the right edge a place may be counted.
+const EDGE_DEPTH: f64 = 100_000.0;
+
+/// A box's or line's two places kept in reach. Wholly past it, the shape is moved back to it whole,
+/// its width kept, as a label is: not squeezed to nothing.
+fn span(x1: f64, x2: f64, n: usize) -> (f64, f64) {
+    let (lo, hi) = (-MAX_AHEAD, n as f64 - 1.0 + MAX_AHEAD);
+    let shift = if x1 > FROM_EDGE || x2 > FROM_EDGE {
+        0.0
+    } else if x1.min(x2) > hi {
+        hi - x1.max(x2)
+    } else if x1.max(x2) < lo {
+        lo - x1.min(x2)
+    } else {
+        0.0
+    };
+    (reach(x1 + shift, n), reach(x2 + shift, n))
 }
 
 /// `v` as a text: a whole number bare, else up to eight decimals with no zeros left over.
@@ -837,8 +876,16 @@ impl Machine<'_> {
     fn count(&mut self, steps: u64, at: Option<At>) -> Result<(), Error> {
         self.steps += steps;
         if self.steps > self.limit {
-            let message = "this script takes too long to work out: fewer loops, or shorter ones";
-            return Err(at.map_or_else(|| Error::whole(message), |at| Error::at(at, message)));
+            // Where it was when it ran out: the loop running then (or the list work named), and how far through the bars.
+            let hint = match (at, self.looping.last()) {
+                (None, Some(_)) => ", this loop most likely: make it go round fewer times, or do less each round",
+                _ => ": fewer loops, or shorter ones",
+            };
+            let message = format!("this script takes too long to work out{hint} (it ran out on bar {} of {})", self.i + 1, self.n);
+            return Err(match at.or(self.looping.last().copied()) {
+                Some(at) => Error::at(at, message),
+                None => Error::whole(message),
+            });
         }
         Ok(())
     }
@@ -899,18 +946,24 @@ impl Machine<'_> {
                         return Err(Error::at(*at, format!("a loop goes round {MAX_LOOP} times at most")));
                     }
                     let mut k = from;
+                    self.looping.push(*at);
                     while if by > 0.0 { k <= to } else { k >= to } {
                         self.nums[*slot] = k;
                         match self.lines(body)? {
                             Flow::Break => break,
-                            Flow::Return => return Ok(Flow::Return),
+                            Flow::Return => {
+                                self.looping.pop();
+                                return Ok(Flow::Return);
+                            }
                             _ => {}
                         }
                         k += by;
                     }
+                    self.looping.pop();
                 }
                 Run::While { cond, body, at } => {
                     let mut rounds = 0usize;
+                    self.looping.push(*at);
                     while truth(self.ex(cond)?) {
                         rounds += 1;
                         if rounds > MAX_LOOP {
@@ -918,10 +971,14 @@ impl Machine<'_> {
                         }
                         match self.lines(body)? {
                             Flow::Break => break,
-                            Flow::Return => return Ok(Flow::Return),
+                            Flow::Return => {
+                                self.looping.pop();
+                                return Ok(Flow::Return);
+                            }
                             _ => {}
                         }
                     }
+                    self.looping.pop();
                 }
                 Run::Break => return Ok(Flow::Break),
                 Run::Continue => return Ok(Flow::Continue),
@@ -1177,6 +1234,7 @@ impl Machine<'_> {
             Series::IsFirst => flag(i == 0),
             Series::IsLast => flag(i + 1 == self.n),
             Series::LastBar => self.n as f64 - 1.0,
+            Series::RightEdge => RIGHT_EDGE,
             Series::Interval => self.interval,
             Series::Tick => 10f64.powi(-i32::from(self.decimals)),
             Series::Decimals => f64::from(self.decimals),

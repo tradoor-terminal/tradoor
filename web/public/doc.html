@@ -157,6 +157,7 @@ mark(crossover(close, average), "Up", below, green)</code></pre>
       <tr><td><code>hl2 hlc3 ohlc4</code></td><td>(high + low) / 2, (high + low + close) / 3, (open + high + low + close) / 4</td></tr>
       <tr><td><code>tr</code></td><td>True range: the larger of high − low and how far either reaches from the close before. On the first bar, high − low.</td></tr>
       <tr><td><code>bar</code></td><td>Its place: 0 for the first bar the chart holds, then 1, 2, … <code>lastbar</code> is the newest's.</td></tr>
+      <tr><td><code>rightedge</code></td><td>The plot's right edge, as a shape's x: <code>rightedge - 40</code> is forty bar widths in from it, wherever the chart is zoomed or moved. See <a href="#shapes">shapes</a>.</td></tr>
       <tr><td><code>isfirst islast</code></td><td>True on the first bar, and on the newest: on a chart, the one still forming.</td></tr>
       <tr><td><code>time</code></td><td>When it opened, in milliseconds since 1970, UTC. <code>interval</code> is a bar's length, in milliseconds.</td></tr>
       <tr><td><code>day week month year</code></td><td>Which UTC day, week (from Monday), month and year it is in, as a number that changes when a new one begins: <code>changed(week)</code> is true on a week's first bar. <code>year</code> is also the year itself.</td></tr>
@@ -395,7 +396,12 @@ if not isna(ph) {
       <tr><td><code>set_text set_color set_textcolor set_width</code></td><td>Changes it.</td></tr>
       <tr><td><code>get_x1 get_y1 get_x2 get_y2</code> (id), <code>get_text(id)</code></td><td>Reads it back.</td></tr>
     </table>
-    <p>Up to 500 lines, 500 labels and 200 boxes: past these, the oldest goes as a new one is drawn.</p>
+    <p>Up to 500 lines, 500 labels and 200 boxes: past these, the oldest goes as a new one is drawn. A shape reaches 500 bars past the bars at most; one placed further is moved back to there whole, as wide as it was.</p>
+    <p><b>From the right edge.</b> <code>rightedge</code> is the plot's right edge as an x: <code>rightedge - 40</code> is forty bar widths in from it. The chart works it out as it draws, so a shape placed from it stays against the price axis as the chart is zoomed or moved. One end can be on a bar and the other on the edge: <code>line(bar, close, rightedge, close)</code> runs from the bar to the axis.</p>
+<pre><code>// A profile whose rows grow left from the price axis.
+if islast {
+  box(rightedge - 40, high, rightedge, low, color = alpha(blue, 0.3), border = na)
+}</code></pre>
 
     <h2 id="table">The table</h2>
 <pre><code>table("top right")

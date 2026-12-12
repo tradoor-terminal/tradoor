@@ -495,6 +495,14 @@ impl StudyFill {
     }
 }
 
+/// A shape's place counted from the plot's right edge, not from the bars: a
+/// script's `rightedge`, this far past any bar, is that edge, `rightedge - 40`
+/// forty bar widths in from it. The chart works it out as it paints, so it
+/// holds as the chart is zoomed or moved.
+pub const RIGHT_EDGE: f64 = 1_000_000_000.0;
+/// Places above this are counted from the right edge.
+pub const FROM_EDGE: f64 = RIGHT_EDGE / 2.0;
+
 /// What a Frost Script draws besides its lines: shapes it places and moves, the
 /// background behind its bars, its candles' colours, and a table. Places are
 /// bar indices of the chart's closed bars (past the newest is ahead of it),

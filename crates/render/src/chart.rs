@@ -8,7 +8,7 @@ use tradoor_core::format::{format_billions, format_compact, format_countdown, fo
 use tradoor_core::live::LiveBar;
 use tradoor_core::indicators::profile::value_area;
 use tradoor_core::indicators::bar_delta;
-use tradoor_core::studies::{anchor_period, compute_study_with, idle_study, open_interest_live, parse_studies, ComputedStudy, Group, LineStyle, LineType, Pattern, StudyFill, StudyInputs, StudyKind, StudySpec, Tone, source_price};
+use tradoor_core::studies::{anchor_period, compute_study_with, idle_study, open_interest_live, parse_studies, ComputedStudy, Group, LineStyle, LineType, Pattern, StudyFill, StudyInputs, StudyKind, StudySpec, Tone, source_price, FROM_EDGE, RIGHT_EDGE};
 use tradoor_core::time::DAY;
 use tradoor_core::{Candle, ChartTimeframe, Interval};
 use tradoor_core::timeframe::Source;
@@ -2568,7 +2568,8 @@ impl Chart {
     /// A script's shapes and table, in its pane: lines, boxes, then labels over them, then the table over all.
     fn paint_art(&self, f: &mut Frame, pane: &PaneView, art: &tradoor_core::studies::FormulaArt) {
         let t = &self.theme;
-        let x = |l: f64| self.time.x(l) as f32;
+        // A place counted from the right edge (`rightedge`) is worked out here, so it holds as the chart is zoomed.
+        let x = |l: f64| if l > FROM_EDGE { (self.time.width - (RIGHT_EDGE - l) * self.time.bar_spacing) as f32 } else { self.time.x(l) as f32 };
         let y = |p: f64| pane.scale.y(p) as f32;
         let newest = self.candles.len() as f64 - 1.0;
         for b in &art.boxes {

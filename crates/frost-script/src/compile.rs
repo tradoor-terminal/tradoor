@@ -42,6 +42,8 @@ pub enum Series {
     IsFirst,
     IsLast,
     LastBar,
+    /// The plot's right edge as a place: `tradoor_core::studies::RIGHT_EDGE`.
+    RightEdge,
     Interval,
     Tick,
     Decimals,
@@ -53,7 +55,7 @@ pub enum Series {
     BarsHeld,
 }
 
-const SERIES: [(&str, Series); 30] = [
+const SERIES: [(&str, Series); 31] = [
     ("open", Series::Open),
     ("high", Series::High),
     ("low", Series::Low),
@@ -77,6 +79,7 @@ const SERIES: [(&str, Series); 30] = [
     ("isfirst", Series::IsFirst),
     ("islast", Series::IsLast),
     ("lastbar", Series::LastBar),
+    ("rightedge", Series::RightEdge),
     ("interval", Series::Interval),
     ("tick", Series::Tick),
     ("decimals", Series::Decimals),

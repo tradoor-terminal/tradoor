@@ -157,6 +157,18 @@ export function FormulaEditor(props: { id?: string; seed?: { name: string; sourc
     area.setSelectionRange(at, at);
   };
 
+  /** The error as text to paste into an AI chat: where, what, and the line it is on. */
+  const copyError = async (line: number, col: number, message: string) => {
+    const row = line > 0 ? source().split('\n')[line - 1] : undefined;
+    const text = line > 0 ? `Frost Script error, line ${line}, column ${col}: ${message}${row === undefined ? '' : `\n${line} | ${row}`}` : `Frost Script error: ${message}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      toast({ tone: 'info', title: 'Copied the error' });
+    } catch (e) {
+      toast({ tone: 'warn', title: 'Not copied', body: errorText(e) });
+    }
+  };
+
   const onKey = (e: KeyboardEvent) => {
     e.stopPropagation();
     if (e.key === 'Escape') close();
@@ -360,10 +372,18 @@ export function FormulaEditor(props: { id?: string; seed?: { name: string; sourc
                       {r.draws ? tl(' · shapes') : ''}
                     </span>
                   ) : (
-                    <button class="warn fx-error" onClick={() => jump(r.line, r.col)}>
-                      ▲ {r.line > 0 ? tlf('Line {0}, column {1}: ', r.line, r.col) : ''}
-                      {r.message}
-                    </button>
+                    <span class="warn fx-error">
+                      ▲{' '}
+                      <Show when={r.line > 0}>
+                        <button class="fx-at" data-tip="Go to it" onClick={() => jump(r.line, r.col)}>
+                          {tlf('Line {0}, column {1}:', r.line, r.col)}
+                        </button>{' '}
+                      </Show>
+                      <span class="fx-msg">{r.message}</span>{' '}
+                      <button class="fx-copy" data-tip="Copy the error and its line, for an AI" onClick={() => void copyError(r.line, r.col, r.message)}>
+                        {tl('Copy')}
+                      </button>
+                    </span>
                   );
                 }}
               </Show>

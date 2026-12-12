@@ -2119,8 +2119,11 @@ textarea.jr-in { resize: vertical; line-height: 1.5; }
 .fx-mend .dbtn { height: 22px; padding: 0 8px; font-size: .6875rem; }
 .fx-mend ul { width: 100%; margin: 2px 0 0; padding-left: 16px; }
 .fx-status .ok { color: var(--bull); }
-.fx-error { padding: 0; border: 0; background: none; color: var(--warn); font: inherit; font-size: .6875rem; text-align: left; cursor: pointer; }
-.fx-error:hover { text-decoration: underline; }
+.fx-error { color: var(--warn); font-size: .6875rem; user-select: text; -webkit-user-select: text; }
+.fx-error button { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.fx-error .fx-at:hover { text-decoration: underline; }
+.fx-error .fx-copy { color: var(--dim); text-decoration: underline; }
+.fx-error .fx-copy:hover { color: var(--text); }
 .set-username { display: flex; flex-direction: column; gap: 6px; padding: 10px 0; border-top: 1px solid var(--border); }
 .set-username-head { display: flex; align-items: baseline; gap: 10px; }
 .set-username .note { margin: 0; }

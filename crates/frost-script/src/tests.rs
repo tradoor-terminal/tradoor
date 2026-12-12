@@ -435,7 +435,9 @@ fn every_limit_holds() {
     fails("for i = 1 to 50000 {\n  x = i\n}", 1, "10000 times at most");
     fails("i = 0\nwhile true {\n  i = i + 1\n}", 2, "10000 times at most");
     let slow = "total = 0\nfor i = 1 to 1000 {\n  for j = 1 to 1000 {\n    total = total + j\n  }\n}\nplot(total, \"T\")";
-    assert!(check(slow).unwrap_err().message.contains("takes too long"));
+    let e = check(slow).unwrap_err();
+    assert!(e.message.contains("takes too long") && e.message.contains("this loop") && e.message.contains("on bar 10 of 300"), "{}", e.message);
+    assert_eq!(e.line, 3, "the inner loop named");
     fails("x = close[6000]\nplot(x, \"X\")", 1, "5000 bars at most");
     let many = (0..33).map(|i| format!("plot(close, \"P{i}\")")).collect::<Vec<_>>().join("\n");
     assert!(check(&many).unwrap_err().message.contains("32 lines at most"));
@@ -1027,4 +1029,17 @@ fn another_markets_timeframe_is_its_bars_grouped_as_the_charts_are() {
     let err = |src: &str| check(src).err().map(|e| e.message).unwrap_or_default();
     assert!(err("plot(delta(\"bybit-perp@1h\"))").contains("not a timeframe"));
     assert!(err("plot(close(\"bybit-perp@USD\", 1))").contains("another market is read on this bar alone"));
+}
+
+#[test]
+fn shapes_placed_from_the_right_edge() {
+    use tradoor_core::studies::RIGHT_EDGE;
+    let src = "if islast {\n  box(rightedge - 40, high, rightedge, low, color = #ff000080, border = na)\n  line(bar, close, rightedge, close)\n  label(rightedge, high, \"edge\")\n  box(bar + 4000, high, bar + 4040, low)\n}";
+    let out = check(src).unwrap();
+    let n = 299.0;
+    assert_eq!((out.boxes[0].x1, out.boxes[0].x2), (RIGHT_EDGE - 40.0, RIGHT_EDGE));
+    assert_eq!((out.lines[0].x1, out.lines[0].x2), (n, RIGHT_EDGE), "one end on a bar, one on the edge");
+    assert_eq!(out.labels[0].x, RIGHT_EDGE);
+    // Far past the bars: moved back whole, as wide as it was, not squeezed to nothing.
+    assert_eq!((out.boxes[1].x1, out.boxes[1].x2), (n + MAX_AHEAD - 40.0, n + MAX_AHEAD));
 }
