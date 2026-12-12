@@ -2928,23 +2928,6 @@ function LayerRow(props: {
       {/* Hide first, then settings. */}
       <Show when={!props.locked}>
         <span class="btns" onPointerDown={(e) => e.stopPropagation()}>
-          {/* A script's error, copied whole: the legend's own text cannot be selected over the chart. */}
-          <Show when={props.stats?.find((s) => s.label === 'Error')}>
-            {(err) => (
-              <button
-                data-tip="Copy the error"
-                aria-label={tl('Copy the error')}
-                onClick={() =>
-                  navigator.clipboard.writeText(`Frost Script error in ${props.label}: ${err().value}`).then(
-                    () => toast({ tone: 'info', title: 'Copied the error' }),
-                    (e) => toast({ tone: 'warn', title: 'Not copied', body: errorText(e) }),
-                  )
-                }
-              >
-                <Icon name="copy" size={15} />
-              </button>
-            )}
-          </Show>
           <button data-tip={props.off ? 'Show' : 'Hide'} aria-label={props.off ? tl('Show') : tl('Hide')} onClick={() => props.onToggle()}>
             <Icon name={props.off ? 'eyeOff' : 'eye'} size={15} />
           </button>
