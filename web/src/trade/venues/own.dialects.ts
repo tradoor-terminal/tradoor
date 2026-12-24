@@ -17,9 +17,9 @@ const avgOf = (o: Ord, fills: Fill[]): number => (o.filled ? fills.filter((f) =>
 
 export class Bitget extends Words implements Dialect {
   readonly orders = /"op":"trade"/;
-  protected perps: [string, string] = ['BTCUSDT', 'BTCPERP'];
-  protected isPerp = (_: string, text: string): boolean => /futures/i.test(text);
-  named = (_: string, text: string): string => (this.x.nature.usdc ? text.replaceAll('"symbol":"BTCUSDT","category":"USDT-FUTURES"', '"symbol":"BTCPERP","category":"USDC-FUTURES"').replaceAll('"symbol":"BTCUSDT","posSide"', '"symbol":"BTCPERP","posSide"') : text);
+  protected override perps: [string, string] = ['BTCUSDT', 'BTCPERP'];
+  protected override isPerp = (_: string, text: string): boolean => /futures/i.test(text);
+  override named = (_: string, text: string): string => (this.x.nature.usdc ? text.replaceAll('"symbol":"BTCUSDT","category":"USDT-FUTURES"', '"symbol":"BTCPERP","category":"USDC-FUTURES"').replaceAll('"symbol":"BTCUSDT","posSide"', '"symbol":"BTCPERP","posSide"') : text);
   /** Whether its line tells of the positions in USDC's markets: its page does not say. */
   private quiet = !!this.x.nature.usdc && this.x.random() < 0.5;
   private codes: Record<Why, [string, string]> = { chance: ['99999', 'refused by chance'], gone: ['25204', 'Order does not exist'], reduce: ['25232', 'No position to reduce'], past: ['25209', 'Trigger price is past'], taken: ['25212', 'Duplicate clientOid'], cross: ['40815', 'Post only would cross'], mode: ['40774', 'The order type for unilateral position must also be the unilateral position type'], poor: ['40762', 'The order amount exceeds the balance'], state: ['25206', 'The size is below what has filled'], position: ['25232', 'No position'] };

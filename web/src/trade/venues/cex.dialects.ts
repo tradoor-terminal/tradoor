@@ -37,10 +37,10 @@ export abstract class Words {
 
 class Bybit extends Words implements Dialect {
   readonly orders = /"op":"order\./;
-  protected perps: [string, string] = ['BTCUSDT', 'BTCPERP'];
-  protected isPerp = (_: string, text: string): boolean => /linear/.test(text);
+  protected override perps: [string, string] = ['BTCUSDT', 'BTCPERP'];
+  protected override isPerp = (_: string, text: string): boolean => /linear/.test(text);
   /** Spot and perpetuals come on one line, each row with its category. */
-  named = (_: string, text: string): string => (this.x.nature.usdc ? text.replaceAll('"category":"linear","symbol":"BTCUSDT"', '"category":"linear","symbol":"BTCPERP"') : text);
+  override named = (_: string, text: string): string => (this.x.nature.usdc ? text.replaceAll('"category":"linear","symbol":"BTCUSDT"', '"category":"linear","symbol":"BTCPERP"') : text);
   private codes: Record<Why, [number, string]> = { chance: [99_999, 'refused by chance'], gone: [110001, 'order not exists or too late to cancel'], reduce: [110017, 'current position is zero'], past: [110093, 'expect Falling'], taken: [0, ''], cross: [0, ''], state: [0, ''], mode: [10001, 'position idx not match position mode'], poor: [170131, 'Insufficient balance.'], position: [10001, 'can not set tp/sl/ts for zero position'] };
 
   line = (url: string) => (/v5\/trade/.test(url) ? 'orders' : /v5\/private/.test(url) ? 'user' : '');
@@ -466,7 +466,7 @@ class Bingx extends Words implements Dialect {
   /** Orders go over REST alone. */
   readonly orders = /^\b$/;
   readonly keyed = 'user';
-  protected perps: [string, string] = ['BTC-USDT', 'BTC-USDC'];
+  protected override perps: [string, string] = ['BTC-USDT', 'BTC-USDC'];
   private codes: Record<Why, [number, string]> = { chance: [99_999, 'refused by chance'], gone: [109421, 'order not exist'], reduce: [101290, 'The Reduce Only order can only decrease the position'], past: [110412, 'The stop price must be on the other side of the current price'], taken: [110407, 'only one is allowed for a position'], cross: [101215, 'The Maker (Post Only) order would trade'], state: [0, 'order status not match'], mode: [109400, "In this mode, the 'PositionSide' field can not be this one: position mode"], poor: [100202, 'Insufficient balance'], position: [101205, 'No position to close'] };
   /** What each account's BingX does, one way or the other, as its pages and its users tell. */
   private does = { rests: this.x.random() < 0.5 ? 'PENDING' : 'NEW', signs: this.x.random() < 0.5, namesFills: this.x.random() < 0.5, nested: this.x.random() < 0.5 };
