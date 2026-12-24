@@ -2,10 +2,11 @@
  * A position, or a trade closed, as a picture to share: the coin, which way and how levered, its
  * return in large figures, the money (or not), its entry and mark (or exit), the exchange with its
  * mark, and the day — 1200 × 630, the size a post shows whole. Copied to the clipboard or saved as a
- * PNG, made in this browser.
+ * PNG (lib/save-picture), made in this browser.
  */
 import { createEffect, createSignal, onMount } from 'solid-js';
 import { readJson, writePref } from '../lib/prefs';
+import { savePicture } from '../lib/save-picture';
 import { toast } from '../lib/toasts';
 import { price } from './format';
 import { VENUE_NAME, type Venue } from './protocol';
@@ -174,11 +175,15 @@ export function PnlCard(props: { shot: Shot; onClose: () => void }) {
     // Trade venues are named as the exchanges are: hyperliquid, bybit, okx.
     void import('../lib/exchange-marks').then((m) => setMark((m.MARKS as Record<string, (typeof m.MARKS)[keyof typeof m.MARKS]>)[props.shot.venue] ?? null));
   });
-  createEffect(() => draw(canvas, props.shot, money(), prices(), logo(), mark()));
-  const blob = () => new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/png'));
+  // Its file is made as it is drawn, so it is in hand at the press: a phone's share sheet and clipboard are only given then.
+  let file!: Promise<Blob | null>;
+  createEffect(() => {
+    draw(canvas, props.shot, money(), prices(), logo(), mark());
+    file = new Promise((r) => canvas.toBlob(r, 'image/png'));
+  });
   const copy = async () => {
     try {
-      const b = await blob();
+      const b = await file;
       if (!b) throw new Error('No picture');
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': b })]);
       toast({ tone: 'info', title: 'Copied', body: 'The picture is on the clipboard' }, 4000);
@@ -187,14 +192,8 @@ export function PnlCard(props: { shot: Shot; onClose: () => void }) {
     }
   };
   const save = async () => {
-    const b = await blob();
-    if (!b) return;
-    const url = URL.createObjectURL(b);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `tradoor ${props.shot.coin} ${props.shot.long ? 'long' : 'short'}.png`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    const b = await file;
+    if (b) savePicture(b, `tradoor ${props.shot.coin} ${props.shot.long ? 'long' : 'short'}.png`);
   };
   return (
     <div class="backdrop" onPointerDown={() => props.onClose()}>

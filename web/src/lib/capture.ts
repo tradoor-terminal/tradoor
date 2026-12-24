@@ -14,20 +14,12 @@ import { call } from '../engine/client';
 import { errorText, isSignedOut } from './api';
 import { tl } from './i18n';
 import { authHeaders, session, SIGNED_OUT, startOver } from './owner';
+import { savePicture } from './save-picture';
 import { toast } from './toasts';
 import { signsPictures, username } from './username';
 
 /** Across, in pixels: 4K, the width of a screenshot worth keeping. */
 export const CAPTURE_WIDE = 3840;
-
-function keep(blob: Blob, name: string): void {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = name;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
 
 const canWrite = (): boolean => typeof ClipboardItem === 'function' && typeof navigator.clipboard?.write === 'function';
 
@@ -108,13 +100,13 @@ export function snapshot(act: SnapAct, snap: Snap): void {
   }
   const taken = picture(snap);
   if (act === 'save' || !canWrite()) {
-    taken.then((blob) => keep(blob, snap.name), failed);
+    taken.then((blob) => savePicture(blob, snap.name), failed);
     return;
   }
   navigator.clipboard.write([new ClipboardItem({ 'image/png': taken })]).then(
     () => toast({ tone: 'info', title: 'Chart copied', body: 'Paste it anywhere; hold shift to save the file instead.' }, 4_000),
     // A browser that would not take it still gives the file.
-    () => taken.then((blob) => keep(blob, snap.name), failed),
+    () => taken.then((blob) => savePicture(blob, snap.name), failed),
   );
 }
 
