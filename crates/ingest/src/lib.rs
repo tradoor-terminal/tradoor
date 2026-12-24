@@ -344,6 +344,7 @@ impl Ingest {
         let native = self.native(market).await;
         let mut parts = Vec::new();
         let mut cursor = from;
+        let mut full = false;
         while cursor < to {
             let end = (cursor + i64::from(source.page) * step).min(to);
             let Some(mut request) = (source.request)(market, &native, interval, cursor, end - 1, source.page) else {
@@ -362,6 +363,9 @@ impl Ingest {
                 stats.rest_requests += 1;
                 let body = self.ask(&request).await?.ok_or_else(|| IngestError::Http(format!("404 from {}", request.url())))?;
                 match (source.parse)(market.venue, &String::from_utf8_lossy(&body)) {
+                    // None at all right after a full page is asked once more: Bitunix
+                    // answers so now and then, and 200 minutes it had were left out.
+                    Ok(read) if read.is_empty() && full => full = false,
                     Ok(read) => {
                         klines = read;
                         break;
@@ -375,6 +379,7 @@ impl Ingest {
             }
             klines.retain(|k| k.open_time >= cursor && k.open_time < end);
             dedupe(&mut klines);
+            full = klines.len() as i64 * step == end - cursor;
             let dropped = drop_misaligned(interval, &mut klines);
             if dropped > 0 {
                 tracing::warn!(%market, from = cursor, dropped, "REST bars off the interval dropped");

@@ -88,14 +88,16 @@ pub fn granularity(venue: Venue, interval: Interval) -> Option<&'static str> {
     })
 }
 
-/// `limit` bars of `symbol` before `end`, or the latest. The latest come from
+/// `limit` bars of `symbol` opening up to `end`, or the latest. The latest come from
 /// the live table: the history one has a bar a few seconds after it closes.
+/// `endTime` is one Bitget's bars have closed by: asked up to a page's last
+/// millisecond, each page came without its last bar, one minute in 200.
 pub fn klines_url(venue: Venue, symbol: &str, interval: Interval, end: Option<i64>, limit: u32) -> Option<String> {
     let table = if end.is_some() { "history-candles" } else { "candles" };
     let path = if venue.kind() == Kind::Perp { format!("mix/market/{table}?productType=usdt-futures&") } else { format!("spot/market/{table}?") };
     let mut url = format!("{REST}/api/v2/{path}symbol={symbol}&granularity={}&limit={}", granularity(venue, interval)?, limit.min(MAX_CANDLES));
     if let Some(end) = end {
-        url += &format!("&endTime={end}");
+        url += &format!("&endTime={}", end + 1);
     }
     Some(url)
 }
@@ -227,7 +229,7 @@ mod tests {
         assert_eq!((k[0].volume.as_str(), k[0].quote_volume.as_deref()), ("2397.3053", Some("122684795.64011")));
         assert!(matches!(parse_klines(r#"{"code":"40034","msg":"Parameter does not exist","data":null}"#), Err(VenueError::Api { code: 40034, .. })));
         assert_eq!([granularity(Venue::BitgetSpot, Interval::M15), granularity(Venue::BitgetPerp, Interval::H1), granularity(Venue::BitgetPerp, Interval::H2)], [Some("15min"), Some("1H"), None]);
-        assert_eq!(klines_url(Venue::BitgetPerp, "BTCUSDT", Interval::H4, Some(5), 900).unwrap(), "https://api.bitget.com/api/v2/mix/market/history-candles?productType=usdt-futures&symbol=BTCUSDT&granularity=4H&limit=200&endTime=5");
+        assert_eq!(klines_url(Venue::BitgetPerp, "BTCUSDT", Interval::H4, Some(5), 900).unwrap(), "https://api.bitget.com/api/v2/mix/market/history-candles?productType=usdt-futures&symbol=BTCUSDT&granularity=4H&limit=200&endTime=6");
         assert_eq!(klines_url(Venue::BitgetSpot, "BTCUSDT", Interval::H1, None, 3).unwrap(), "https://api.bitget.com/api/v2/spot/market/candles?symbol=BTCUSDT&granularity=1h&limit=3");
     }
 

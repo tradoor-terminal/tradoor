@@ -265,8 +265,8 @@ mod tests {
         };
         assert_eq!(ask("binance-perp:BTCUSDT").url(), "https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=1m&limit=100&startTime=1700000000000&endTime=1700005940000");
         assert_eq!(ask("okx-perp:BTCUSDT").url(), "https://www.okx.com/api/v5/market/history-candles?instId=BTC-USDT-SWAP&bar=1m&limit=100&after=1700005940001");
-        assert!(ask("bitget-spot:BTCUSDT").url().contains("symbol=BTCUSDT&granularity=1min&limit=100&endTime=1700005940000"));
-        assert!(ask("bingx-perp:BTCUSDT").url().contains("symbol=BTC-USDT&interval=1m&limit=100&endTime=1700005940000"));
+        assert!(ask("bitget-spot:BTCUSDT").url().contains("symbol=BTCUSDT&granularity=1min&limit=100&endTime=1700005940001"));
+        assert!(ask("bingx-perp:BTCUSDT").url().contains("symbol=BTC-USDT&interval=1m&limit=100&endTime=1700005920000"));
         let Request::Post { body, .. } = ask("hyperliquid-perp:BTCUSD") else { panic!("Hyperliquid is asked by POST") };
         assert!(body.contains("\"coin\":\"BTC\""));
         assert!(kline_source(Venue::Index).is_none());

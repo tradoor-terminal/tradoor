@@ -56,13 +56,26 @@ let opened: Promise<IDBDatabase | null> | null = null;
 function open(): Promise<IDBDatabase | null> {
   opened ??= new Promise((resolve) => {
     if (typeof indexedDB === 'undefined') return resolve(null);
-    const req = indexedDB.open('tradoor-candles', 1);
-    req.onupgradeneeded = () => {
+    const req = indexedDB.open('tradoor-candles', 2);
+    req.onupgradeneeded = (e) => {
       const db = req.result;
-      db.createObjectStore('held', { keyPath: 'key' });
-      db.createObjectStore('months', { keyPath: ['key', 'month'] });
+      if (e.oldVersion < 1) {
+        db.createObjectStore('held', { keyPath: 'key' });
+        db.createObjectStore('months', { keyPath: ['key', 'month'] });
+        return;
+      }
+      // What was kept of these up to 2026-12-25 lacks a bar where two pages met, KuCoin's three in five: fetched again.
+      for (const venue of ['bitget-spot', 'bitget-perp', 'bingx-perp', 'kucoin-perp']) {
+        const [from, to] = [`${venue}:`, `${venue};`];
+        req.transaction!.objectStore('held').delete(IDBKeyRange.bound(from, to));
+        req.transaction!.objectStore('months').delete(IDBKeyRange.bound([from], [to]));
+      }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      // Not in the way of a newer page's next change to it.
+      req.result.onversionchange = () => req.result.close();
+      resolve(req.result);
+    };
     req.onerror = () => resolve(null);
     req.onblocked = () => resolve(null);
   });

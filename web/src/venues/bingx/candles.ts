@@ -57,9 +57,11 @@ async function ask(getJson: (url: string) => Promise<unknown>, url: string): Pro
 }
 
 /** Up to `limit` perpetual bars to `end`, oldest first. */
-async function perpPage(native: string, interval: string, end: number, limit: number, getJson: (url: string) => Promise<unknown>): Promise<Row[]> {
-  // `limit` bars up to the end, newest first. Through the relay: BingX answers no page.
-  const body = await ask(getJson, `https://open-api.bingx.com/openApi/swap/v3/quote/klines?symbol=${native}&interval=${interval}&limit=${limit}&endTime=${end}`);
+async function perpPage(native: string, interval: string, ms: number, end: number, limit: number, getJson: (url: string) => Promise<unknown>): Promise<Row[]> {
+  // `limit` bars up to the end, newest first. Through the relay: BingX answers no page. An end
+  // within a bar is taken as the next one's open, and the page came without its first.
+  const step = Math.min(ms, 864e5);
+  const body = await ask(getJson, `https://open-api.bingx.com/openApi/swap/v3/quote/klines?symbol=${native}&interval=${interval}&limit=${limit}&endTime=${end - (end % step)}`);
   if (!Array.isArray(body.data)) throw new Error(String(body.msg || 'BingX refused the candle request'));
   return (body.data as Json[]).map((k): Row => [num(k.time), num(k.open), num(k.high), num(k.low), num(k.close), num(k.volume)]).sort((a, b) => a[0]! - b[0]!);
 }
@@ -76,7 +78,7 @@ const FROM_MINUTES = new Set(['3m', '5m', '15m']);
 async function fromMinutes(native: string, from: number, to: number, ms: number, getJson: (url: string) => Promise<unknown>): Promise<Row[]> {
   const minutes: Row[] = [];
   for (let end = to; end >= from; ) {
-    const page = await perpPage(native, '1m', end, 1440, getJson);
+    const page = await perpPage(native, '1m', 60_000, end, 1440, getJson);
     if (page.length === 0) break;
     minutes.unshift(...page.filter((r) => r[0]! >= from && r[0]! <= to));
     end = page[0]![0]! - 1;
@@ -104,7 +106,7 @@ export const rows: Rows = async (venue, native, interval, range, limit, getJson,
     case 'bingx-perp': {
       // Asked to now, it answers two fewer than asked, and a short page reads as the
       // start of the market: the chart stopped at its first screen (2026-12-11).
-      const own = (await perpPage(native, interval, end, Math.min(limit + 2, 1440), getJson)).slice(-limit);
+      const own = (await perpPage(native, interval, ms, end, Math.min(limit + 2, 1440), getJson)).slice(-limit);
       // Short of the range: the length's own bars stop here, or the market starts.
       const from = Math.max(range.start ?? 0, end - limit * ms);
       const before = own.length > 0 ? own[0]![0]! - 1 : end;

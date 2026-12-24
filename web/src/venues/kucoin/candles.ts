@@ -30,9 +30,9 @@ export const rows: Rows = async (venue, native, interval, range, limit, getJson,
       return inRange(oldestFirst(list.map((k): Row => [num(k[0]) * 1000, num(k[1]), num(k[3]), num(k[4]), num(k[2]), num(k[5])])), { start: from, end: to });
     });
   }
-  // Five hundred at most a page, oldest first: `[time ms, open, high, low, close, contracts, turnover]`;
+  // Two hundred at most a page, however many are asked for, oldest first: `[time ms, open, high, low, close, contracts, turnover]`;
   // the turnover over the close is the coins near enough.
-  return byTime(range, Math.min(limit, 500), ms, async (from, to) => {
+  return byTime(range, Math.min(limit, 200), ms, async (from, to) => {
     const list = await data(`https://api-futures.kucoin.com/api/v1/kline/query?symbol=${native}&granularity=${name}&from=${from}&to=${to}`, getJson);
     return inRange(oldestFirst(list.map((k): Row => [num(k[0]), num(k[1]), num(k[2]), num(k[3]), num(k[4]), num(k[6]) / num(k[4]) || 0])), { start: from, end: to });
   });

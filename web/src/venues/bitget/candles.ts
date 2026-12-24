@@ -60,10 +60,11 @@ export const rows: Rows = async (venue, native, interval, range, limit, getJson,
   };
   const wanted = Math.min(limit, range.start === undefined ? limit : Math.ceil((end - range.start) / ms) + 1);
   const from = range.start ?? end - wanted * ms;
+  // The recent pages hold `endTime` against a bar's open, the older ones against its close: asked
+  // up to a range's last millisecond, each of those came without its last bar.
   let got: number[][] = Date.now() - end < RECENT_MS ? await page('candles', end, Math.min(wanted, 1000)) : [];
-  // What the recent pages do not reach, from the older ones. `endTime` is
-  // held against a bar's close: the next page ends where the oldest opens.
-  for (let to = got.length > 0 ? got[0]![0]! : end; got.length < wanted && to > from; ) {
+  // What the recent pages do not reach, from the older ones: the next ends where the oldest opens.
+  for (let to = got.length > 0 ? got[0]![0]! : end + 1; got.length < wanted && to > from; ) {
     const ask = Math.min(HISTORY_PAGE, wanted - got.length + 1);
     const older = (await page('history-candles', to, ask)).filter((r) => r[0]! < to);
     if (older.length === 0) break;

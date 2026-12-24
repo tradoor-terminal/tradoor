@@ -126,6 +126,9 @@ pub fn klines_url(venue: Venue, native: &str, interval: Interval, end: i64, limi
     let limit = limit.min(max_candles(venue));
     let name = interval.as_str();
     Some(if venue.kind() == Kind::Perp {
+        // An end within a bar is taken as the next one's open: asked up to a
+        // day's last millisecond, the day began a minute late.
+        let end = end - end.rem_euclid(interval.ms().unwrap_or(86_400_000).min(86_400_000));
         format!("{REST}/openApi/swap/v3/quote/klines?symbol={native}&interval={name}&limit={limit}&endTime={end}")
     } else {
         let start = end - i64::from(limit) * interval.ms()?;

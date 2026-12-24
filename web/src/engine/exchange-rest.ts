@@ -54,7 +54,7 @@ const PAGE_LIMIT: Partial<Record<Venue, number>> = {
   // with only its newest page, the bars before it missing.
   'poloniex-spot': 500,
   'poloniex-perp': 500,
-  'kucoin-perp': 500,
+  'kucoin-perp': 200,
   'nado-perp': 500,
   'cryptocom-spot': 300,
   'cryptocom-perp': 300,
