@@ -1534,7 +1534,7 @@ class Slot {
     const { legendSent: legend } = this;
     const series = this.far ?? this.series;
     const first = (this.engine.visible_from() + 0.5) * -this.engine.bar_spacing();
-    if (!(first > 100) || !ctx || !legend?.mark || !series?.exhausted) return;
+    if (!(first > 16) || !ctx || !legend?.mark || !series?.exhausted) return;
     // Older bars held, by the series or a replay, are only not in the engine yet.
     if (!(series.cols.time[0]! >= this.closed.time[0]!) || (this.replayAt !== null && this.replayEnd() > this.window)) return;
     if (scope.tradoorTree) scope.tradoorTree(ctx, px, first, this.fp[0]! > this.engine.bar_time_at(1e9)!, legend, theme);

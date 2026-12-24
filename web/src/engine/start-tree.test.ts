@@ -6,19 +6,14 @@
  * Run with `deno task test`; tsc skips this file (see tsconfig exclude).
  */
 import { assertAlmostEquals, assertEquals } from 'jsr:@std/assert@1';
-import { ACROSS, floorOf, inkOf, placeOf } from './start-tree.ts';
+import { ACROSS, floorOf, GAP, inkOf, placeOf } from './start-tree.ts';
 
-Deno.test('the start tree stands before the first bar with its foot on the pane', () => {
-  const at = placeOf(400, 500)!;
-  assertAlmostEquals(at.x + ACROSS, 380);
-  assertEquals([at.y, at.alpha], [436, 1]);
-});
-
-Deno.test('the start tree gives way to the owl in the corner', () => {
-  assertEquals(placeOf(140, 500), null);
-  assertEquals(placeOf(-3000, 500), null);
-  const near = placeOf(46 + 12 + ACROSS + 20, 500)!;
-  assertAlmostEquals(near.alpha, 0.5);
+Deno.test('the start tree keeps its size and its distance from the first bar, under the owl and out at the edge', () => {
+  for (const first of [2000, 400, 140, 90, 17, 5]) {
+    const at = placeOf(first, 500);
+    assertAlmostEquals(first - (at.x + ACROSS), GAP);
+    assertEquals(at.y, 472);
+  }
 });
 
 Deno.test('the start tree finds the price pane\'s floor among the panes', () => {
