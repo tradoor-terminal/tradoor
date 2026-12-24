@@ -554,7 +554,7 @@ class Slot {
   /** Older bars read by `ask`, the status told as it goes; `done` once they are in, unless the chart has moved on. */
   async readOlder(series: CandleSeries, ask: () => Promise<unknown>, done?: () => void): Promise<void> {
     const gen = this.gen;
-    this.setStatus({ loading: true });
+    this.setStatus({ loading: true, error: null });
     try {
       await ask();
       if (gen !== this.gen) return;
@@ -886,8 +886,9 @@ class Slot {
       this.series = series;
       // Bars back to where it was scrolled, where they can be had; else it opens at the newest.
       const ago = (Date.now() - this.stay) / tf.barMs;
-      // Further back its minimap takes it, where it has one: once the newest are in.
-      const back = scope.tradoorMini?.far(this, this.stay) ? this.stay : 0;
+      // Further back its minimap takes it, where it has one, once the newest are in; and a replay to its cursor.
+      const at = this.replayAt ?? this.stay;
+      const back = scope.tradoorMini?.far(this, at) ? at : 0;
       if (back || ago > (series.source === 'archive' ? MAX_STAY_BARS : MAX_STAY_REST)) this.stay = 0;
       this.cleanup.push(
         series.subscribe(() => {
@@ -901,15 +902,16 @@ class Slot {
       const early = this.liveEarly(tf);
       if (early) this.startLive(gen, tf);
       this.seed(gen, tf);
-      await series.ensure(baseBars(series, tf, bars) + this.replayBack(series));
+      await series.ensure(baseBars(series, tf, bars) + (back ? 0 : this.replayBack(series)));
       // The first screen comes at once and the rest behind it: a place scrolled back to, and a screen before it, is waited for.
       while (gen === this.gen && this.stay && !(series.cols.time[0]! < this.stay - 300 * tf.barMs) && (await series.older().catch(() => false)));
+      const to = back && (await scope.tradoorMini!.apart(this, back));
       if (gen !== this.gen) return;
       if (this.stay) this.window = Math.max(this.window, ago + WIDEN_BARS);
-      this.refold();
+      if (!this.far) this.refold();
       // No bars to hold a place in: those that come later are drawn as they do.
       this.stay = 0;
-      scope.tradoorMini?.loaded(this, false, back);
+      scope.tradoorMini?.loaded(this, false, to);
       this.reach();
       if (this.replayAt !== null) this.postReplay();
       if (!early) this.startLive(gen, tf);
@@ -977,8 +979,9 @@ class Slot {
   /** Among the bars of `far`, or (null) back at the newest. */
   stand(far: CandleSeries | null): void {
     this.far = far;
-    this.engine.set_apart(!!far);
-    if (far) {
+    this.engine.set_apart(!!far && this.replayAt === null);
+    if (!far) this.stay = 0;
+    else {
       this.engine.clear_live();
       this.engine.clear_liquidations();
       // The months between it and now are let go.

@@ -213,8 +213,11 @@ export function Minimap(props: { /** The one chart it is of; without, the chart 
     null,
     { equals: same },
   );
-  /** The chart stands past what a press takes it through, or has. */
-  const farther = () => usual()!.from - whole()!.from > (window_()!.to - window_()!.from) / 2;
+  /** The chart stands past what a press takes it through, or has; not known in the moment before it tells where it is, given another timeframe. */
+  const farther = () => {
+    const w = window_();
+    return !!w && usual()!.from - whole()!.from > (w.to - w.from) / 2;
+  };
   /** The part of it on the strip; null: all. */
   const [span, setSpan] = createSignal<Span | null>(null);
   const view = createMemo((): Span | null => span() ?? whole(), null, { equals: same });

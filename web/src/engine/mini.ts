@@ -213,6 +213,29 @@ function spanOf(slot: MiniSlot, { to, from }: Go): [left: number, to: number] {
 /** Whether a stretch has what a chart is to show, and some before it for its studies. */
 const covers = (slot: MiniSlot, s: Stretch | null, [left, to]: [number, number]): boolean => !!s && (s.exhausted || s.from <= left - 100 * info(slot.timeframe).barMs) && s.to >= to;
 
+/** From when to when bars are read for a chart to show so much. */
+function about(slot: MiniSlot, [left, to]: [number, number]): [from: number, to: number] {
+  const { barMs, most, rest, need } = reading(slot);
+  // As much again after it: where the market begins later, that is what is shown.
+  const [before, after] = rest ? [Math.min(NEAR * barMs, most / 5), Math.min(Math.max(NEAR * barMs, to - left), most / 5)] : [need + NEAR * barMs, AFTER * barMs];
+  return [barStart(slot.timeframe, Math.max(oldest(slot.series!), left - before)), barStart(slot.timeframe, to + after)];
+}
+
+/**
+ * A chart given another market or timeframe in a replay far back stands among the bars about its
+ * cursor: all from there to now would be millions. What is left to go to once its newest bars are in:
+ * `at`, in no replay; nowhere, there already or the replay left meanwhile.
+ */
+async function apart(slot: MiniSlot, at: number): Promise<number> {
+  if (slot.replayAt === null) return at;
+  const { gen } = slot;
+  const series = slot.series!;
+  const [a, b] = about(slot, spanOf(slot, { to: at }));
+  const cols = await series.between!(a, b);
+  if (gen === slot.gen && slot.replayAt === at) slot.stand(new Stretch(series, cols, a, b));
+  return 0;
+}
+
 /** The stretch a move is to is read, and the chart stands in it. */
 async function take(slot: MiniSlot, move: Move, dragged: boolean): Promise<void> {
   const { gen } = slot;
@@ -230,11 +253,8 @@ async function take(slot: MiniSlot, move: Move, dragged: boolean): Promise<void>
       }
       dragged = true;
       tried = msg;
-      const { barMs, most, rest, need } = reading(slot);
       const [left, to] = spanOf(slot, msg);
-      // As much again after it: where the market begins later, that is what is shown.
-      const [before, after] = rest ? [Math.min(NEAR * barMs, most / 5), Math.min(Math.max(NEAR * barMs, to - left), most / 5)] : [need + NEAR * barMs, AFTER * barMs];
-      const [a, b] = [barStart(slot.timeframe, Math.max(oldest(series), left - before)), barStart(slot.timeframe, to + after)];
+      const [a, b] = about(slot, [left, to]);
       const cols = await series.between!(a, b);
       if (gen !== slot.gen || !move.due || !far(slot, move.due.msg.to)) return;
       if (cols.time.length > 0) {
@@ -242,7 +262,7 @@ async function take(slot: MiniSlot, move: Move, dragged: boolean): Promise<void>
         slot.engine.set_edge_time(to);
       }
       // Not in its stored files, that is a hole in them; not at an exchange, there is none so old.
-      else if (rest) gone.set(series, b);
+      else if (reading(slot).rest) gone.set(series, b);
       if (move.due.msg === msg) return;
     }
   });
@@ -430,5 +450,5 @@ function home(slot: MiniSlot): void {
 }
 
 // Bundled as a file of its own (worker.ts), which keeps no exports: the engine finds it here.
-export const mini = { hear, tell, loaded, far, more, follow, home };
+export const mini = { hear, tell, loaded, far, apart, more, follow, home };
 (self as unknown as { tradoorMini: typeof mini }).tradoorMini = mini;
