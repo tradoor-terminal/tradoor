@@ -41,7 +41,7 @@
     {
       "name": "engine wasm",
       "path": "dist/assets/tradoor_wasm_bg-*.wasm",
-      "limit": "185 kB",
+      "limit": "186 kB",
       "gzip": true
     },
     {
@@ -53,7 +53,7 @@
     {
       "name": "rules wasm",
       "path": "dist/assets/rules-*.wasm",
-      "limit": "54 kB",
+      "limit": "55.5 kB",
       "gzip": true
     },
     {

@@ -41,6 +41,13 @@ Deno.test('a study’s first id is its defaults, and another takes a value not y
   assertEquals(anotherId(defs[2]!, ['avwap']), null, 'nothing to tell a second one apart by');
 });
 
+Deno.test('Gann Swing searches as a fixed F1 price study', () => {
+  const def: StudyDefinition = { kind: 'gannswing', short: 'GSC F1', group: 'price', params: [] };
+  const [entry] = searchEntries(entries([def]), 'gann swing');
+  assertEquals([entry?.id, entry?.name, entry?.where, defaultId(def)], ['gannswing', 'Gann Swing [F1]', 'on price', 'gannswing']);
+  assertEquals(withScaleRow('gannswing', []), []);
+});
+
 Deno.test('the inputs vwap gained are written only where set, as the engine writes its id', () => {
   const vwap = defs[1]!;
   assertEquals(studyId(vwap, [0, 1, 0, 0, 0, 0, 0, 0, 0, 1]), 'vwap:0:1:0:0', 'the id charts already hold');

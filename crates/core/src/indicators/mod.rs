@@ -11,6 +11,7 @@
 
 pub mod cross;
 pub mod flow;
+pub mod gann_swing;
 pub mod momentum;
 pub mod moon;
 pub mod pivots;

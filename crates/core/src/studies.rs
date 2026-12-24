@@ -34,6 +34,7 @@ pub enum StudyKind {
     Vwap,
     VwapLevels,
     SwingMap,
+    GannSwing,
     OpenInterest,
     Flow,
     /// One of the reader's own formulas (crates/frost-script): its lines come worked out, from the page.
@@ -64,6 +65,7 @@ impl StudyKind {
             Self::Vwap => "vwap",
             Self::VwapLevels => "vwaplevels",
             Self::SwingMap => "swingmap",
+            Self::GannSwing => "gannswing",
             Self::OpenInterest => "oi",
             Self::Flow => "flow",
             Self::Formula => "formula",
@@ -166,7 +168,7 @@ pub const FORMULA_COLORS: [(&str, &str, &str); 12] = [
     ("gray", "#787b86", "#787b8626"),
 ];
 
-pub static STUDIES: [StudyDefinition; 23] = [
+pub static STUDIES: [StudyDefinition; 24] = [
     StudyDefinition { kind: StudyKind::Ema, short: "EMA", group: Group::Price, params: &[p("length", 50, 2, 1000)] },
     StudyDefinition { kind: StudyKind::Sma, short: "SMA", group: Group::Price, params: &[p("length", 50, 2, 1000)] },
     StudyDefinition { kind: StudyKind::Bb, short: "BB", group: Group::Price, params: &[p("length", 20, 2, 1000), x("mult", 2.0, 0.1)] },
@@ -191,6 +193,7 @@ pub static STUDIES: [StudyDefinition; 23] = [
     StudyDefinition { kind: StudyKind::VwapLevels, short: "VWAP Levels", group: Group::Price, params: &[p("periods", 30, 1, 31), p("previous", 1, 0, 1), x("band", 1.0, 0.1)] },
     StudyDefinition { kind: StudyKind::Avwap, short: "Multi-VWAP", group: Group::Price, params: &[] },
     StudyDefinition { kind: StudyKind::SwingMap, short: "Swings", group: Group::Price, params: &[p("left", 5, 1, 100), p("right", 5, 1, 100)] },
+    StudyDefinition { kind: StudyKind::GannSwing, short: "GSC F1", group: Group::Price, params: &[] },
     StudyDefinition { kind: StudyKind::Flow, short: "Flow", group: Group::Price, params: &[] },
     StudyDefinition { kind: StudyKind::Sessions, short: "Sessions", group: Group::Price, params: &[] },
     StudyDefinition { kind: StudyKind::Moon, short: "Moon", group: Group::Price, params: &[] },
@@ -718,6 +721,12 @@ pub fn compute_study_with(spec: &StudySpec, candles: &[Candle], inputs: &StudyIn
         StudyKind::VwapLevels => (study.lines, study.stats) = vwap_levels(inputs, param(0), param(1) == 1, spec.number(2)),
         StudyKind::Vwap => (study.lines, study.fills, study.stats) = vwap(candles, spec),
         StudyKind::SwingMap => (study.lines, study.markers, study.stats) = swing_map(candles, param(0), param(1)),
+        StudyKind::GannSwing => {
+            study.art = Some(Box::new(FormulaArt {
+                lines: indicators::gann_swing::gann_swing(candles),
+                ..FormulaArt::default()
+            }));
+        }
         StudyKind::OpenInterest => {
             let usd = param(1) == 1;
             let (mut bars, closes) = open_interest_bars(candles, inputs);

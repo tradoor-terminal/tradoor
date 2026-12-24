@@ -48,14 +48,14 @@ const MARK: f32 = 34.0;
 /// own hourly and daily bars; volume delta waits for a bar's buyers, which only
 /// a closed one reports.
 fn reads_bars(kind: StudyKind) -> bool {
-    !matches!(kind, StudyKind::VwapLevels | StudyKind::VolumeDelta | StudyKind::VisibleProfile | StudyKind::LiqLevels | StudyKind::Flow | StudyKind::Formula)
+    !matches!(kind, StudyKind::VwapLevels | StudyKind::VolumeDelta | StudyKind::VisibleProfile | StudyKind::LiqLevels | StudyKind::Flow | StudyKind::Formula | StudyKind::GannSwing)
 }
 
 /// The bars a study is worked out over: the closed ones and the forming one,
 /// but closed alone for volume delta, and for open interest, which folds the
 /// forming bar in itself.
 fn study_bars<'a>(kind: StudyKind, closed: &'a [Candle], bars: &'a [Candle]) -> &'a [Candle] {
-    if matches!(kind, StudyKind::OpenInterest | StudyKind::VolumeDelta) { closed } else { bars }
+    if matches!(kind, StudyKind::OpenInterest | StudyKind::VolumeDelta | StudyKind::GannSwing) { closed } else { bars }
 }
 
 /// How often, at most, a tick within the forming bar moves the indicators:
@@ -5673,6 +5673,24 @@ mod tests {
     /// Vertices painted in exactly `color`.
     fn painted(frame: &Frame, color: Color) -> usize {
         frame.colors.chunks(4).filter(|c| *c == [color.r, color.g, color.b, color.a]).count()
+    }
+
+    #[test]
+    fn gann_swing_changes_only_when_the_candle_closes() {
+        let mut c = chart();
+        let first = Candle { open_time: 60_000, open: 8.0, high: 10.0, low: 6.0, close: 8.0, ..Candle::default() };
+        let second = Candle { open_time: 120_000, open: 8.0, high: 11.0, low: 7.0, close: 10.0, ..Candle::default() };
+        c.set_candles(vec![first]);
+        c.set_studies("gannswing");
+        assert!(c.studies[0].art.as_deref().unwrap().lines.is_empty());
+        c.set_live(Some(LiveBar { open_time: second.open_time, open: second.open, high: second.high, low: second.low, close: second.close, volume: 1.0, closed: false }));
+        c.render(second.open_time + 30_000);
+        assert!(c.studies[0].art.as_deref().unwrap().lines.is_empty());
+        c.set_candles(vec![first, second]);
+        let lines = &c.studies[0].art.as_deref().unwrap().lines;
+        assert!(!lines.is_empty());
+        assert!(lines.iter().all(|l| l.color == 0x00bc_d4ff));
+        assert!(painted(c.render(second.open_time + 60_000), Color::rgba(0x00bc_d4ff)) > 0);
     }
 
     #[test]
