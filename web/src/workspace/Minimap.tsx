@@ -23,6 +23,7 @@ import { tl } from '../lib/i18n';
 import { Icon } from '../lib/icons';
 import { parseMarket, symbolOf } from '../lib/markets';
 import { beyond, DAY, dateMarks, detailFor, dragged, firstFrom, followed, gripAt, HEIGHT, heightOf, heights, HOUR, leastFor, MIN_BARS, opensAt, readAll, readFor, SPANS, spanWord, timeAt, timeframeFor, viewAt, windowBox, withDetail, xOf, zoomed, type Grip, type Line, type Span } from '../lib/minimap';
+import { numberIn, SPACING } from '../lib/theme';
 import { isTradeBars, tfLabel, tfMs } from '../lib/timeframes';
 import { formatDateTime, offsetMinutes, timeZone } from '../lib/timezone';
 import { watchPixels } from '../lib/pixel-size';
@@ -30,7 +31,7 @@ import { readJson, readPref, writePref } from '../lib/prefs';
 import { palette, type Palette } from '../panels/flow-canvas';
 import { dockRail } from './dock';
 import { tabsOf, type ChartPanelState } from './model';
-import { behindMaximized, doc, dockOpen, FOOT, marketOf, minimapCharts, minimapDays, onShow, setPanelTimeframe, showMinimap, targetChart, timeframeOf } from './store';
+import { behindMaximized, doc, dockOpen, FOOT, marketOf, minimapCharts, onShow, setPanelTimeframe, setThemeValue, showMinimap, targetChart, timeframeOf } from './store';
 import './minimap.css';
 
 /** Fewer days than this are read again as hours. */
@@ -117,7 +118,7 @@ export function Minimap(props: { /** The one chart it is of; without, the chart 
     if (!was || now.some((v, i) => i < 4 && v !== was[i])) setShown(now);
     if (now[4] && !grip()) setAsked(null);
   };
-  send({ t: 'mini', strip, id: null, url, days: minimapDays(), port: channel.port2 }, [channel.port2]);
+  send({ t: 'mini', strip, id: null, url, port: channel.port2 }, [channel.port2]);
   /** A chart's engine slot comes and goes with its panel, unannounced: looked for ten times a second. */
   const follow = () => {
     const now = chart() ? chartSlot(chart()!.id) : undefined;
@@ -125,15 +126,14 @@ export function Minimap(props: { /** The one chart it is of; without, the chart 
     slot = now;
     setShown(null);
     setAsked(null);
-    send({ t: 'mini', strip, id: now ?? null, url, days: minimapDays() });
+    send({ t: 'mini', strip, id: now ?? null, url });
   };
   const seek = setInterval(follow, 100);
   onCleanup(() => {
     clearInterval(seek);
-    send({ t: 'mini', strip, id: null, url, days: minimapDays(), gone: true });
+    send({ t: 'mini', strip, id: null, url, gone: true });
     channel.port1.close();
   });
-  createEffect(on(minimapDays, (days) => slot && send({ t: 'mini', strip, id: slot, url, days }), { defer: true }));
   // Another market or timeframe on the same chart: its window is told anew once drawn.
   createEffect(on([market, timeframe], () => !grip() && setShown(null), { defer: true }));
 
@@ -259,7 +259,8 @@ export function Minimap(props: { /** The one chart it is of; without, the chart 
   const word = createMemo(() => {
     const [s, d] = [view(), days()];
     if (!s || !d) return '';
-    if (!span() && s.from <= d.time[0]!) return SPANS[0]!.label;
+    // The line's first point is a day's start, the market's first bar some hours into it.
+    if (!span() && s.from < d.time[0]! + DAY) return SPANS[0]!.label;
     return spanWord(s.to - s.from);
   });
   const [menu, setMenu] = createSignal(false);
@@ -370,7 +371,8 @@ export function Minimap(props: { /** The one chart it is of; without, the chart 
     const [w, c, tf] = [asked(), chart(), timeframe()];
     const v = view();
     if (!w || !v || !c || !tf || isTradeBars(tf)) return;
-    const next = timeframeFor(w.to - w.from, tf, doc.timeframes);
+    // Zoomed out as far as the reader has set, a chart as wide as this holds so many.
+    const next = timeframeFor(w.to - w.from, tf, doc.timeframes, doc.theme[SPACING.name] ? width / Number(doc.theme[SPACING.name]) : undefined);
     if (next === tf) return;
     setPanelTimeframe(c.id, next);
     // The strip stays as it is under the hand while the window has room on it.
@@ -671,6 +673,26 @@ export function Minimap(props: { /** The one chart it is of; without, the chart 
               <span>{tl('Show')}</span>
             </button>
           </form>
+          <label class="mini-row" data-tip={SPACING.tip}>
+            <span>{tl('Minimum bar spacing')}</span>
+            <span class="field num">
+              <span>
+                <input
+                  type="number"
+                  step="any"
+                  min={SPACING.least}
+                  max={SPACING.most}
+                  placeholder={tl('Auto')}
+                  value={doc.theme[SPACING.name] ?? ''}
+                  onChange={(e) => {
+                    setThemeValue(SPACING.name, numberIn(e.currentTarget.value, SPACING.least, SPACING.most));
+                    e.currentTarget.value = doc.theme[SPACING.name] ?? '';
+                  }}
+                />
+              </span>
+            </span>
+            <span>{tl('px')}</span>
+          </label>
         </div>
       </Show>
       <div

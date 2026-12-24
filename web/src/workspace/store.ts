@@ -12,7 +12,6 @@ import { readJson, readPref, writePref } from '../lib/prefs';
 import { panelTimeframe, tabsOf, validate, type ChartPanelState, type LinkColor, type Panel, type SyncState, type WorkspaceDoc } from './model';
 import { firstWorkspace } from './first';
 import { aheadOf, keepMarkets, merge, merge3, moveTo, pack, sameDoc, unpack } from './desktops';
-import { miniDays, type MiniDays } from '../lib/minimap-days';
 import { allTimeframes } from '../lib/timeframes';
 
 const LOCAL_KEY = 'workspace';
@@ -117,9 +116,6 @@ export const showMinimap = (where: string, on: boolean): void => {
   const rest = minimaps().filter((w) => w !== where && w !== FOOT);
   keepMinimaps(!on ? rest : where === FOOT ? [FOOT] : [...rest, where]);
 };
-/** How many days back it takes a chart, by this browser. */
-export const [minimapDays, setDays] = createSignal(miniDays(readJson('minimap-days')));
-export const setMinimapDays = (days: readonly unknown[]): void => writePref('minimap-days', JSON.stringify(setDays(miniDays(days))));
 /** Whether any is to be seen: under a chart since closed, or of another desktop, none is. */
 export const minimapOn = (): boolean => minimapAt(FOOT) || minimapCharts().length > 0;
 /** For a switch of them all: every one here taken away, or the foot's put there. */

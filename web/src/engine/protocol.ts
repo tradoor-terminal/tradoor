@@ -2,7 +2,6 @@
 import type { SocketState } from './streams';
 import type { AlertStyle } from '../lib/api';
 import type { ViewKind } from '../lib/chart-view';
-import type { MiniDays } from '../lib/minimap-days';
 
 export type LiveStatus = 'off' | SocketState;
 
@@ -114,6 +113,8 @@ export type ChartEvent =
   | { type: 'editRequested'; id: number }
   | { type: 'toolFinished' }
   | { type: 'needHistory'; before: number }
+  /** A chart far back in its history asked for its newest bars. */
+  | { type: 'newest' }
   | { type: 'paneWeights'; value: string }
   /** The zoom and right offset settled on, `spacing,right`, for the panel to keep. */
   | { type: 'view'; kind: ViewKind; value: string }
@@ -398,7 +399,7 @@ export type ToWorker =
   /** The bars from `from` to `to` (ms) fill the plot. */
   | { t: 'span'; id: string; from: number; to: number }
   /** The chart a minimap (`strip`, its number) is of (null: none), told of on `port` as `MiniView` after each frame; the port comes once, and `gone` is its last. `url`: the engine's side of it (mini.ts); `days`: how far back it goes. */
-  | { t: 'mini'; strip: number; id: string | null; url: string; days: MiniDays; port?: MessagePort; gone?: true }
+  | { t: 'mini'; strip: number; id: string | null; url: string; port?: MessagePort; gone?: true }
   /** The minimap moved: the right edge to `to` at the zoom it is at, or, with `from`, those bars filling the plot. Older bars are read for it. */
   | { t: 'go'; id: string; to: number; from?: number; url?: string }
   /** `shift`: held, so lines being drawn stay level. `ctrl` (or Cmd): a weak magnet while held. */

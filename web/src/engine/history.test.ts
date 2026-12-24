@@ -195,3 +195,40 @@ Deno.test('bars of the chart\'s own length pass as the engine would fold them, t
   assertEquals(unfolded(bars(1 / 60, 300), 1_000, start + 1e12), null, 'seconds');
   assertEquals(unfolded(emptyCols(), MINUTE, start)?.time.length, 0);
 });
+
+Deno.test('a stretch far back is read apart from the bars held, page beside page, with none missing and none twice', async () => {
+  const now = Math.floor(Date.now() / MINUTE) * MINUTE;
+  const relayed = { asked: 0 };
+  const restore = fakeBinance(() => now, undefined, relayed);
+  try {
+    const series = new Series('binance-perp:BTCUSDT|1m|between', parseMarket('binance-perp:BTCUSDT')!, '1m', 'exchange', []);
+    await series.ensure(20);
+    const held = series.cols;
+    const from = now - 400 * 24 * 60 * MINUTE;
+    const got = await series.between(from, from + 4_000 * MINUTE);
+    assertEquals([got.time[0], got.time.length, breaks(got.time)], [from, 4_000, 0]);
+    assertEquals(series.cols, held, 'what the chart holds up to now is as it was');
+    assertEquals([series.first, series.most >= 4_000], [0, true]);
+  } finally {
+    restore();
+  }
+});
+
+Deno.test('nor at an exchange that sends the newest bars closed by the end asked for, whatever the start', async () => {
+  const real = globalThis.fetch;
+  globalThis.fetch = ((input: string | URL | Request) => {
+    const q = new URL(String(input)).searchParams;
+    const newest = Math.floor(Number(q.get('endTime')) / MINUTE) * MINUTE - MINUTE;
+    const rows = Array.from({ length: Number(q.get('limit')) }, (_, i) => [newest - i * MINUTE, '1', '2', '0.5', '1.5', '10']).reverse();
+    return Promise.resolve(new Response(JSON.stringify(rows), { status: 200 }));
+  }) as typeof fetch;
+  try {
+    const series = new Series('binance-perp:BTCUSDT|1m|closed', parseMarket('binance-perp:BTCUSDT')!, '1m', 'exchange', []);
+    const from = Math.floor(Date.now() / MINUTE) * MINUTE - 300 * 24 * 60 * MINUTE;
+    const parts = [await series.between(from, from + 4_000 * MINUTE), await series.between(from + 4_000 * MINUTE, from + 5_000 * MINUTE)];
+    const { time } = concatCols(parts);
+    assertEquals([time[0], time.length, breaks(time)], [from, 5_000, 0]);
+  } finally {
+    globalThis.fetch = real;
+  }
+});

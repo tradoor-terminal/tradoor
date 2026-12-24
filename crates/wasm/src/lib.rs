@@ -403,6 +403,10 @@ impl ChartEngine {
         self.chart.set_replay(on);
     }
 
+    pub fn set_apart(&mut self, on: bool) {
+        self.chart.set_apart(on);
+    }
+
     pub fn bar_time_at(&self, x: f32) -> Option<f64> {
         self.chart.bar_time_at(self.chart.chart_x(x)).map(|t| t as f64)
     }
@@ -515,6 +519,7 @@ impl ChartEngine {
                         set(&o, "type", "needHistory");
                         set(&o, "before", before as f64);
                     }
+                    Event::Newest => set(&o, "type", "newest"),
                     Event::PaneWeightsChanged(value) => {
                         set(&o, "type", "paneWeights");
                         set(&o, "value", value);

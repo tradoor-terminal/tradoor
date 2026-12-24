@@ -126,9 +126,9 @@ export function dragged(grip: Grip, window: Span, ms: number, bounds: Span, leas
 const MAX_BARS = 1_500;
 const GOOD_BARS = 750;
 
-/** The timeframe for a window stretched to `ms`: the chart's own while it can show it, else the first longer one that shows it well. */
-export function timeframeFor(ms: number, timeframe: string, list: readonly string[]): string {
-  if (ms / tfMs(timeframe) <= MAX_BARS) return timeframe;
+/** The timeframe for a window stretched to `ms`: the chart's own while it can show it (`most` bars), else the first longer one that shows it well. */
+export function timeframeFor(ms: number, timeframe: string, list: readonly string[], most = MAX_BARS): string {
+  if (ms / tfMs(timeframe) <= most) return timeframe;
   const longer = [...list].sort(tfCompare).filter((tf) => tfMs(tf) > tfMs(timeframe));
   return longer.find((tf) => ms / tfMs(tf) <= GOOD_BARS) ?? longer.at(-1) ?? timeframe;
 }

@@ -98,6 +98,45 @@ pub struct Frame {
     pub smooth: bool,
 }
 
+/// Upright marks a pixel or so wide, one a bar. Zoomed out so far that several bars stand on one
+/// pixel column (`crowded`), theirs are drawn as one, as far as they reach together and in the
+/// colour of the last that reached further: a screen of thirty thousand bars has two thousand columns.
+#[derive(Default)]
+pub struct Marks {
+    crowded: bool,
+    x: f32,
+    top: f32,
+    bottom: f32,
+    width: f32,
+    color: Color,
+}
+
+impl Marks {
+    pub fn new(crowded: bool) -> Self {
+        Self { crowded, ..Self::default() }
+    }
+
+    pub fn add(&mut self, f: &mut Frame, x: f32, y0: f32, y1: f32, width: f32, color: Color) {
+        let (top, bottom) = (y0.min(y1), y0.max(y1));
+        if self.crowded && self.width > 0.0 && self.x == x {
+            if top < self.top || bottom > self.bottom {
+                (self.top, self.bottom, self.color) = (self.top.min(top), self.bottom.max(bottom), color);
+            }
+            return;
+        }
+        self.done(f);
+        *self = Self { crowded: self.crowded, x, top, bottom, width, color };
+    }
+
+    /// The one still held, drawn: at the end of them.
+    pub fn done(&mut self, f: &mut Frame) {
+        if self.width > 0.0 {
+            f.crisp_rect(self.x - self.width / 2.0, self.top, self.width, self.bottom - self.top, self.color);
+            self.width = 0.0;
+        }
+    }
+}
+
 impl Frame {
     /// Start a frame, keeping the buffers' capacity from the last one.
     pub fn begin(&mut self, width: f32, height: f32, dpr: f32, background: Color) {
@@ -351,7 +390,38 @@ impl Frame {
         (t0 < t1).then(|| ((t0 * len / period).floor() * period, t1 * len))
     }
 
+    /// A line's points where more than two of them fall on each pixel column, less those that would not
+    /// show: of a column its first, the furthest up and down, and its last. None: as few as they come.
+    fn thinned(&self, points: &[(f32, f32)]) -> Option<Vec<(f32, f32)>> {
+        let (first, last) = (points.first()?, points.last()?);
+        if points.len() as f32 <= 2.0 + 2.1 * self.dpr * (last.0 - first.0).abs() {
+            return None;
+        }
+        let mut out = vec![*first];
+        // The furthest up and down of the column so far, the later of the two second.
+        let mut reach = (*first, *first);
+        for w in points.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            if (a.0 * self.dpr) as i32 != (b.0 * self.dpr) as i32 {
+                out.extend([reach.0, reach.1, a, b]);
+                reach = (b, b);
+            } else {
+                let (lo, hi) = (reach.0.1.min(reach.1.1), reach.0.1.max(reach.1.1));
+                if b.1 < lo {
+                    reach = (if reach.0.1 > reach.1.1 { reach.0 } else { reach.1 }, b);
+                } else if b.1 > hi {
+                    reach = (if reach.0.1 < reach.1.1 { reach.0 } else { reach.1 }, b);
+                }
+            }
+        }
+        out.extend([reach.0, reach.1, *last]);
+        out.dedup();
+        Some(out)
+    }
+
     pub fn polyline(&mut self, points: &[(f32, f32)], width: f32, color: Color) {
+        let fewer = self.thinned(points);
+        let points = fewer.as_deref().unwrap_or(points);
         for w in points.windows(2) {
             self.line(w[0].0, w[0].1, w[1].0, w[1].1, width, color);
         }
@@ -396,7 +466,8 @@ impl Frame {
     /// closer together than a dash would otherwise draw it solid.
     pub fn dashed_polyline(&mut self, points: &[(f32, f32)], width: f32, color: Color, dash: f32, gap: f32) {
         let (mut on, mut left) = (true, dash);
-        for w in points.windows(2) {
+        let fewer = self.thinned(points);
+        for w in fewer.as_deref().unwrap_or(points).windows(2) {
             let (dx, dy) = (w[1].0 - w[0].0, w[1].1 - w[0].1);
             let len = dx.hypot(dy);
             if len <= 0.0 || !len.is_finite() {
@@ -420,9 +491,16 @@ impl Frame {
     }
 
     pub fn band(&mut self, upper: &[(f32, f32)], lower: &[(f32, f32)], color: Color) {
-        for i in 1..upper.len().min(lower.len()) {
-            self.triangle(upper[i - 1], lower[i - 1], upper[i], color);
-            self.triangle(upper[i], lower[i - 1], lower[i], color);
+        let n = upper.len().min(lower.len());
+        let mut j = 0;
+        for i in 1..n {
+            // Of points closer together than two a pixel, one a pixel.
+            if i + 1 < n && (upper[i].0 - upper[j].0).abs() * self.dpr < 0.95 && (upper[i].0 - upper[i - 1].0).abs() * self.dpr < 0.48 {
+                continue;
+            }
+            self.triangle(upper[j], lower[j], upper[i], color);
+            self.triangle(upper[i], lower[j], lower[i], color);
+            j = i;
         }
     }
 

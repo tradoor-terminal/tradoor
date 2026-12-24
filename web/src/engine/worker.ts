@@ -281,7 +281,7 @@ class Slot {
   private depth = 0;
   series: CandleSeries | null = null;
   /** Closed bars at the chart's timeframe, as the engine holds them. */
-  private closed: Cols = emptyCols();
+  closed: Cols = emptyCols();
   /** Bars the stream closed that stored history and REST do not cover yet. */
   private extra: Bar[] = [];
   /** The newest bar stored history or REST vouches for; `extra` is the rest. */
@@ -300,6 +300,8 @@ class Slot {
   footprint = false;
   /** A bar replay's cursor: bars opening from here on are hidden. Null when live. */
   replayAt: number | null = null;
+  /** Taken far back by its minimap: the bars about where it stands, in place of all those up to now (mini.ts). */
+  far: CandleSeries | null = null;
   /** The bars the engine holds, newest last, and what it holds at rest (see WINDOW_BARS). */
   window = Number.POSITIVE_INFINITY;
   private rest = Number.POSITIVE_INFINITY;
@@ -348,7 +350,7 @@ class Slot {
   private liquidationMarkets: string[] = [];
   private liquidationKey = '';
   /** The studies as last set, for whether open interest is shown. */
-  private studies = '';
+  studies = '';
   /** The reader's formulas on this chart, and the closed bars the engine last had, which they run over. */
   private formulas: FormulaRun[] = [];
   /** The legend's hidden layers: a formula among them is run once, for its legend, and then left alone. */
@@ -367,7 +369,7 @@ class Slot {
   /** Markets the formulas read besides this chart's: see others.ts. Null until one asks. */
   private others: OtherMarkets | null = null;
   /** The strategy tester's: its bars are handed to the page as they change, and its trades drawn as it says. */
-  private watching = false;
+  watching = false;
   /** The formula ids its drawing goes under now. */
   private strategyIds: string[] = [];
   private readonly openInterest = new OpenInterestFeed((steps) => {
@@ -516,7 +518,11 @@ class Slot {
   /** The chart's closed bars to the page, now and as they change, while its strategy tester runs. */
   watchBars(on: boolean): void {
     this.watching = on;
-    if (on && this.formulaBars) this.postBars(this.formulaBars);
+    // It tests up to now: a chart far back comes to its newest bars.
+    if (on && this.far) {
+      this.stand(null);
+      this.engine.show_newest();
+    } else if (on && this.formulaBars) this.postBars(this.formulaBars);
   }
 
   private postBars(k: FormulaBars): void {
@@ -683,7 +689,8 @@ class Slot {
     // A window's first bar moves as it widens and narrows: open interest keeps
     // to the first bar of the history behind it instead, and is not fetched again.
     const from = Number.isFinite(this.window) ? this.series?.cols.time : this.closed.time;
-    const first = from?.[0] ?? Number.NaN;
+    // Far back, all the server has: its first bar moves on with each piece read.
+    const first = this.far ? 0 : (from?.[0] ?? Number.NaN);
     let barMs = 0;
     try {
       barMs = info(this.timeframe).barMs;
@@ -761,7 +768,7 @@ class Slot {
 
   /** One just now: no part of a chart in a replay, which stands in the past. */
   private liquidated(usd: number, long: boolean, mark: number): void {
-    if (this.replayAt === null) this.engine.push_liquidation(usd, long, mark, Date.now());
+    if (this.replayAt === null && !this.far) this.engine.push_liquidation(usd, long, mark, Date.now());
   }
 
   private watchDirectly(markets: string[]): void {
@@ -825,7 +832,8 @@ class Slot {
     this.owed = Number.NEGATIVE_INFINITY;
     this.feed?.free();
     this.feed = null;
-    this.series = null;
+    this.series = this.far = null;
+    this.engine.set_apart(false);
   }
 
   async load(market: string, timeframe: string, bars = CHART_BARS, force = false): Promise<void> {
@@ -877,8 +885,16 @@ class Slot {
       this.series = series;
       // Bars back to where it was scrolled, where they can be had; else it opens at the newest.
       const ago = (Date.now() - this.stay) / tf.barMs;
-      if (ago > (series.source === 'archive' ? MAX_STAY_BARS : MAX_STAY_REST)) this.stay = 0;
-      this.cleanup.push(series.subscribe(() => this.stay || this.refold()));
+      // Further back its minimap takes it, where it has one: once the newest are in.
+      const back = scope.tradoorMini?.far(this, this.stay) ? this.stay : 0;
+      if (back || ago > (series.source === 'archive' ? MAX_STAY_BARS : MAX_STAY_REST)) this.stay = 0;
+      this.cleanup.push(
+        series.subscribe(() => {
+          // Far back, that a bar closed is only noted: `ask` waits for it.
+          if (this.far) this.foldedLast = series.cols.time.at(-1)!;
+          else if (!this.stay) this.refold();
+        }),
+      );
       // The stream is asked for beside the history, and the forming bar from
       // REST with them, so both are in hand when the closed bars are drawn.
       const early = this.liveEarly(tf);
@@ -892,7 +908,7 @@ class Slot {
       this.refold();
       // No bars to hold a place in: those that come later are drawn as they do.
       this.stay = 0;
-      scope.tradoorMini?.loaded(this);
+      scope.tradoorMini?.loaded(this, false, back);
       this.reach();
       if (this.replayAt !== null) this.postReplay();
       if (!early) this.startLive(gen, tf);
@@ -957,25 +973,39 @@ class Slot {
     return this.closed.time.at(-1) ?? Number.NEGATIVE_INFINITY;
   }
 
+  /** Among the bars of `far`, or (null) back at the newest. */
+  stand(far: CandleSeries | null): void {
+    this.far = far;
+    this.engine.set_apart(!!far);
+    if (far) {
+      this.engine.clear_live();
+      this.engine.clear_liquidations();
+      // The months between it and now are let go.
+      if (Number.isFinite(this.window)) this.window = this.rest;
+    }
+    this.refold();
+  }
+
   refold(): void {
-    const series = this.series;
+    const { far } = this;
+    const series = far ?? this.series;
     if (!series) return;
-    if (Number.isFinite(this.window)) {
+    if (!far && Number.isFinite(this.window)) {
       // As the week goes on, the window at rest keeps back to its open.
       const rest = this.restWindow(info(this.timeframe));
       this.window = this.window <= this.rest ? rest : Math.max(this.window, rest);
       this.rest = rest;
     }
-    const c = this.tail(series);
+    const c = far ? far.cols : this.tail(series);
     const folded = foldNow(this.timeframe, c);
     const last = folded.time.at(-1) ?? Number.NEGATIVE_INFINITY;
-    this.foldedLast = last;
+    if (!far) this.foldedLast = last;
     // A ratio has no exchange's tick to keep to: its decimals come from its own
     // moves. Any other market's are read off its prices (-1).
-    this.engine.set_price_decimals(series.source === 'ratio' ? (series as RatioSeries).decimals() : -1);
+    this.engine.set_price_decimals(series.source === 'ratio' ? (this.series as RatioSeries).decimals() : -1);
     this.engine.set_price_billions(inBillions(this.market));
-    this.extra = this.extra.filter((b) => b.time > last);
-    const closed = this.extra.length > 0 ? concatCols([folded, barCols(this.extra)]) : folded;
+    if (!far) this.extra = this.extra.filter((b) => b.time > last);
+    const closed = !far && this.extra.length > 0 ? concatCols([folded, barCols(this.extra)]) : folded;
     // The exchange vouching for a bar the stream already closed changes no bar:
     // working every study out again over all of them — the slowest thing a long
     // minute chart does, and asked for again until the exchange answers — is skipped.
@@ -1015,7 +1045,7 @@ class Slot {
 
   /** Back about the newest bars, the window lets the older ones go again. */
   private narrow(): void {
-    if (this.window <= this.rest || this.replayAt !== null) return;
+    if (this.far || this.window <= this.rest || this.replayAt !== null) return;
     const held = Math.min(this.window, this.closed.time.length);
     if (this.engine.visible_from() < held - this.rest + WIDEN_BARS) return;
     this.window = this.rest = this.restWindow(info(this.timeframe));
@@ -1063,7 +1093,7 @@ class Slot {
 
   private pushCandles(): void {
     const all = this.replayAt === null ? this.closed : sliceCols(this.closed, 0, this.replayEnd());
-    const k = lastBars(all, this.window);
+    const k = this.far ? all : lastBars(all, this.window);
     this.engine.set_candles(...columnsOf(k));
     if (this.fresh) {
       // A market of its own opens at its own last bars, not where the one
@@ -1094,7 +1124,7 @@ class Slot {
     this.runFormulas();
     this.metaDirty = true;
     if (this.live) this.setPrice(this.live.close);
-    else if (k.time.length > 0) this.setPrice(k.close.at(-1)!);
+    else if (k.time.length > 0 && !this.far) this.setPrice(k.close.at(-1)!);
   }
 
   private startLive(gen: number, tf: TfInfo): void {
@@ -1207,7 +1237,7 @@ class Slot {
       if (prev.time > this.lastClosedTime()) {
         const done = { ...prev, closed: true, buy: this.takers.get(prev.time) };
         this.extra.push(done);
-        if (this.candlesIn) {
+        if (this.candlesIn && !this.far) {
           this.closed = concatCols([this.closed, barCols([done])]);
           if (this.replayAt === null) this.pushCandles();
         }
@@ -1294,7 +1324,7 @@ class Slot {
       else this.engine.clear_live();
       this.liveBar = r;
     } else {
-      const b = this.live;
+      const b = this.far ? null : this.live;
       if (b && b.time > this.lastClosedTime()) this.engine.set_live(b.time, b.open, b.high, b.low, b.close, b.volume);
       this.liveBar = b && b.time > this.lastClosedTime() ? b : null;
     }
@@ -1308,7 +1338,7 @@ class Slot {
 
   /** The bar a replay's cursor stands inside, as far as its base bars have come. */
   private replayBar(): Bar | null {
-    const c = this.series?.cols;
+    const c = (this.far ?? this.series)?.cols;
     if (!c || this.replayAt === null) return null;
     const time = bar_start(this.timeframe, this.replayAt);
     const from = lowerBound(c.time, time);
@@ -1366,6 +1396,8 @@ class Slot {
     if (keepView && anchor !== null) this.engine.pin_view(this.newestAt(anchor));
     this.replayAt = at;
     this.engine.set_replay(at !== null);
+    // A replay's last bar is its price, far back too.
+    this.engine.set_apart(!!this.far && at === null);
     if (at === null) {
       this.engine.clear_live();
       this.liveBar = null;
@@ -1375,7 +1407,9 @@ class Slot {
       this.engine.clear_liquidations();
     }
     this.closed = emptyCols();
-    this.refold();
+    // Left for the newest bars, from wherever it stood.
+    if (at === null && !keepView) this.stand(null);
+    else this.refold();
     if (at === null && !keepView) this.engine.show_newest();
     this.postReplay();
   }
@@ -1475,12 +1509,14 @@ class Slot {
   private flushEvents(): void {
     for (const event of this.engine.take_events() as ChartEvent[]) {
       if (event.type === 'needHistory') void this.loadOlder();
+      else if (event.type === 'newest') scope.tradoorMini!.home(this);
       else post({ t: 'event', id: this.id, event });
     }
   }
 
   private async loadOlder(): Promise<void> {
     const { series } = this;
+    if (this.far) return scope.tradoorMini!.more(this, true);
     // A replay has every bar folded: the window is only how many of them the engine is given.
     const folded = this.replayAt !== null && this.replayEnd() > this.window;
     // Bars already held come into the window before any are fetched.
@@ -1736,7 +1772,7 @@ function keepInStep(from: Slot): void {
   for (const slot of slots.values()) {
     if (slot === from) continue;
     if (syncCrosshair) slot.engine.set_linked_crosshair(time);
-    if (moved) {
+    if (moved && !scope.tradoorMini?.follow(slot, edge)) {
       slot.engine.set_edge_time(edge);
       slot.edge = slot.engine.edge_time();
     }
@@ -1758,7 +1794,7 @@ function handle(msg: ToWorker): void {
   }
   if (msg.t === 'mini' || msg.t === 'go') {
     void (miniIn ??= import(/* @vite-ignore */ msg.url!)).then(
-      () => scope.tradoorMini!.hear(msg, slots, info, intervalMs),
+      () => scope.tradoorMini!.hear(msg, slots, info, intervalMs, bar_start),
       () => (miniIn = undefined),
     );
     return;
@@ -1941,6 +1977,7 @@ function handle(msg: ToWorker): void {
       slot.engine.set_selected(msg.value ?? Number.NaN);
       break;
     case 'resetView':
+      scope.tradoorMini?.home(slot);
       slot.engine.reset_view();
       break;
     case 'autoScale':
@@ -1948,9 +1985,11 @@ function handle(msg: ToWorker): void {
       slot.afterInput();
       break;
     case 'range':
+      scope.tradoorMini?.home(slot);
       slot.engine.show_range(msg.days ?? Number.NaN);
       break;
     case 'span':
+      scope.tradoorMini?.home(slot);
       slot.engine.show_span(msg.from, msg.to);
       break;
     case 'pointer':

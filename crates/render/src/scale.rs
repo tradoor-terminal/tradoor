@@ -124,7 +124,8 @@ impl TimeScale {
         self.clamp();
     }
 
-    /// At least a few columns always stay on screen, at either end.
+    /// At least a few columns always stay on screen, at either end: three, and ten
+    /// pixels of them where many stand on one.
     pub fn clamp(&mut self) {
         if self.width <= 0.0 || self.bars == 0 {
             return;
@@ -133,7 +134,7 @@ impl TimeScale {
         let total = self.total_columns();
         // Half the plot when fewer than six columns fit, or a close zoom would push
         // the newest bars off screen to honour the three.
-        let keep = 3.0f64.min(total).min(visible / 2.0);
+        let keep = (10.0 / self.bar_spacing).max(3.0).min(total).min(visible / 2.0);
         let max = visible - keep;
         let min = -total + keep;
         self.right_offset = self.right_offset.within(min.min(max), max.max(min));
@@ -332,6 +333,19 @@ mod tests {
     /// Ten bars squeezed into two columns, the rest a column each.
     fn warped() -> TimeScale {
         TimeScale { warp: vec![(100.0, 100.0), (110.0, 102.0)], ..scale() }
+    }
+
+    #[test]
+    fn zoomed_far_out_a_scroll_leaves_bars_that_can_be_seen() {
+        let mut t = scale();
+        (t.min_spacing, t.bars) = (0.02, 5_000);
+        t.zoom_at(t.width, 1e-6);
+        assert_eq!(t.bar_spacing, 0.02);
+        for (far, seen) in [(1e9, t.width - 10.0), (-1e9, 10.0)] {
+            t.pan(far);
+            let x = if far > 0.0 { t.x(-0.5) } else { t.x(4_999.5) };
+            assert!((x - seen).abs() < 0.1, "{x}, not {seen}");
+        }
     }
 
     #[test]

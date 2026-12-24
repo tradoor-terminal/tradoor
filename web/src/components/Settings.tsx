@@ -5,14 +5,13 @@ import { OWNER_PATTERN, ownerId, session, switchOwner } from '../lib/owner';
 import { ALL_EXCHANGES, ExchangeLogo } from '../lib/exchanges';
 import { Icon, type IconName } from '../lib/icons';
 import { deviceZone, LOCAL_ZONE, offsetLabel, offsetMinutes, TIME_ZONE_KEY, timeZone } from '../lib/timezone';
-import { CANDLE_PARTS, CHART_THEME, FONT_BOLD, FONT_PX, LEGEND, TEXT_SCALE, UI_THEME, WATERMARK } from '../lib/theme';
+import { CANDLE_PARTS, CHART_THEME, FONT_BOLD, FONT_PX, LEGEND, numberIn, SPACING, TEXT_SCALE, UI_THEME, WATERMARK } from '../lib/theme';
 import { WATERMARK_PARTS, WATERMARK_PLACES } from './Watermark';
 import { THEMES, themeOf, withTheme, type ThemePreset } from '../lib/themes';
 import { LayoutsMenu } from './LayoutsMenu';
 import { formatDateTime } from '../lib/timezone';
 import { historySettings, KEEP_MB, storeHistorySettings, type HistorySettings } from '../lib/history-settings';
-import { MINI_LEAST, MINI_MOST } from '../lib/minimap-days';
-import { doc, minimapDays, minimapOn, resetWorkspace, setMinimapDays, setThemeValue, switchMinimap, update } from '../workspace/store';
+import { doc, minimapOn, resetWorkspace, setThemeValue, switchMinimap, update } from '../workspace/store';
 import { AccountCard, Brand, clock, localServer } from './Account';
 import { forgetRecorded, KEEP_DAYS, recorderSettings, setRecorderSettings } from '../lib/fp-recorder';
 import { usage } from '../lib/fp-store';
@@ -864,21 +863,28 @@ function WatermarkCard() {
 const splitParts = (raw: string) => raw.split(',').filter(Boolean);
 
 /** A number kept in the theme, empty for the engine's own. */
-function NumberRow(props: { label: string; tip: string; name: string; fallback: number; min: number; max: number; unit: string }) {
+/** A number of the charts' look, the app's own while it is the `fallback` or, where that depends on the chart (none given), left empty. */
+function NumberRow(props: { label: string; tip: string; name: string; fallback?: number; min: number; max: number; unit: string }) {
   return (
     <Row label={props.label} tip={props.tip}>
-      <div class="set-inline">
-        <input
-          class="box num"
-          type="number"
-          min={props.min}
-          max={props.max}
-          value={doc.theme[props.name] ?? props.fallback}
-          onChange={(e) => {
-            const v = Number(e.currentTarget.value);
-            setThemeValue(props.name, Number.isFinite(v) && v >= props.min && v <= props.max && v !== props.fallback ? String(v) : null);
-          }}
-        />
+      <div class="set-inline set-field">
+        <label class="field num">
+          <span>
+            <input
+              type="number"
+              step="any"
+              min={props.min}
+              max={props.max}
+              placeholder={props.fallback === undefined ? tl('Auto') : undefined}
+              value={doc.theme[props.name] ?? props.fallback ?? ''}
+              onChange={(e) => {
+                const v = numberIn(e.currentTarget.value, props.min, props.max);
+                setThemeValue(props.name, v === String(props.fallback) ? null : v);
+                e.currentTarget.value = doc.theme[props.name] ?? String(props.fallback ?? '');
+              }}
+            />
+          </span>
+        </label>
         <span class="dim">{tl(props.unit)}</span>
       </div>
     </Row>
@@ -896,6 +902,7 @@ function ChartCard() {
         <NumberRow label="Top margin" tip="Empty room above the highest bar on screen" name="marginTop" fallback={20} min={0} max={45} unit="%" />
         <NumberRow label="Bottom margin" tip="Empty room under the lowest bar on screen" name="marginBottom" fallback={10} min={0} max={45} unit="%" />
         <NumberRow label="Right margin" tip="Empty bars right of the last one, where the chart opens or resets" name="rightBars" fallback={2} min={0} max={200} unit="bars" />
+        <NumberRow label="Minimum bar spacing" tip={SPACING.tip} name="minSpacing" min={SPACING.least} max={SPACING.most} unit="px" />
         <Row label="Pane separators" tip="The line between the price pane and each pane under it">
           <div class="set-inline">
             <label class="set-check">
@@ -915,36 +922,6 @@ function ChartCard() {
               <span>{minimapOn() ? tl('Shown') : tl('Off')}</span>
             </label>
           </Row>
-          <Show when={minimapOn()}>
-            <Row label="Minimap goes back" tip="How many days back the minimap can take a chart: up to 365 on 1m, 730 on 5m to 30m. Far back, the charts pause for a moment as each bar closes, and some exchanges give less. 1h and longer go back to the start">
-              <div class="set-inline set-days">
-                <For each={['1m', '5m–30m']}>
-                  {(tf, i) => (
-                    <>
-                      <span class="num">{tf}</span>
-                      <label class="field num">
-                        <span>
-                          <input
-                            type="number"
-                            aria-label={tf}
-                            min={MINI_LEAST}
-                            max={MINI_MOST[i()]}
-                            value={minimapDays()[i()]}
-                            onChange={(e) => {
-                              const v = e.currentTarget.value || null;
-                              setMinimapDays(i() ? [minimapDays()[0], v] : [v, minimapDays()[1]]);
-                              e.currentTarget.value = String(minimapDays()[i()]);
-                            }}
-                          />
-                        </span>
-                      </label>
-                    </>
-                  )}
-                </For>
-                <span class="dim">{tl('days')}</span>
-              </div>
-            </Row>
-          </Show>
         </Show>
         <Row label="Username on pictures" tip="Chart pictures carry your @username in the line over the chart, in this browser">
           <label class="set-check">

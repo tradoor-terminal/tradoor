@@ -803,15 +803,33 @@ market's daily bars, read whole and in finer ones for a short stretch, never the
 chart's own: a minute chart holds days, not years. The worker's side is
 `engine/mini.ts`, fetched with the first minimap shown. It tells the page the
 chart's window after each drawn frame, on a port for each strip, and takes the
-chart where its strip is moved to. How far that goes is held to 138 days on 1m and 347
-on the longer minutes, or what the reader sets (`lib/minimap-days.ts`, at most 365
-and 730), as the engine works over every bar it holds each time one closes; 1h and
-above go back to the start. A chart scrolled on past that by hand takes its strip
-with it (`beyond`): as long as before, the window in its middle again, half a strip
-of older history to its left to be pressed on, and what was seen still there coming
-forward.
-Older bars are read by one reader per chart, whose target a drag moves on; a read
-per step would each fetch a file more.
+chart where its strip is moved to.
+
+A chart taken far back holds a stretch of its history alone, not every bar up to
+now, for the engine works over all it holds each time a bar closes: a minute chart
+with three years up to now stood still for 1.7 seconds at each. Further back than
+40,000 of its bars (8,000 where they come from the exchange itself, not stored
+files) it stands in a `Stretch` (`mini.ts`), a series of its own that `Slot.far`
+puts in place of the market's: about 13,000 bars round the place, with the week
+before it for levels and a weekly VWAP. Scrolled on by hand it is read on that way
+and let go of behind; back within half that distance of now, the chart takes its own
+bars again. Nothing of now is drawn or streamed into it (`set_apart`: no last price,
+countdown or live bar), and a double click on the time axis is the way back. A chart
+whose strategy tester is open keeps every bar up to now, and so goes back only as
+far as it can hold them (`held`). How far back there is, is the market's first
+stored bar, or, at an exchange that keeps few, found by asking once (`gone`).
+
+A chart scrolled on past what its strip shows takes the strip with it (`beyond`): as
+long as before, the window in its middle again, half a strip of older history to its
+left to be pressed on, and what was seen still there coming forward. Older bars are
+read by one reader per chart, whose target a drag moves on; dragged through years, it
+reads where the hand rests.
+
+**The least bar spacing** (`chart/minSpacing`, beside the margins in Settings and in
+the minimap's own menu) is how far a chart zooms out, down to 0.02 pixels a bar. Many
+bars on one pixel column are drawn as one mark from their lowest to their highest
+(`Marks` and `Frame::thinned` in `paint.rs`), so the cost goes by the pixels, not the
+bars; and ten pixels of bars always stay in view.
 
 ## Why these choices
 

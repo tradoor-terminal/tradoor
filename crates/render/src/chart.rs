@@ -9,7 +9,7 @@ use tradoor_core::live::LiveBar;
 use tradoor_core::indicators::profile::value_area;
 use tradoor_core::indicators::bar_delta;
 use tradoor_core::studies::{anchor_period, compute_study_with, idle_study, open_interest_live, parse_studies, ComputedStudy, Group, LineStyle, LineType, Pattern, StudyFill, StudyInputs, StudyKind, StudySpec, Tone, source_price, FROM_EDGE, RIGHT_EDGE};
-use tradoor_core::time::DAY;
+use tradoor_core::time::{DAY, HOUR};
 use tradoor_core::{Candle, ChartTimeframe, Interval};
 use tradoor_core::timeframe::Source;
 
@@ -17,7 +17,7 @@ use crate::color::Color;
 use crate::drawings::{self, Anchor, Dash, DrawingKind, DrawingShape, DrawingStyle, Placed, Profile, MAX_POINTS};
 use crate::footprint;
 use crate::geometry::{logical_to_time, time_to_logical, visible_slice, Ribbon};
-use crate::paint::{Align, Baseline, Frame, Rect};
+use crate::paint::{Align, Baseline, Frame, Marks, Rect};
 use crate::scale::{PriceScale, ScaleMode, TimeScale, MIN_BAR_SPACING};
 use crate::tpo;
 use crate::theme::Theme;
@@ -40,6 +40,9 @@ const FEW_BARS: f64 = 30.0;
 /// them, three times as many as at this. Longer charts zoom out to `MIN_BAR_SPACING`.
 const MAX_SHOWN_SHORT_BARS: f64 = 1_500.0;
 const SHORT_BAR_MS: i64 = 15 * 60_000;
+/// The least of the least spacing a reader may set (Settings and the minimap's menu, "Minimum bar
+/// spacing"), in place of both of those: fifty bars a pixel, seven years of hours on a screen.
+const LEAST_BAR_SPACING: f64 = 0.02;
 const RIGHT_MARGIN_BARS: f64 = 2.0;
 /// The tradoor mark's size, in CSS pixels.
 const MARK: f32 = 34.0;
@@ -147,6 +150,8 @@ pub enum Event {
     ToolFinished,
     /// The view is near the oldest bar held.
     NeedHistory { before: i64 },
+    /// The newest bars are asked for by a chart holding a stretch of the past (`set_apart`).
+    Newest,
     PaneWeightsChanged(String),
     /// The footprint's table was dragged: how tall a row of it now stands.
     FootprintTableChanged(f32),
@@ -583,6 +588,8 @@ pub struct Chart {
     footprint_fitted: bool,
     /// A bar replay is under way.
     replay: bool,
+    /// The bars held are a stretch of the past, its last one not the market's: see `set_apart`.
+    apart: bool,
     /// A bar's time, and where on the plot the next layout puts it back.
     view_pin: Option<(i64, f64)>,
     /// Pixels a column and columns right of the newest bar the next opening
@@ -711,6 +718,7 @@ impl Chart {
             footprint_grid: 0.0,
             footprint_fitted: true,
             replay: false,
+            apart: false,
             view_pin: None,
             view_wanted: None,
             view_default: None,
@@ -1832,6 +1840,16 @@ impl Chart {
         }
     }
 
+    /// The bars held are those about a place far back, more of the market's after them: the last of
+    /// them is no price of now, so neither its line, its count to the close nor the studies' newest
+    /// values are drawn, and going to the newest bars asks for them (`Event::Newest`).
+    pub fn set_apart(&mut self, on: bool) {
+        if self.apart != on {
+            self.apart = on;
+            self.touch();
+        }
+    }
+
     /// When the bar nearest `x` opened, for a replay to start from.
     pub fn bar_time_at(&self, x: f32) -> Option<i64> {
         self.bar(self.time.nearest_bar(f64::from(x))?).map(|b| b.time)
@@ -1843,6 +1861,14 @@ impl Chart {
         if self.view_pin.is_none() {
             self.view_pin = time_to_logical(&self.times, time as f64).map(|logical| (time, self.time.x(logical)));
             self.touch();
+        }
+    }
+
+    /// Scrolled by hand, `dx` pixels; a bar held in place for older ones coming in goes along, or this push would be lost.
+    fn pan(&mut self, dx: f64) {
+        self.time.pan(dx);
+        if let Some((_, x)) = &mut self.view_pin {
+            *x += dx;
         }
     }
 
@@ -2147,9 +2173,12 @@ impl Chart {
         self.time.bars = self.total_bars();
         let warp = self.tpo_profiles.as_ref().filter(|_| self.tpo().is_some()).map(|p| p.warp.clone()).unwrap_or_default();
         self.time.set_warp(warp);
+        let asked = self.styles.number("chart", "minSpacing", 0.0);
         let short = self.timeframe.source().interval.ms().is_some_and(|ms| ms * i64::from(self.timeframe.source().group) <= SHORT_BAR_MS);
         self.time.min_spacing = if self.tpo().is_some() {
             TPO_MIN_SPACING
+        } else if asked > 0.0 {
+            asked.within(LEAST_BAR_SPACING, 50.0)
         } else if short {
             MIN_BAR_SPACING.max(f64::from(plot_w) / MAX_SHOWN_SHORT_BARS)
         } else {
@@ -2276,6 +2305,15 @@ impl Chart {
     }
 
     /// Bar indices overlapping the plot, widened by `extra` bars each side.
+    /// Zoomed out past the usual half a pixel a bar, so that several stand on one pixel column.
+    fn crowded(&self, dpr: f32) -> bool {
+        self.time.bar_spacing * f64::from(dpr) < 0.49
+    }
+
+    fn marks(&self, dpr: f32) -> Marks {
+        Marks::new(self.crowded(dpr))
+    }
+
     fn visible_indices(&self, extra: f64) -> (usize, usize) {
         let n = self.total_bars();
         if n == 0 {
@@ -2783,6 +2821,10 @@ impl Chart {
         // The time axis's labels, where they fall: a grid's upright lines stand on them too.
         let tpo = self.tpo().is_some() && self.tpo_profiles.is_some();
         let mut candidates = Vec::new();
+        // One label's room, in time: longer than hours or days, only the bars that begin one are weighed.
+        let gap = self.char_width * 6.0 + 22.0;
+        let room = (f64::from(gap) / self.time.bar_spacing) as i64 * bar_span(self.timeframe);
+        let least = if room > 2 * DAY { DAY } else if room > 2 * HOUR { HOUR } else { 1_000 };
         for i in (i0..=i1).filter(|_| !tpo) {
             let Some(b) = self.bar(i) else { continue };
             let x = self.time.x(i as f64) as f32;
@@ -2790,7 +2832,7 @@ impl Chart {
                 let prev = i.checked_sub(1).and_then(|j| self.bar(j)).map(|pb| self.shown_time(pb.time));
                 let shown = self.shown_time(b.time);
                 // Ticks and ranges: a bar opening in the same second as the one before has no time of its own to show.
-                if prev.is_none_or(|p| p.div_euclid(1_000) != shown.div_euclid(1_000)) {
+                if prev.is_none_or(|p| p.div_euclid(least) != shown.div_euclid(least)) {
                     candidates.push((ticks::boundary_weight(prev, shown), x, shown));
                 }
             }
@@ -2806,12 +2848,14 @@ impl Chart {
                 }
                 if x >= 0.0 {
                     let (prev, shown) = (self.shown_time(t), self.shown_time(next));
-                    candidates.push((ticks::boundary_weight(Some(prev), shown), x, shown));
+                    if prev.div_euclid(least) != shown.div_euclid(least) {
+                        candidates.push((ticks::boundary_weight(Some(prev), shown), x, shown));
+                    }
                 }
                 (t, i) = (next, i + 1);
             }
         }
-        let time_marks = ticks::pick_time_labels(&candidates, self.char_width * 6.0 + 22.0);
+        let time_marks = ticks::pick_time_labels(&candidates, gap);
 
         // ---- the grid, under everything, where the chart asks for one: a line at each price and time label
         let grid = self.styles.of("chart", "grid");
@@ -2878,13 +2922,15 @@ impl Chart {
                 let floor = price.plot.bottom() - price.plot.h * self.overlays().iter().map(|o| o.1).sum::<f32>();
                 let (top, h) = (floor - price.plot.h * share, price.plot.h * share);
                 let (up, down) = (self.styles.color("volume", "up", t.study_up.with_alpha(t.volume_alpha)), self.styles.color("volume", "down", t.study_down.with_alpha(t.volume_alpha)));
+                let mut marks = self.marks(dpr);
                 for i in i0..=i1 {
                     let Some(b) = self.bar(i) else { continue };
                     let y = top + h * (1.0 - (b.volume / max_vol) as f32);
                     let base = if b.close >= b.open { up } else { down };
                     let x = f.snap(self.time.x(i as f64) as f32);
-                    f.crisp_rect(x - body / 2.0, y, body, floor - y, if b.live { base.with_alpha(0x25) } else { base });
+                    marks.add(f, x, y, floor, body, if b.live { base.with_alpha(0x25) } else { base });
                 }
+                marks.done(f);
             }
         }
         // A line through the closes in place of the candles, where the chart asks for one.
@@ -2897,6 +2943,7 @@ impl Chart {
         let (body_style, wick_up, wick_down, border_up, border_down) = (part("body"), part("wickUp"), part("wickDown"), part("borderUp"), part("borderDown"));
         let by_previous = self.styles.number("price", "prev", 0.0) == 1.0;
         let bordered = border_up.width.is_some() && !border_up.off;
+        let mut marks = self.marks(dpr);
         // A bar past each edge too, so the line runs off the plot rather than stopping short of it.
         for i in (i0.saturating_sub(usize::from(as_line))..=i1 + usize::from(as_line)).filter(|_| !tpo && !foot) {
             let Some(b) = self.bar(i) else { continue };
@@ -2922,7 +2969,7 @@ impl Chart {
                 // Too thin for a body: one line, in the outline's colour or the wick's where the
                 // candles have them, and readable on the chart: white candles on white vanished.
                 let thin = if bordered { tone(border_up, border_down) } else if !wick_up.off { wick_color } else { fill };
-                f.vline(x, yh, yl, wick, thin.readable_on(t.background));
+                marks.add(f, x, yh, yl, wick.max(1.0 / dpr), thin.readable_on(t.background));
                 continue;
             }
             if !wick_up.off {
@@ -2941,6 +2988,7 @@ impl Chart {
                 f.stroke_rect(x - body / 2.0, top, body, h, 1.0 / dpr, if bordered { tone(border_up, border_down) } else { base });
             }
         }
+        marks.done(f);
         f.polyline(&closes, line.width.unwrap_or(2.0), line.color.unwrap_or(Color::hex(0x2962ff)));
         if foot {
             // A thin candle at the left of every slot, the cells beside it: a
@@ -3131,7 +3179,8 @@ impl Chart {
 
         // ---- ribbon crosses, last price, drawings
         f.clip(Some(price.plot));
-        if !tpo && !self.hidden.contains("ribbon") && !self.styles.of("ribbon", "marks").off {
+        // Not over bars closer than a pixel: some hundreds of them there are one smear.
+        if !tpo && !self.hidden.contains("ribbon") && !self.styles.of("ribbon", "marks").off && !self.crowded(dpr) {
             let (rising, falling) = (self.styles.color("ribbon", "bull", t.ribbon_fast).with_alpha(255), self.styles.color("ribbon", "bear", t.ribbon_slow).with_alpha(255));
             for cross in self.engine.crosses.iter().filter(|c| c.index >= i0 && c.index <= i1) {
                 // A cross on the forming bar is past the closed candles: its bar is the live one.
@@ -3155,7 +3204,7 @@ impl Chart {
         let candle_color = |b: &Bar| if b.close >= b.open { last_up.color.unwrap_or(t.bull) } else { last_down.color.unwrap_or(t.bear) }.with_alpha(255).readable_on(t.background);
         let last_color = candle_color(&last);
         let last_y = price.scale.y(last.close) as f32;
-        if !last_line.off {
+        if !last_line.off && !self.apart {
             f.dashed_line(0.0, last_y, plot_w, last_y, 1.0, last_color, 2.0, 2.0);
         }
 
@@ -3334,7 +3383,9 @@ impl Chart {
         }
         let mut badges: Vec<Badge> = Vec::new();
         let p = self.precision();
-        badges.push(Badge { pane: 0, y: last_y, text: self.price_text(last.close, 0.0), bg: last_color, fg: last_color.contrast_text(), mark: None, outline: false });
+        if !self.apart {
+            badges.push(Badge { pane: 0, y: last_y, text: self.price_text(last.close, 0.0), bg: last_color, fg: last_color.contrast_text(), mark: None, outline: false });
+        }
         // Scrolled back, the last bar on screen's close too, outlined in its candle's colour.
         // `price/edgeValues` off (the chart's right-click menu) keeps every outlined one away.
         let edge_values = !self.styles.of("price", "edgeValues").off;
@@ -3345,7 +3396,7 @@ impl Chart {
                 badges.push(Badge { pane: 0, y: price.scale.y(b.close) as f32, text: self.price_text(b.close, 0.0), bg: color, fg: color, mark: None, outline: true });
             }
         }
-        if !self.replay && self.countdown {
+        if !self.replay && !self.apart && self.countdown {
             let close_at = self.timeframe.end(self.timeframe.align(now));
             badges.push(Badge { pane: 0, y: last_y + badge_h, text: format_countdown(close_at - now), bg: t.countdown_background, fg: t.countdown_text, mark: None, outline: false });
         }
@@ -3371,7 +3422,7 @@ impl Chart {
                 let mark = study.art.as_ref().and(MARK_NAMES.iter().position(|m| line.label.eq_ignore_ascii_case(m))).map(|m| m as u8);
                 for outline in [false, true] {
                     let end = if outline { edge } else { line.values.len() };
-                    if outline && !(edge_values && edge < line.values.len()) {
+                    if if outline { !(edge_values && edge < line.values.len()) } else { self.apart } {
                         continue;
                     }
                     if let Some(v) = line.values[..end].iter().rev().flatten().next().copied() {
@@ -3784,6 +3835,7 @@ impl Chart {
         let (up, down) = (self.styles.color(owner, "up", seen(t.bull)), self.styles.color(owner, "down", seen(t.bear)));
         let given = |list: fn(&tradoor_core::studies::FormulaArt) -> &Vec<u32>, i: usize| art.map(list).filter(|l| !l.is_empty()).map(|l| l.get(i).copied().unwrap_or(0));
         let ohlc = art.is_some_and(|a| a.ohlc);
+        let mut marks = self.marks(f.dpr);
         // Most studies have no candles: an empty list must not be indexed at all.
         for (i, bar) in bars.iter().enumerate().take(i1.saturating_add(1)).skip(i0) {
             let Some([o, h, l, c]) = *bar else { continue };
@@ -3806,6 +3858,10 @@ impl Chart {
             }
             let (top, bottom) = (yo.min(yc), yo.max(yc));
             if wick_color.a > 0 {
+                if body < 2.0 {
+                    marks.add(f, x, yh, yl, wick, wick_color);
+                    continue;
+                }
                 f.vline(x, yh, yl, wick, wick_color);
             }
             if body >= 2.0 {
@@ -3815,6 +3871,7 @@ impl Chart {
                 }
             }
         }
+        marks.done(f);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3827,6 +3884,7 @@ impl Chart {
             Some(c) => (c.with_alpha(0x99), c.with_alpha(0x99)),
             None => (self.styles.color(owner, "histogram", self.theme.study_up.with_alpha(0x80)), self.styles.color(owner, "histogramDown", self.theme.study_down.with_alpha(0x80))),
         };
+        let mut marks = self.marks(f.dpr);
         for (i, v) in values.iter().enumerate().take(i1.saturating_add(1)).skip(i0) {
             let Some(v) = *v else { continue };
             let y = scale.y(v) as f32;
@@ -3839,8 +3897,9 @@ impl Chart {
                 None if v >= 0.0 => above,
                 None => below,
             };
-            f.crisp_rect(x - w / 2.0, y.min(zero), w, (y - zero).abs().max(1.0 / f.dpr), ink);
+            marks.add(f, x, y, zero, w, ink);
         }
+        marks.done(f);
     }
 
     /// Where a drawing's point stands on the bars. On a timeframe longer than
@@ -4516,7 +4575,7 @@ impl Chart {
         match self.drag {
             Drag::Press { start, last_x, last_y, pane, panning } => {
                 if self.tool.is_none() && (panning || (x - start.0).hypot(y - start.1) > self.slop()) {
-                    self.time.pan(f64::from(x - last_x));
+                    self.pan(f64::from(x - last_x));
                     // Price follows on a pane scaled by hand. An autoscaled one keeps
                     // fitting the bars: only its axis and the Auto button end that.
                     if !self.pane_auto(pane) {
@@ -4811,6 +4870,8 @@ impl Chart {
     /// layout is, each chart keeping its own zoom.
     pub fn set_edge_time(&mut self, time: i64) {
         let Some(right) = time_to_logical(&self.times, time as f64) else { return };
+        // Asked for as the bars arrive, before a frame has counted them.
+        self.time.bars = self.total_bars();
         // The plot's right edge is logical `bars - 1 + right_offset + 0.5`.
         self.time.right_offset = right - 0.5 - (self.time.bars as f64 - 1.0);
         self.time.clamp();
@@ -4932,6 +4993,9 @@ impl Chart {
                 Zone::TimeAxis => {
                     self.view_ready = false;
                     self.view_wanted = self.view_default;
+                    if self.apart {
+                        self.events.push(Event::Newest);
+                    }
                 }
                 // Reopens a note's text; other kinds have nothing to type.
                 Zone::Plot(0) => {
@@ -4963,7 +5027,7 @@ impl Chart {
             }
             zone @ (Zone::Plot(_) | Zone::TimeAxis) => {
                 if dx.abs() > dy.abs() {
-                    self.time.pan(f64::from(-dx));
+                    self.pan(f64::from(-dx));
                 } else {
                     let (at, before) = (self.zoom_anchor(x, pin), self.time.bar_spacing);
                     self.time.zoom_at(at, (-f64::from(dy) * 0.002).exp());
@@ -5187,7 +5251,6 @@ fn candle_widths(bar_spacing: f64, dpr: f32) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tradoor_core::time::HOUR;
 
     fn candles(n: usize) -> Vec<Candle> {
         (0..n)
@@ -6749,6 +6812,29 @@ mod tests {
         assert!((shown(ChartTimeframe::M15) - MAX_SHOWN_SHORT_BARS).abs() < 1.0, "and a 15-minute one");
         assert!(shown(ChartTimeframe::H1) > 4_000.0, "an hour chart goes on to half a pixel a bar");
 
+        // The reader's own least spacing goes further, on any timeframe, and no further than twenty of
+        // them a pixel; what is drawn grows with the screen then, not with the bars.
+        let far = |spacing: &str| {
+            let mut c = Chart::new(ChartTimeframe::M1);
+            c.resize(600.0, 600.0, 1.0);
+            c.set_styles(&format!("chart/minSpacing={spacing}"));
+            c.set_studies("rsi:14");
+            c.set_candles(candles(20_000));
+            c.render(1_800_000_000_000);
+            for _ in 0..80 {
+                c.wheel(300.0, 200.0, 0.0, 400.0, false);
+            }
+            let f = c.render(1_800_000_000_000);
+            (f.vertex_count(), f.texts.iter().any(|t| t.text == "Bull"), c.time.bar_spacing)
+        };
+        let (near, signs, spacing) = far("0.5");
+        assert!(signs && spacing == 0.5);
+        let (all, signs, spacing) = far("0.05");
+        assert_eq!(spacing, 0.05);
+        assert!(!signs, "no wall of signals over bars that share a pixel");
+        assert!(all < near * 3, "ten times the bars, {all} vertices to {near}");
+        assert_eq!(far("0.0001").2, LEAST_BAR_SPACING);
+
         // Zoomed out before the floor came up, it is brought in to it.
         let mut c = Chart::new(ChartTimeframe::M1);
         c.resize(2_400.0, 600.0, 1.0);
@@ -6757,6 +6843,28 @@ mod tests {
         c.time.bar_spacing = MIN_BAR_SPACING;
         c.render(1_800_000_000_000);
         assert!((c.time.width / c.time.bar_spacing - MAX_SHOWN_SHORT_BARS).abs() < 1.0);
+    }
+
+    #[test]
+    fn a_stretch_of_the_past_has_no_price_of_now_and_asks_for_the_newest_bars() {
+        let now = 1_800_000_000_000;
+        let mut c = Chart::new(ChartTimeframe::H1);
+        c.resize(1_200.0, 600.0, 1.0);
+        c.set_candles(candles(2_000));
+        c.render(now);
+        let last = c.price_text(c.candles().last().unwrap().close, 0.0);
+        let badge = |c: &mut Chart| c.render(now).texts.iter().any(|t| t.text == last);
+        assert!(badge(&mut c), "the last price is on the axis");
+        let y = (1..600).rev().map(|y| y as f32).find(|y| c.zone(100.0, *y) == Zone::TimeAxis).expect("a time axis");
+        c.double_click(100.0, y);
+        assert!(c.take_events().is_empty());
+
+        c.set_apart(true);
+        assert!(!badge(&mut c), "its last bar is not the market's");
+        c.double_click(100.0, y);
+        assert_eq!(c.take_events(), vec![Event::Newest]);
+        c.set_apart(false);
+        assert!(badge(&mut c));
     }
 
     #[test]
@@ -7936,6 +8044,19 @@ mod tests {
         c.render(1_800_000_000_000);
         assert!((c.time.x(i as f64) - x).abs() < 0.01, "held at {x}");
         assert!(c.right_room() > 20.0, "the bars gone leave their room");
+    }
+
+    #[test]
+    fn a_push_as_bars_come_in_is_not_lost() {
+        let mut c = chart();
+        c.render(1_800_000_000_000);
+        let i = c.candles().len() - 25;
+        let (time, x) = (c.candles()[i].open_time, c.time.x(i as f64));
+        c.pin_view(time);
+        c.set_candles(c.candles()[10..].to_vec());
+        assert!(c.wheel(200.0, 100.0, -60.0, 0.0, false));
+        c.render(1_800_000_000_000);
+        assert!((c.time.x((i - 10) as f64) - x - 60.0).abs() < 0.01, "sixty pixels on from {x}: {}", c.time.x((i - 10) as f64));
     }
 
     #[test]

@@ -28,11 +28,14 @@
 .mini-menu button { justify-content: center; width: auto; min-width: 40px; height: 21px; padding: 0 6px; border: 1px solid var(--border); border-radius: 3px; }
 .mini-menu button.cur { border-color: var(--primary); }
 .mini-menu button.off { color: var(--dim); background: none; opacity: .5; cursor: default; }
-.mini-menu form { display: flex; align-items: center; gap: 3px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border); }
+.mini-menu form, .mini-row { display: flex; align-items: center; gap: 3px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border); }
 .mini-menu .field { display: inline-flex; align-items: center; flex: 1; min-width: 62px; width: 62px; height: 21px; padding: 0 5px; border: 1px solid var(--border); background: var(--surface-2); font-size: .6875rem; cursor: text; }
 .mini-menu .field:focus-within { border-color: var(--primary); }
 .mini-menu .field > span { flex: 1; min-width: 0; }
 .mini-menu .field.unit { flex: none; width: auto; cursor: pointer; }
 .mini-menu .field :is(input, select) { width: 100%; padding: 0; border: 0; outline: 0; background: none; color: inherit; font: inherit; }
 .mini-menu .field option { background: var(--surface); }
-.mini-menu button > span, .mini-menu .field > span { text-box: trim-both cap alphabetic; }
+.mini-row { max-width: 214px; gap: 6px; color: var(--muted); font-size: .6875rem; }
+.mini-row > span:first-child { flex: 1; }
+.mini-row .field { flex: none; width: 56px; min-width: 0; color: var(--text); }
+.mini-menu button > span, .mini-menu .field > span, .mini-row > span:not(.field) { text-box: trim-both cap alphabetic; }

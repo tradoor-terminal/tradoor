@@ -495,12 +495,11 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 .set-inline .box.wide { flex: 1; min-width: 0; }
 /* Numbers typed in the exact middle of their box: a field's own text cannot be trimmed to its
    digits, so the field stands on the baseline of a span that is, in a box that draws the border. */
-.set-days .field { display: inline-flex; align-items: center; width: 56px; height: 20px; padding: 0 4px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-size: .6875rem; cursor: text; }
-.set-days .field:focus-within { border-color: var(--primary); }
-.set-days .field > span { flex: 1; min-width: 0; }
-.set-days .field input { width: 100%; padding: 0; border: 0; outline: 0; background: none; color: inherit; font: inherit; }
-.set-days .field + .num { margin-left: 6px; }
-.set-row:has(> .grow > .set-days) > .label, .set-days > span, .set-days .field > span { text-box: trim-both cap alphabetic; }
+.set-field .field { display: inline-flex; align-items: center; width: 56px; height: 20px; padding: 0 4px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-size: .6875rem; cursor: text; }
+.set-field .field:focus-within { border-color: var(--primary); }
+.set-field .field > span { flex: 1; min-width: 0; }
+.set-field .field input { width: 100%; padding: 0; border: 0; outline: 0; background: none; color: inherit; font: inherit; }
+.set-row:has(> .grow > .set-field) > .label, .set-field > span, .set-field .field > span { text-box: trim-both cap alphabetic; }
 .set-checks { display: flex; flex-wrap: wrap; gap: 4px 14px; }
 .set-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .set-check { display: flex; align-items: center; gap: 6px; }

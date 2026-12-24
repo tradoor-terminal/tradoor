@@ -113,6 +113,21 @@ export class RatioSeries implements CandleSeries {
     private readonly legBars: (leg: Series, bars: number) => number,
   ) {}
 
+  /** Far back (mini.ts), each side's bars there, divided the same way. */
+  async between(from: number, to: number): Promise<Cols> {
+    const [a, b] = await Promise.all(this.legs.map((leg) => leg.between(from, to)));
+    return divide(this.fold(a!), this.fold(b!));
+  }
+
+  get first(): number {
+    return Math.max(...this.legs.map((leg) => leg.first));
+  }
+
+  /** In the chart's bars, as all it holds. */
+  get most(): number {
+    return Math.min(...this.legs.map((leg) => leg.most / this.legBars(leg, 1)));
+  }
+
   /** Older history ends where either side's does. */
   get exhausted(): boolean {
     return this.legs[0].exhausted || this.legs[1].exhausted;

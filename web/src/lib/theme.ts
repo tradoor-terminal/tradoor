@@ -68,12 +68,25 @@ export function candleStyles(theme: Record<string, string | undefined>): string 
   // both ways, or (`gridAxes`) only the level lines (1) or only the upright ones (2).
   if (theme.grid === '1') out.push(`chart/grid=${theme.gridColor ?? ''},1`, `chart/gridAxes=${theme.gridAxes ?? 0}`);
   // The price pane's room above and below the bars (%), the empty bars right of the last, and the lines between panes.
-  for (const key of ['marginTop', 'marginBottom', 'rightBars']) if (theme[key]) out.push(`chart/${key}=${theme[key]}`);
+  for (const key of ['marginTop', 'marginBottom', 'rightBars', 'minSpacing']) if (theme[key]) out.push(`chart/${key}=${theme[key]}`);
   if (theme.separatorOff === '1') out.push('chart/separator=,1,1');
   else if (theme.separator) out.push(`chart/separator=${theme.separator},1`);
   // The background fading from its own colour at the top to `gradientColor` at the foot (Settings sets one with the switch).
   if (theme.gradient === '1') out.push(`chart/gradient=${theme.gradientColor},1`);
   return out.join(';');
+}
+
+/** The least room a bar takes as a chart is zoomed out: set beside the margins in Settings and in the minimap's menu. The engine has its own while there is none (`LEAST_BAR_SPACING`). */
+export const SPACING = {
+  name: 'minSpacing',
+  least: 0.02,
+  most: 50,
+  tip: 'How far the charts zoom out: the least room a bar takes, in pixels. 0.05 shows ten times as many bars as 0.5, and has more to draw. Left empty: 0.5, and at most 1,500 bars at once on 15m and shorter',
+};
+/** What was typed, as the theme keeps it; null where it is no number from `least` to `most`. */
+export function numberIn(typed: string, least: number, most: number): string | null {
+  const v = typed.trim() === '' ? Number.NaN : Number(typed);
+  return v >= least && v <= most ? String(v) : null;
 }
 
 export const FONT_PX = { name: 'fontPx', value: '11' };

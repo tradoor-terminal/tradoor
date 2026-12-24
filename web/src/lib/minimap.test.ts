@@ -103,6 +103,7 @@ Deno.test('a window stretched past its timeframe takes a longer one', () => {
   // Never a shorter one, and its own where the reader keeps no longer.
   assertEquals(timeframeFor(DAY, '1d', list), '1d');
   assertEquals(timeframeFor(180 * DAY, '1m', ['1m']), '1m');
+  assertEquals(timeframeFor(10 * DAY, '1m', list, 1_400 / 0.05), '1m', 'zoomed out further by the reader, it can show it');
 });
 
 Deno.test('dates are marked as years, months or days', () => {

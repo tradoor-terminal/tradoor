@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 import { assertEquals } from 'jsr:@std/assert@1';
-import { candleStyles, readableOn } from './theme.ts';
+import { candleStyles, numberIn, readableOn, SPACING } from './theme.ts';
 
 Deno.test('the candles as they always were send nothing; each part changed sends its own entry', () => {
   assertEquals(candleStyles({}), '');
@@ -35,4 +35,10 @@ Deno.test('a colour reads on a background when their brightness is apart', () =>
   assertEquals(readableOn('#000000', '#FFFFFF'), true);
   assertEquals(readableOn('#a4c588', '#0f0f0f'), true);
   assertEquals(readableOn('#283B39', '#0F0F0F'), false);
+});
+
+Deno.test('the least bar spacing goes to the engine as typed, and what is no such number leaves it to the engine', () => {
+  const typed = (v: string) => numberIn(v, SPACING.least, SPACING.most);
+  assertEquals(['0.05', ' .1 ', '', 'x', '0', '0.001', '80'].map(typed), ['0.05', '0.1', null, null, null, null, null]);
+  assertEquals(candleStyles({ minSpacing: '0.05' }), 'chart/minSpacing=0.05');
 });

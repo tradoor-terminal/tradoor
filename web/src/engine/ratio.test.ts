@@ -102,3 +102,11 @@ Deno.test('a ratio is shown to the decimals its own moves need', () => {
   assertEquals(ratioDecimals(bars(0.03218, 0.0002)), 5);
   assertEquals(ratioDecimals(cols([])), 8, 'nothing loaded yet');
 });
+
+Deno.test('far back, a ratio is each side\'s bars there divided, from where both have them', async () => {
+  const side = (first: number, price: number) => ({ ...fakeLeg(cols([])).leg, first, most: 12_000, between: (from: number, to: number) => Promise.resolve(cols([[from, price, price, price, price], [to - 1, price, price, price, price]])) });
+  const series = new RatioSeries([side(100, 12) as unknown as Series, side(300, 4) as unknown as Series], '1h', (c) => c, (_, n) => n * 4);
+  const got = await series.between(1_000, 2_000);
+  assertEquals([[...got.time], [...got.close]], [[1_000, 1_999], [3, 3]]);
+  assertEquals([series.first, series.most], [300, 3_000]);
+});

@@ -215,6 +215,12 @@ export interface CandleSeries {
   ensure(bars: number): Promise<void>;
   older(want?: number): Promise<boolean>;
   refreshTail(force?: boolean): Promise<void>;
+  /** The closed bars opening from `from` and before `to`, read apart from those held: for a chart taken far back (mini.ts). None where a market's bars are built from its live trades. */
+  between?(from: number, to: number): Promise<Cols>;
+  /** Where its stored files begin; 0 where the exchange is asked, and only it knows. */
+  readonly first?: number;
+  /** The most bars `between` should be asked for at once, where an exchange answers a page at a time. */
+  readonly most?: number;
 }
 
 /** Base bars fetched per scroll past the oldest one held. */
@@ -252,6 +258,10 @@ export class Series {
   private chain: Promise<unknown> = Promise.resolve();
   private tailAt = 0;
   private evictTimer: ReturnType<typeof setTimeout> | undefined;
+  readonly first: number;
+  readonly most: number;
+  /** The files `between` read last: a chart scrolled on takes a month a piece at a time. */
+  private readonly files = new Map<string, Promise<Cols>>();
 
   constructor(
     private readonly key: string,
@@ -260,7 +270,10 @@ export class Series {
     readonly source: SeriesSource,
     /** Stored files not loaded yet, oldest first. */
     private readonly partitions: PartitionInfo[],
-  ) {}
+  ) {
+    this.first = partitions[0]?.firstOpen ?? 0;
+    this.most = source === 'archive' ? Number.POSITIVE_INFINITY : MAX_TAIL_PAGES * pageLimit(ref);
+  }
 
   subscribe(listener: () => void): () => void {
     clearTimeout(this.evictTimer);
@@ -271,6 +284,7 @@ export class Series {
       clearTimeout(this.evictTimer);
       this.evictTimer = setTimeout(() => {
         if (this.listeners.size === 0 && registry.get(this.key) === this) registry.delete(this.key);
+        this.files.clear();
       }, EVICT_MS);
     };
   }
@@ -408,6 +422,31 @@ export class Series {
     // What was fetched, to be kept for next time (kept.ts `told`).
     if (added > 0 && this.source === 'exchange') void kept?.(this.key, end ?? 1e15, -1, this.cols);
     return added;
+  }
+
+  async between(from: number, to: number): Promise<Cols> {
+    const parts: Promise<Cols>[] = [];
+    let at = from;
+    if (this.source === 'archive') {
+      for (const p of disjoint((await manifest(this.ref))?.bases[this.interval] ?? [])) {
+        if (p.lastOpen < from || p.firstOpen >= to) continue;
+        let file = this.files.get(p.period);
+        if (!file) {
+          this.files.set(p.period, (file = fetchPartition(this.ref, this.interval, p)));
+          file.catch(() => this.files.delete(p.period));
+          if (this.files.size > 4) this.files.delete(this.files.keys().next().value!);
+        }
+        parts.push(file);
+        at = intervalEnd(this.interval, p.lastOpen);
+      }
+    }
+    // Past its files, or with none, the exchange's pages: where each ends is known, as in `pagesAtOnce`.
+    // Each ends on the bar the next begins with, for some send the last bar of a range and some the first.
+    const page = pageLimit(this.ref) * intervalMs(this.interval);
+    if (at < to) at -= intervalMs(this.interval);
+    for (let i = 0; i <= MAX_TAIL_PAGES && at < to; i += 1, at += page) parts.push(klines(this.ref, this.interval, { start: at, end: Math.min(to, at + page) }).then((p) => p.cols));
+    const all = (await Promise.all(parts)).reduce(joinCols, emptyCols());
+    return sliceCols(all, lowerBound(all.time, from), lowerBound(all.time, to));
   }
 
   private async loadPartitions(want: number): Promise<number> {
