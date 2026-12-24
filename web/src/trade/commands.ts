@@ -22,7 +22,7 @@
  */
 import { actionOf } from '../lib/keys';
 import { readJson, writePref } from '../lib/prefs';
-import { TIMEFRAMES, type AccountRef, type AlgoSpec, type BoundsAction, type Condition, type Guards, type MarketInfo, type OpenOrder, type OrderRequest, type Position, type Tif, type Timeframe } from './protocol';
+import { baseOf, TIMEFRAMES, usdcPerp, type AccountRef, type AlgoSpec, type BoundsAction, type Condition, type Guards, type MarketInfo, type OpenOrder, type OrderRequest, type Position, type Tif, type Timeframe } from './protocol';
 
 export interface Ctx {
   accounts: AccountRef[];
@@ -255,7 +255,9 @@ function readOne(raw: string, ctx: Ctx): Read {
     if (!known) return null;
     // `btc/usdt` is the spot market, where the exchange's spot is traded; `btc` and `btcusdt` the perpetual.
     if (w.includes('/')) return known.has(w.toUpperCase()) ? w.toUpperCase() : null;
-    const base = w.toUpperCase().replace(/[-_]?(PERP)$/, '').replace(/(USDT|USDC|USD)$/, '');
+    const base = w.toUpperCase().replace(/[-_]?(PERP)$/, '').replace(/[-_]?(USDT|USDC|USD)$/, '');
+    // `btcusdc` is the one priced in USDC, where the exchange has it.
+    if (/usdc$/i.test(w) && known.has(usdcPerp(base))) return usdcPerp(base);
     if (known.has(base)) return base;
     const k = `k${base.replace(/^1000/, '')}`;
     if (base.startsWith('1000') || base.startsWith('K')) {
@@ -343,7 +345,7 @@ function readOne(raw: string, ctx: Ctx): Read {
       const share = pctOf(words.find((w) => w.endsWith('%')));
       if (share !== null && share < 100) {
         const fraction = Math.max(0, share) / 100;
-        return { actions: [{ kind: 'close', account: a, coin: coin!, fraction, buy: p.size < 0, size: Math.abs(p.size) * fraction }], label: `Close ${share}% of the ${coin} ${p.size > 0 ? 'long' : 'short'} (${fmt(Math.abs(p.size) * fraction)} ${coin}) at the market${where}` };
+        return { actions: [{ kind: 'close', account: a, coin: coin!, fraction, buy: p.size < 0, size: Math.abs(p.size) * fraction }], label: `Close ${share}% of the ${coin} ${p.size > 0 ? 'long' : 'short'} (${fmt(Math.abs(p.size) * fraction)} ${baseOf(coin!)}) at the market${where}` };
       }
       return { actions: [{ kind: 'flatten', account: a, coin: coin!, long: p.size > 0 }], label: `Close the ${coin} ${p.size > 0 ? 'long' : 'short'} at the market, and its TP / SL${where}` };
     }
@@ -457,7 +459,8 @@ function readOne(raw: string, ctx: Ctx): Read {
 
 const coinIn = (w: string, known: Map<string, MarketInfo> | undefined) => {
   if (!known) return null;
-  const base = w.toUpperCase().replace(/(USDT|USDC|USD)$/, '');
+  const base = w.toUpperCase().replace(/[-_]?(USDT|USDC|USD)$/, '');
+  if (/usdc$/i.test(w) && known.has(usdcPerp(base))) return usdcPerp(base);
   return [...known.keys()].find((c) => c.toUpperCase() === base || c.toUpperCase() === `K${base.replace(/^1000/, '')}`) ?? null;
 };
 

@@ -16,13 +16,14 @@ import { distance, exitPnl, markOf } from '../trade/liq';
 import { waitingExits } from '../trade/waiting-exits';
 import { fundingWhileOpen, realizedOf } from '../trade/realized';
 import { coins, pct, price, usd } from '../trade/format';
-import { isExit, isSpot, LEFT, spotOn, VENUE_INFO, VENUE_NAME, type AccountRef, type Fill, type FundingPay, type Holding, type OpenOrder, type PastOrder, type Position } from '../trade/protocol';
+import { baseOf, isExit, isSpot, isUsdc, LEFT, spotOn, VENUE_INFO, VENUE_NAME, type AccountRef, type Fill, type FundingPay, type Holding, type OpenOrder, type PastOrder, type Position } from '../trade/protocol';
+import { tickerOf } from '../trade/names';
 import { Opening } from '../trade/Opening';
 import '../trade/trade.css';
 import type { PositionsPanelState } from '../workspace/model';
 import { AlgoList } from '../trade/AlgoForm';
 import { CloseDialog, TpslDialog, type Anchor } from '../trade/PositionDialogs';
-import { AccountPicker, isTrainingPanel, useAccount, venueMarket, venueProduct } from './TradePanel';
+import { AccountPicker, chartMarket, isTrainingPanel, useAccount, venueMarket, venueProduct } from './TradePanel';
 import { lastOf, watchDay } from '../lib/day-feed';
 import { isTestnetMarket } from '../lib/markets';
 import { reprice } from '../trade/reprice';
@@ -41,7 +42,7 @@ const chartFor = (a: AccountRef): string | undefined => (a.venue === 'paper' ? T
 /** A coin shown on the chart, as the account's own exchange lists it: its lines are on that one. */
 async function showCoin(a: AccountRef, coin: string): Promise<string | undefined> {
   const chart = chartFor(a);
-  const m = await venueMarket(a, coin);
+  const m = await chartMarket(a, coin);
   if (!chart) return void toast({ tone: 'warn', title: 'No chart to show it on', body: 'Open a chart panel first' });
   if (!m) return void toast({ tone: 'warn', title: tlf('No {0} chart', coin), body: tlf('tradoor has no market for {0} on this exchange', coin) });
   setPanelMarket(chart, m);
@@ -53,7 +54,7 @@ function Coin(props: { a: AccountRef; coin: string; /** Shown for it: the market
   const show = () => showCoin(props.a, props.coin);
   // The market in full, its quote too (BTCUSDT, BTCUSD): the coin until the catalog says.
   const [product] = createResource(() => [props.a, props.coin] as const, ([a, c]) => venueProduct(a, c));
-  const name = () => product()?.symbol ?? props.coin;
+  const name = () => product()?.symbol ?? (isUsdc(props.coin) ? tickerOf(props.a.venue, props.coin) : props.coin);
   return (
     <td class="om-coin" classList={{ 'om-long': props.long === true, 'om-short': props.long === false }} title={props.long === undefined ? undefined : tl(props.long ? 'Long' : 'Short')}>
       {/* One line, each part centred on it: the coin, then its side, leverage and owner. */}
@@ -569,7 +570,7 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
       {/* One line a cell, in the exchange's own order: size, value, entry, mark, PnL, liquidation, margin, funding. */}
       <td class="num om-size" data-l={tl('Size')} classList={{ bull: p().size > 0, bear: p().size < 0 }}>
         {p().size < 0 ? '−' : ''}
-        {coins(Math.abs(p().size), dec(a(), p().coin))} {p().coin}
+        {coins(Math.abs(p().size), dec(a(), p().coin))} {baseOf(p().coin)}
       </td>
       <td class="num" data-l={tl('Position value')}>{usd(p().value)}</td>
       <td class="num" data-l={tl('Entry price')}>{price(p().entry)}</td>
@@ -998,7 +999,7 @@ function Trips(props: { list: { a: AccountRef; t: Trip }[]; many: boolean; fundi
                   <span class="om-side-pill"><span>{tl(r.t.long ? 'Long' : 'Short')}</span></span>
                 </Coin>
                 <td class="num">
-                  {coins(r.t.size, dec(r.a, r.t.coin))} <span class="dim">{r.t.coin}</span>
+                  {coins(r.t.size, dec(r.a, r.t.coin))} <span class="dim">{baseOf(r.t.coin)}</span>
                 </td>
                 <td class="num">{price(r.t.entry)}</td>
                 <td class="num">{price(r.t.exit)}</td>

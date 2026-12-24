@@ -17,6 +17,11 @@ const avgOf = (o: Ord, fills: Fill[]): number => (o.filled ? fills.filter((f) =>
 
 export class Bitget extends Words implements Dialect {
   readonly orders = /"op":"trade"/;
+  protected perps: [string, string] = ['BTCUSDT', 'BTCPERP'];
+  protected isPerp = (_: string, text: string): boolean => /futures/i.test(text);
+  named = (_: string, text: string): string => (this.x.nature.usdc ? text.replaceAll('"symbol":"BTCUSDT","category":"USDT-FUTURES"', '"symbol":"BTCPERP","category":"USDC-FUTURES"').replaceAll('"symbol":"BTCUSDT","posSide"', '"symbol":"BTCPERP","posSide"') : text);
+  /** Whether its line tells of the positions in USDC's markets: its page does not say. */
+  private quiet = !!this.x.nature.usdc && this.x.random() < 0.5;
   private codes: Record<Why, [string, string]> = { chance: ['99999', 'refused by chance'], gone: ['25204', 'Order does not exist'], reduce: ['25232', 'No position to reduce'], past: ['25209', 'Trigger price is past'], taken: ['25212', 'Duplicate clientOid'], cross: ['40815', 'Post only would cross'], mode: ['40774', 'The order type for unilateral position must also be the unilateral position type'], poor: ['40762', 'The order amount exceeds the balance'], state: ['25206', 'The size is below what has filled'], position: ['25232', 'No position'] };
   /** How it says there is no such order when asked for one, and whether its fills over REST carry tradoor's id. */
   private does = { missing: ['code', 'words', 'empty'][Math.floor(this.x.random() * 3)]!, namesFills: this.x.random() < 0.5, crossed: this.x.random() < 0.5 ? ('refuse' as const) : ('cancel' as const) };
@@ -30,7 +35,7 @@ export class Bitget extends Words implements Dialect {
     if (m.op === 'subscribe') {
       k.hears = true;
       this.net.tell(k, { action: 'snapshot', arg: { topic: 'account' }, data: [this.account()] });
-      return this.net.tell(k, { action: 'snapshot', arg: { topic: 'position' }, data: SIDES.filter((side) => this.x.pos[side].size > 0).map(this.posRow) });
+      return this.net.tell(k, { action: 'snapshot', arg: { topic: 'position' }, data: this.quiet ? [] : SIDES.filter((side) => this.x.pos[side].size > 0).map(this.posRow) });
     }
     const list = (m.args as any[]).map((a) => this.one(m.topic.replace('batch-', '').replace('-order', ''), a, m.category === 'spot'));
     const bad = list.length === 1 && list[0]!.no;
@@ -70,6 +75,8 @@ export class Bitget extends Words implements Dialect {
     }
     const v = x.view();
     const spot = q.category === 'SPOT';
+    const other = !spot && !!q.category && !this.ours(q.category.slice(0, 4));
+    if (other && /current-position|orders|fills/.test(op)) return ok({ list: [] });
     if (op === 'account/settings') return ok({ holdMode: x.nature.hedge ? 'hedge_mode' : 'one_way_mode', symbolConfigList: [{ category: 'USDT-FUTURES', symbol: 'BTCUSDT', leverage: '10', marginMode: 'crossed' }] });
     if (op === 'account/assets') return ok({ accountEquity: '100000', assets: this.account().coin });
     if (op === 'position/current-position') return ok({ list: SIDES.filter((k) => v.pos[k].size > 0).map((k) => this.posRow(k)) });
@@ -99,7 +106,7 @@ export class Bitget extends Words implements Dialect {
     this.news(order, ...(f ? [{ action: 'update', arg: { topic: 'fill' }, data: [this.fillRow(f)] }] : []));
   }
   position(side: Side) {
-    this.news({ action: 'update', arg: { topic: 'position' }, data: [this.posRow(side)] });
+    if (!this.quiet) this.news({ action: 'update', arg: { topic: 'position' }, data: [this.posRow(side)] });
   }
   algo(_: Algo) {}
   wallet() {

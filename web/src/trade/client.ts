@@ -21,6 +21,7 @@ import './keypad';
 import { mayHold } from './holder';
 import { cutShort, watchLeaving } from './algo-notice';
 import { noteFills } from './fill-notify';
+import { coinOfMarket, spotOfMarket } from './names';
 import { DEFAULT_GUARDS, isSpot, PAPER_ID, spotOn, spotPair, VENUE_INFO, type AccountRef, type AccountState, type Activity, type AlgoSpec, type AlgoState, type Books, type FromWorker, type FundingPay, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position, type ToWorker, type VaultState, type Venue } from './protocol';
 import { personalSign, signTyped, walletAccount, walletById, walletError } from './wallet';
 
@@ -347,32 +348,12 @@ export function follow(owner: string, what: { place: Place; coins: string[]; tic
   sendFollow();
 }
 
-/**
- * The coin a market of any exchange trades as on a venue: BTC for
- * `binance-perp:BTCUSDT` as for `hyperliquid-perp:BTCUSD`, kPEPE for 1000PEPE
- * on Hyperliquid. Null when the venue has no such perpetual.
- */
-export function coinOfMarket(market: string, known: Map<string, MarketInfo> | undefined): string | null {
-  const m = parseMarket(market);
-  if (!m || m.venue === 'index' || !known) return null;
-  // A testnet chart (`BTCUSD_TESTNET`) trades the same coin.
-  const base = m.symbol.replace(/_TESTNET$/, '').replace(/[-_]?(PERP|SWAP)$/, '').replace(/(USDT|USDC|USD|BUSD|FDUSD)$/, '');
-  if (known.has(base)) return base;
-  const k = base.startsWith('1000') ? `k${base.slice(4)}` : null;
-  return k && known.has(k) ? k : null;
-}
+export { coinOfMarket, spotOfMarket };
 
 /** Whether a chart's market is a spot one. */
 export const spotMarket = (market: string): boolean => parseMarket(market)?.venue.endsWith('-spot') ?? false;
 /** Whether an exchange's spot markets are among those read. */
 export const spotRead = (known: Map<string, MarketInfo> | undefined): boolean => !!known?.has('BTC/USDT');
-/** The spot pair of a market's coin on a venue, `BTC/USDT`; null where it trades none. */
-export function spotOfMarket(market: string, known: Map<string, MarketInfo> | undefined): string | null {
-  const m = parseMarket(market);
-  if (!m || m.venue === 'index' || !known) return null;
-  const base = m.symbol.replace(/_TESTNET$/, '').replace(/[-_]?(PERP|SWAP)$/, '').replace(/(USDT|USDC|USD|BUSD|FDUSD)$/, '').replace(/[-_]$/, '');
-  return known.has(spotPair(base)) ? spotPair(base) : null;
-}
 
 /** What a chart's market trades as on an account's exchange: a spot chart's its spot pair, where tradoor trades it. */
 export const coinOnChart = (market: string, a: AccountRef): string | null => (spotMarket(market) && spotOn(a) ? spotOfMarket : coinOfMarket)(market, markets()[placeOf(a)]);

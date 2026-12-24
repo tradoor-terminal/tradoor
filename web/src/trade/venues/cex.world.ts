@@ -160,6 +160,8 @@ export interface Nature {
   hang: number;
   /** The chance an order fills in part. */
   thin: number;
+  /** The perpetual traded is the coin's one priced in USDC, not USDT. */
+  usdc?: boolean;
 }
 
 /** What an exchange's wording says of the account as it changes. */
@@ -564,6 +566,9 @@ export interface Dialect extends Teller {
   /** What came over a socket: its answers go through `net.tell`. */
   heard(s: Sock, text: string): void;
   rest(method: string, path: string, query: Record<string, string>, body: any): unknown;
+  /** The perpetual by its name there: written as USDT's, sent as the one traded; and whether a request is of the other. */
+  named(where: string, text: string): string;
+  astray(where: string, text: string): boolean;
 }
 
 const RAW = /"#(\d+)"/g;
@@ -612,6 +617,7 @@ export class Net {
       const order = this.dialect.orders.test(text);
       if (order && random() < nature.miss) return this.close(s);
       if (order) this.asked.push({ what: s.line, at: this.clock.now });
+      if (s.line) this.right(s.line, text);
       this.dialect.heard(s, text);
       if (order && random() < nature.lose) this.close(s);
     }, at - this.clock.now);
@@ -622,9 +628,14 @@ export class Net {
     s.onclose?.();
   }
 
+  /** Nothing is asked of the coin's other perpetual. */
+  private right(where: string, text: string) {
+    if (this.dialect.astray(where, text)) throw new Error(`asked of the wrong market: ${text}`);
+  }
+
   private out = new Map<Sock, number>();
   tell(s: Sock, m: unknown) {
-    const text = wire(m);
+    const text = this.dialect.named(s.line, wire(m));
     const at = Math.max(this.out.get(s) ?? 0, this.clock.now + this.delay());
     this.out.set(s, at);
     this.clock.set(() => s.readyState === 1 && s.onmessage?.({ data: text }), at - this.clock.now);
@@ -658,7 +669,8 @@ export class Net {
       if (!read && random() < nature.miss) return void this.clock.set(() => reject(new TypeError('Failed to fetch')), this.delay() * 2);
       this.clock.set(() => {
         this.asked.push({ what: `${method} ${url.pathname}`, at: this.clock.now });
-        const answer = wire(this.dialect.rest(method, url.pathname, Object.fromEntries(url.searchParams), body ? JSON.parse(body) : null));
+        this.right(url.pathname, `${url.search} ${body ?? ''}`);
+        const answer = this.dialect.named(url.pathname, wire(this.dialect.rest(method, url.pathname, Object.fromEntries(url.searchParams), body ? JSON.parse(body) : null)));
         if (random() < nature.hang) return;
         if (!read && random() < nature.lose) return void this.clock.set(() => reject(new TypeError('Failed to fetch')), this.delay());
         this.clock.set(() => resolve({ ok: true, status: 200, text: async () => answer, json: async () => JSON.parse(answer) }), this.delay());

@@ -10,10 +10,10 @@
  * inside the exchange's own band: so the guard holds on all of them, and both
  * sides of a spot order take coins.
  */
-import { baseOf, isSpot, LEFT, spotPair, SPOT_QUOTE, VENUE_INFO, type AccountRef, type Fill, type FundingPay, type Guards, type Holding, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position, type Tif, type Venue } from '../protocol';
+import { baseOf, freeFor, isSpot, LEFT, spotPair, SPOT_QUOTE, VENUE_INFO, type AccountRef, type Fill, type FundingPay, type Guards, type Holding, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position, type Tif, type Venue } from '../protocol';
 import { positionFills } from '../position-fills';
 import { midOf, reprice } from '../reprice';
-import { childOf, emptyState, Follows, guard, isPartial, marketBound, NO_SUCH, notNow, num, partialSize, SPOT_REDUCE, SPOT_UNREAD, spotRefusal, throttle, tpslOf, unanswered, type Candle, type Child, type ChildNow, type Conn, type Env, type Hub, type Look } from './common';
+import { childOf, emptyState, Follows, guard, isPartial, marketBound, NO_SUCH, notNow, num, partialSize, SPOT_REDUCE, SPOT_UNREAD, spotRefusal, throttle, tpslOf, unanswered, USDC_UNREAD, type Candle, type Child, type ChildNow, type Conn, type Env, type Hub, type Look } from './common';
 import { Reach, words, type Feed } from './reach';
 
 export interface Market extends MarketInfo {
@@ -82,7 +82,7 @@ export abstract class CexHub implements Hub {
     this.reach = new Reach(this.name, venue, network === 'testnet', !VENUE_INFO[venue].direct);
   }
 
-  /** The exchange's markets priced in USDT, over public REST. */
+  /** The exchange's perpetuals, priced in USDT and in USDC, over public REST. */
   protected abstract perps(): Promise<Market[]>;
   protected abstract spots(): Promise<Market[]>;
   protected abstract setClock(): Promise<void>;
@@ -374,14 +374,14 @@ export abstract class CexConn<H extends CexHub = CexHub> implements Conn {
   /** Each market's leverage and margin as set on the exchange, by symbol: a coin with no position keeps what was set. */
   protected setUp = new Map<string, { leverage: number; cross: boolean }>();
   private setUpAsked = new Set<string>();
-  /** USDT free to open positions with. */
-  protected available = 0;
   /** The equity less the positions' PnL when last read: as each position is priced again, equity moves with it. */
   private equityBase: number | null = null;
   /** What the account owns on spot, by coin. */
   protected owned = new Map<string, Holding>();
   /** Its open spot orders were read, or the key may not trade spot. */
   protected spotKnown = false;
+  /** Something is held in the perpetuals priced in USDC that could not be read. */
+  protected usdcUnread = false;
   /** tradoor's orders at the market: limits on the exchange. */
   protected atMarket = new Set<string>();
   /** The client ids of algos' orders. */
@@ -732,11 +732,15 @@ export abstract class CexConn<H extends CexHub = CexHub> implements Conn {
     this.state.twoSided = this.hedge = on;
   }
 
-  /** The account's figures: its equity with the positions' PnL in it, the margin in use, what is free. */
-  protected balance(value: number, marginUsed: number, available: number) {
+  /**
+   * The account's figures: its equity with the positions' PnL in it, the margin in use, what is free; and what is
+   * free for the perpetuals priced in USDC, where the exchange keeps its two dollars apart.
+   */
+  protected balance(value: number, marginUsed: number, available: number, usdc?: number) {
     this.state.value = value;
     this.state.marginUsed = marginUsed;
-    this.state.withdrawable = this.available = Math.max(0, available);
+    this.state.withdrawable = Math.max(0, available);
+    this.state.usdcFree = usdc === undefined ? undefined : Math.max(0, usdc);
     this.equityBase = value - this.state.positions.reduce((s, p) => s + p.pnl, 0);
     this.sizes(true);
     this.changed();
@@ -823,7 +827,7 @@ export abstract class CexConn<H extends CexHub = CexHub> implements Conn {
         this.readSetUp(m);
       }
       const lev = isSpot(coin) ? 1 : prev?.leverage || set?.leverage || Math.min(10, m.maxLeverage);
-      const maxBuy = ((isSpot(coin) ? (this.owned.get(SPOT_QUOTE)?.available ?? 0) : this.available) * lev) / mid;
+      const maxBuy = ((isSpot(coin) ? (this.owned.get(SPOT_QUOTE)?.available ?? 0) : freeFor(this.state, coin)) * lev) / mid;
       const maxSell = isSpot(coin) ? (this.owned.get(baseOf(coin))?.available ?? 0) : maxBuy;
       if (!force && prev && Math.abs(prev.maxBuy - maxBuy) <= maxBuy * 1e-4 && (!isSpot(coin) || prev.maxSell === maxSell)) continue;
       this.state.assetData[coin] = { leverage: lev, cross: isSpot(coin) ? false : (prev?.cross ?? set?.cross ?? true), maxBuy, maxSell };
@@ -851,6 +855,11 @@ export abstract class CexConn<H extends CexHub = CexHub> implements Conn {
     return pxWithin(m, buy ? Math.min(bound, edge) : Math.max(bound, edge), buy);
   }
 
+  /** Refused for the position mode: the other is the account's. */
+  protected otherMode(_: Ask[]) {
+    this.setHedge(!this.hedge);
+  }
+
   /** Orders sent, the first refusal said. Any refused for the position mode was not taken, and goes once more in the other. */
   private sendAll(asks: Ask[]): Promise<string | null> {
     return this.away(asks, this.sendEach(asks));
@@ -866,7 +875,7 @@ export abstract class CexConn<H extends CexHub = CexHub> implements Conn {
     const refused = (list: Ask[], why: (string | null)[]) => list.forEach((a, i) => why[i] && !unanswered(why[i]!) && this.kids.has(a.id) && this.untaken.add(a.id));
     const again = asks.filter((_, i) => no[i] && this.wrongMode(no[i]!));
     if (!again.length) return refused(asks, no), no.find((x) => x !== null) ?? null;
-    this.setHedge(!this.hedge);
+    this.otherMode(again);
     const then = await this.send(again);
     refused(asks, no.map((x) => (x && this.wrongMode(x) ? null : x))), refused(again, then);
     return no.find((x) => x !== null && !this.wrongMode(x)) ?? then.find((x) => x !== null) ?? null;
@@ -1119,6 +1128,7 @@ export abstract class CexConn<H extends CexHub = CexHub> implements Conn {
       });
     };
     if (coin === null && this.hub.spotBySymbol.size && !this.spotKnown) errors.push(SPOT_UNREAD);
+    if (coin === null && this.usdcUnread) errors.push(USDC_UNREAD);
     // The kill switch takes the entries off first, spot's with them: one resting while the positions closed could fill
     // and open one again. One coin closed keeps its entries.
     if (coin === null) await off((o) => !o.reduceOnly, 'Cancel every order');

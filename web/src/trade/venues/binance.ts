@@ -10,7 +10,7 @@
  * named by its client id: tradoor's own, or the one Binance gave it.
  */
 import { PARTNER } from '../partner';
-import { isSpot, type AccountRef, type FundingPay, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position } from '../protocol';
+import { isSpot, usdcPerp, type AccountRef, type FundingPay, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position } from '../protocol';
 import { HOSTS, isOpen, KEY_REFUSED, PING, refusal, signedParams, signedQuery, statusOf, TIF_IN, TIF_OUT, WORDS, type Params } from './binance-api';
 import { BinanceSpot } from './binance-spot';
 import { CexConn, CexHub, clientId, decimals, keepKey, pooled, px, qty, type Ask, type Creds, type Held, type Leg, type Market, type Ref, type Seen, type StopAsk, type Told, type ToldFill } from './cex';
@@ -33,11 +33,11 @@ function market(s: any, coin: string): Market | null {
   return { coin, symbol: s.symbol, szDecimals, digits: szDecimals, pxDecimals: decimals(tick), tick, step, lot: 1, minQty: num(f.LOT_SIZE.minQty), minUsd: 5, maxLeverage: 1, band: 0 };
 }
 
-/** The perpetuals priced in USDT, stocks and metals with the coins. */
+/** The perpetuals priced in USDT and in USDC, stocks and metals with the coins. */
 export function readPerps(list: any[]): Market[] {
   return list.flatMap((s) => {
-    if (s.quoteAsset !== 'USDT' || s.status !== 'TRADING' || !/^(TRADIFI_)?PERPETUAL$/.test(s.contractType)) return [];
-    const m = market(s, s.baseAsset);
+    if (!/^USD[TC]$/.test(s.quoteAsset) || s.status !== 'TRADING' || !/^(TRADIFI_)?PERPETUAL$/.test(s.contractType)) return [];
+    const m = market(s, s.quoteAsset === 'USDC' ? usdcPerp(s.baseAsset) : s.baseAsset);
     const f = filters(s);
     if (!m) return [];
     // An account is told each coin's highest leverage; until then, what its margin comes to.
@@ -280,13 +280,20 @@ export class BinanceConn extends CexConn<BinanceHub> {
     return known;
   }
 
+  /** Every asset counts towards one margin; null until Binance has said. If not, its totals are of USDT alone. */
+  private multi: boolean | null = null;
+
   private readFigures(a: Answer, p: Answer, set: Answer, asked: number): boolean {
     for (const s of set.error ? [] : (set.result as any[])) {
       const m = this.hub.bySymbol.get(s.symbol);
       if (m) this.setTo(m, num(s.leverage), s.marginType !== 'ISOLATED');
     }
     if (!p.error) this.hold((p.result as any[]).flatMap((x) => this.held(x)), { asked });
-    if (!a.error) this.balance(num(a.result.totalMarginBalance), num(a.result.totalInitialMargin), num(a.result.availableBalance));
+    if (!a.error) {
+      const usdc = this.multi ? undefined : ((a.result.assets ?? []) as any[]).find((x) => x.asset === 'USDC');
+      const more = (k: string) => (this.multi === false ? num(usdc?.[k]) : 0);
+      this.balance(num(a.result.totalMarginBalance) + more('marginBalance'), num(a.result.totalInitialMargin) + more('initialMargin'), num(a.result.availableBalance), this.multi ? undefined : num(usdc?.availableBalance));
+    }
     return !p.error && !a.error;
   }
 
@@ -317,7 +324,7 @@ export class BinanceConn extends CexConn<BinanceHub> {
     const [mode, a, p, set, open, algos] = await Promise.all([get('/fapi/v1/accountConfig'), get('/fapi/v3/account'), get('/fapi/v3/positionRisk'), get('/fapi/v1/symbolConfig'), get('/fapi/v1/openOrders'), get('/fapi/v1/openAlgoOrders')]);
     const no = [a, p, open, algos].find((x) => x.error)?.error;
     if (no) this.complain(no);
-    if (!mode.error) this.setHedge(!!mode.result.dualSidePosition);
+    if (!mode.error) this.setHedge(!!mode.result.dualSidePosition), (this.multi = !!mode.result.multiAssetsMargin);
     const known = this.readFigures(a, p, set, asked);
     if (!open.error) this.tell((open.result as any[]).flatMap((o) => this.told(this.listed(o)) ?? []), { of: (o) => o.trigger === null && !o.coin.includes('/'), asked });
     if (!algos.error) this.tell((algos.result as any[]).flatMap((o) => this.toldAlgo(this.algoRow(o)) ?? []), { of: (o) => o.trigger !== null && !o.coin.includes('/'), asked });
@@ -371,6 +378,7 @@ export class BinanceConn extends CexConn<BinanceHub> {
       case 'ACCOUNT_CONFIG_UPDATE': {
         const at = this.hub.bySymbol.get(m.ac?.s);
         if (at) this.setTo(at, num(m.ac.l), this.setUp.get(at.symbol)?.cross ?? true);
+        if (m.ai) this.multi = !!m.ai.j;
         return this.refresh();
       }
       case 'CONDITIONAL_ORDER_TRIGGER_REJECT':

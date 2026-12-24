@@ -104,12 +104,18 @@ export interface AccountRef {
 }
 
 /**
- * A spot market goes by its pair, `BTC/USDT`, where a perpetual goes by its coin alone, `BTC`: in orders, books,
- * fills and markets alike, so the two never mix.
+ * A spot market goes by its pair, `BTC/USDT`, where a perpetual goes by its coin alone, `BTC`; and one priced in
+ * USDC, on an exchange whose others are in USDT, by `BTC-USDC`: in orders, books, fills and markets alike, so the
+ * three never mix.
  */
 export const isSpot = (coin: string): boolean => coin.includes('/');
-/** The coin a market trades: `BTC` of `BTC/USDT`, and of `BTC`. */
-export const baseOf = (coin: string): string => coin.split('/')[0]!;
+export const isUsdc = (coin: string): boolean => coin.endsWith('-USDC');
+export const usdcPerp = (base: string): string => `${base}-USDC`;
+/** Which of them a market is: exchanges keep their lists apart by it. */
+export type MarketKind = 'perp' | 'usdc' | 'spot';
+export const kindOf = (coin: string): MarketKind => (isSpot(coin) ? 'spot' : isUsdc(coin) ? 'usdc' : 'perp');
+/** The coin a market trades: `BTC` of `BTC/USDT`, of `BTC-USDC`, and of `BTC`. */
+export const baseOf = (coin: string): string => (isUsdc(coin) ? coin.slice(0, -5) : coin.split('/')[0]!);
 /** What tradoor's spot markets are priced in. */
 export const SPOT_QUOTE = 'USDT';
 export const spotPair = (base: string): string => `${base}/${SPOT_QUOTE}`;
@@ -216,7 +222,10 @@ export interface AccountState {
   value: number;
   marginUsed: number;
   notional: number;
+  /** Free to open positions with. */
   withdrawable: number;
+  /** The same for the perpetuals priced in USDC, where an exchange has them. */
+  usdcFree?: number;
   positions: Position[];
   orders: OpenOrder[];
   fills: Fill[];
@@ -228,6 +237,9 @@ export interface AccountState {
   twoSided?: boolean;
   at: number;
 }
+
+/** What is free to open a position of a coin with. */
+export const freeFor = (s: AccountState | null | undefined, coin: string | null | undefined): number => (coin && isUsdc(coin) ? s?.usdcFree : undefined) ?? s?.withdrawable ?? 0;
 
 export type Link = 'connecting' | 'open' | 'closed';
 

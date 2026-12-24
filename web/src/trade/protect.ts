@@ -21,7 +21,7 @@ import { tlf } from '../lib/i18n';
 import { addMargin, cancel, flatten, liqOf, move, order, placeOf, protectPrefs, trade, type ProtectPrefs } from './client';
 import { price } from './format';
 import { covers, distance, guardAt, inGuardRange, markOf, stopsOf } from './liq';
-import type { AccountRef, OpenOrder, Position } from './protocol';
+import { freeFor, type AccountRef, type OpenOrder, type Position } from './protocol';
 
 /** The guard stops placed, by account and coin, and their triggers: kept so a reload still knows its own. */
 const KEY = 'liqGuards';
@@ -145,7 +145,7 @@ export function startProtect(): void {
       acted.set(key, { n: done.n + 1, at: Date.now() });
       void run(`${key}|act`, async () => {
         // Margin first where it is chosen and can be: an isolated Hyperliquid position, money free. Else a reduce.
-        const free = trade.states()[a.id]?.withdrawable ?? 0;
+        const free = freeFor(trade.states()[a.id], p.coin);
         const usd = Math.min(o.addUsd, Math.floor(free * 100) / 100);
         if (o.action === 'margin' && !p.cross && usd >= 1) {
           const no = await addMargin(a.id, p.coin, usd);

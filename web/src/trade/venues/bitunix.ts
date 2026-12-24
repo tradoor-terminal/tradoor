@@ -1,5 +1,5 @@
 /**
- * Bitunix in the trade worker: its USDT perpetuals. It takes orders over REST
+ * Bitunix in the trade worker: its perpetuals. It takes orders over REST
  * alone and answers no page there, so each request is signed here and carried
  * by tradoor's server; prices, books and what happens to the account come on
  * its own sockets, straight to this browser.
@@ -11,7 +11,7 @@
  * A take profit and a stop are one order there, with two legs. Here each is an
  * order of its own, as on every other exchange: `p{id}:tp` and `p{id}:sl`.
  */
-import type { AccountRef, FundingPay, Network, OpenOrder, PastOrder } from '../protocol';
+import { isUsdc, usdcPerp, type AccountRef, type FundingPay, type Network, type OpenOrder, type PastOrder } from '../protocol';
 import { Api, GONE, HOSTS, KEY_REFUSED, login, loginRefusal, refusal, type Answer, type Op, type Params } from './bitunix-api';
 import { CexConn, CexHub, chunks, fixed, keepKey, onStep, pooled, px, qty, type Ask, type Creds, type Held, type Leg, type Market, type Ref, type Seen, type StopAsk, type Told, type ToldFill } from './cex';
 import { num, ownFault, TF_MS, throttle, unanswered, type Candle, type Env } from './common';
@@ -24,17 +24,21 @@ const CANCELS = 20;
 /** The rows in a page of any of its lists. */
 const PAGE = 100;
 
-/** The perpetuals priced in USDT that take orders over the API, by their symbol: Bitunix calls 1000PEPEUSDT's coin PEPE. */
+/** The perpetuals priced in USDT and in USDC that take orders over the API, by their symbol: Bitunix calls 1000PEPEUSDT's coin PEPE. */
 export function readPairs(list: any[], tickers: any[]): Market[] {
   const last = new Map(tickers.map((t) => [t.symbol, num(t.lastPrice)]));
   return list.flatMap((s) => {
-    if (s.quote !== 'USDT' || s.symbolStatus !== 'OPEN' || !s.isApiSupported) return [];
+    if (!/^USD[TC]$/.test(s.quote) || s.symbolStatus !== 'OPEN' || !s.isApiSupported) return [];
     const [szDecimals, pxDecimals, minQty] = [num(s.basePrecision), num(s.quotePrecision), num(s.minTradeVolume)];
     // Its smallest order is so many coins: what that is worth now, a little over, for what is planned in dollars.
     const minUsd = Math.ceil(minQty * (last.get(s.symbol) ?? 0) * 102) / 100;
-    return [{ coin: s.symbol.slice(0, -4), symbol: s.symbol, tick: num(fixed(10 ** -pxDecimals, pxDecimals)), step: num(fixed(10 ** -szDecimals, szDecimals)), minQty, lot: 1, digits: szDecimals, szDecimals, pxDecimals, minUsd, maxLeverage: num(s.maxLeverage) || 1, band: num(s.priceProtectScope) }];
+    const base = s.symbol.slice(0, -4);
+    return [{ coin: s.quote === 'USDC' ? usdcPerp(base) : base, symbol: s.symbol, tick: num(fixed(10 ** -pxDecimals, pxDecimals)), step: num(fixed(10 ** -szDecimals, szDecimals)), minQty, lot: 1, digits: szDecimals, szDecimals, pxDecimals, minUsd, maxLeverage: num(s.maxLeverage) || 1, band: num(s.priceProtectScope) }];
   });
 }
+
+/** The dollar a market is margined in, each a wallet of its own. */
+const marginOf = (m: Market) => (isUsdc(m.coin) ? 'USDC' : 'USDT');
 
 const PING = { every: 15_000, text: '{"op":"ping","ping":1}', pong: (_: string, m: any) => m?.op === 'ping' && m.pong !== undefined };
 
@@ -215,15 +219,20 @@ export class BitunixConn extends CexConn<BitunixHub> {
 
   protected async readAccount(quiet = true): Promise<boolean> {
     const asked = this.asking();
-    const [a, p] = await Promise.all([this.api.ask('account', { marginCoin: 'USDT' }, quiet), this.api.ask('positions', {}, quiet)]);
-    const known = this.readFigures(a, p, asked);
+    const [a, p, u] = await Promise.all([this.api.ask('account', { marginCoin: 'USDT' }, quiet), this.api.ask('positions', {}, quiet), this.usdc.value > 0 || [...this.positions.values()].some((x) => isUsdc(x.coin)) ? this.readUsdc(quiet) : null]);
+    const known = this.readFigures(a, p, asked, u);
     // A position first seen here: its TP / SL could not be told before.
     if ([...this.exitRows.values()].some((e) => this.held1(e.pid) && ![...this.open.keys()].some((id) => id.startsWith(`p${e.id}:`)))) this.openSoon();
     return known;
   }
 
-  private readFigures(a: Answer, p: Answer, asked: number): boolean {
-    const x = (Array.isArray(a.result) ? a.result.find((r: any) => r.marginCoin === 'USDT') ?? a.result[0] : a.result) ?? {};
+  /** Its USDC wallet, asked for in every whole read, and between where there is anything in it. */
+  private usdc = { value: 0, locked: 0, free: 0 };
+  private readUsdc = (quiet?: boolean) => this.api.ask('account', { marginCoin: 'USDC' }, quiet);
+
+  private readFigures(a: Answer, p: Answer, asked: number, u: Answer | null): boolean {
+    const of = (r: Answer, coin: string) => (Array.isArray(r.result) ? r.result.find((x: any) => x.marginCoin === coin) : r.result?.marginCoin === undefined || r.result.marginCoin === coin ? r.result : null) ?? {};
+    const x = of(a, 'USDT');
     if (!a.error) this.setHedge(x.positionMode === 'HEDGE');
     if (!p.error) {
       this.pids.clear();
@@ -237,15 +246,23 @@ export class BitunixConn extends CexConn<BitunixHub> {
       }
       this.hold([...rows], { asked });
     }
+    // An account that never had USDC there may be told so as an error: none, then.
+    if (u && !u.error) this.usdc = this.money(of(u, 'USDC'));
     if (!a.error) {
-      const [cross, locked] = [num(x.crossUnrealizedPNL), num(x.frozen) + num(x.margin)];
-      let free = num(x.available);
-      // Now and then it counts what is locked as free as well, for a moment: what can be moved out tells the two apart.
-      const sure = num(x.transfer) > 0 ? num(x.transfer) + num(x.bonus) - Math.min(0, cross) : NaN;
-      if (locked > 0 && Math.abs(free - locked - sure) < 0.01) free = sure;
-      this.balance(free + locked + cross + num(x.isolationUnrealizedPNL), locked, free + cross);
+      const usdt = this.money(x);
+      this.balance(usdt.value + this.usdc.value, usdt.locked + this.usdc.locked, usdt.free, this.usdc.free);
     }
     return !p.error && !a.error;
+  }
+
+  /** What one of its wallets says: its equity, what is locked, what is free. */
+  private money(x: any) {
+    const [cross, locked] = [num(x.crossUnrealizedPNL), num(x.frozen) + num(x.margin)];
+    let free = num(x.available);
+    // Now and then it counts what is locked as free as well, for a moment: what can be moved out tells the two apart.
+    const sure = num(x.transfer) > 0 ? num(x.transfer) + num(x.bonus) - Math.min(0, cross) : NaN;
+    if (locked > 0 && Math.abs(free - locked - sure) < 0.01) free = sure;
+    return { value: free + locked + cross + num(x.isolationUnrealizedPNL), locked, free: free + cross };
   }
 
   private held(x: any): [string, Held][] {
@@ -273,10 +290,10 @@ export class BitunixConn extends CexConn<BitunixHub> {
 
   protected async readAll(): Promise<boolean> {
     const asked = this.asking();
-    const [a, p, open, exits] = await Promise.all([this.api.ask('account', { marginCoin: 'USDT' }), this.api.ask('positions'), this.pages('open', {}, (r) => r?.orderList), this.pages('exits', {}, (r) => r)]);
+    const [a, u, p, open, exits] = await Promise.all([this.api.ask('account', { marginCoin: 'USDT' }), this.readUsdc(), this.api.ask('positions'), this.pages('open', {}, (r) => r?.orderList), this.pages('exits', {}, (r) => r)]);
     const no = [a, p, open, exits].find((x) => x.error)?.error;
     if (no) this.complain(no);
-    const known = this.readFigures(a, p, asked);
+    const known = this.readFigures(a, p, asked, u);
     this.listed(open, exits, asked);
     void this.readFills().catch(() => {});
     return known && !open.error && !exits.error;
@@ -654,14 +671,14 @@ export class BitunixConn extends CexConn<BitunixHub> {
 
   protected async setLeverage(m: Market, leverage: number, cross: boolean): Promise<string | null> {
     if (this.setUp.get(m.symbol)?.cross !== cross) {
-      const { error } = await this.api.ask('marginMode', { marginMode: cross ? 'CROSS' : 'ISOLATION', symbol: m.symbol, marginCoin: 'USDT' });
+      const { error } = await this.api.ask('marginMode', { marginMode: cross ? 'CROSS' : 'ISOLATION', symbol: m.symbol, marginCoin: marginOf(m) });
       if (error) return error;
     }
-    return (await this.api.ask('leverage', { symbol: m.symbol, leverage, marginCoin: 'USDT' })).error;
+    return (await this.api.ask('leverage', { symbol: m.symbol, leverage, marginCoin: marginOf(m) })).error;
   }
 
   protected async addMargin(m: Market, p: Held, usd: number): Promise<string | null> {
-    return (await this.api.ask('addMargin', { symbol: m.symbol, marginCoin: 'USDT', amount: usd.toFixed(2), positionId: this.pidOf(m, p) })).error;
+    return (await this.api.ask('addMargin', { symbol: m.symbol, marginCoin: marginOf(m), amount: usd.toFixed(2), positionId: this.pidOf(m, p) })).error;
   }
 
   // ---- what is over ----

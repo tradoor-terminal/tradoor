@@ -25,7 +25,7 @@ import { cancel, guardsFor, order, trade } from './client';
 import { coins, pct, price, usd } from './format';
 import { BoxPicks } from './OrderBoxes';
 import { amountForRisk, fromPicks, fromPrice, ladder, stopFee, totalWorth, type Ladder, type LadderSpec, type Rounding } from './ladder';
-import { baseOf, isExit, isSpot, SPOT_QUOTE, VENUE_INFO, VENUE_NAME, type AccountRef, type MarketInfo, type OpenOrder, type OrderRequest } from './protocol';
+import { baseOf, freeFor, isExit, isSpot, SPOT_QUOTE, VENUE_INFO, VENUE_NAME, type AccountRef, type MarketInfo, type OpenOrder, type OrderRequest } from './protocol';
 import { WheelNum } from './WheelNum';
 
 /**
@@ -276,7 +276,7 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
     const px = mid();
     // Spot: the USDT free to buy with, or the coin there is to sell where that is more.
     if (spot()) return Math.max(10, Math.floor(Math.max(free(SPOT_QUOTE), free(baseOf(props.coin)) * px)) || 1000);
-    const top = (state()?.withdrawable ?? 0) * (data()?.leverage || 1);
+    const top = freeFor(state(), props.coin) * (data()?.leverage || 1);
     return Math.max(1000, Math.round(Math.min(top, data()?.maxBuy && px > 0 ? data()!.maxBuy * px : Infinity)));
   };
 
@@ -287,7 +287,7 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
     const usdTotal = ls.reduce((s, l) => s + l.usd, 0);
     const loss = ls.reduce((s, l) => s + l.loss + stopFee(l, VENUE_INFO[a().venue].fee.taker), 0);
     const margin = usdTotal / lev;
-    return { usd: usdTotal, loss, margin, lev, value, free: state()?.withdrawable ?? 0, riskShare: value > 0 ? loss / value : 0, marginShare: value > 0 ? margin / value : 0 };
+    return { usd: usdTotal, loss, margin, lev, value, free: freeFor(state(), props.coin), riskShare: value > 0 ? loss / value : 0, marginShare: value > 0 ? margin / value : 0 };
   };
 
   /** Why it cannot go (a string), what it is over (warnings), or nothing. */

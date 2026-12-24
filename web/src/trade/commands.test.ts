@@ -130,3 +130,15 @@ Deno.test('what cannot be done says why; keys that are tradoor’s own are not t
   const b = one('bind alt+1 = buy $100');
   assert(b.kind === 'bind' && b.key === 'alt+1');
 });
+
+Deno.test('`btcusdc` is the market priced in USDC where the exchange has it, `btc` and `btcusdt` the one in USDT', () => {
+  const two: Ctx = { ...ctx, markets: () => new Map([...MARKETS, ['BTC-USDC', mk('BTC-USDC')]]), book: (_a, coin) => BOOKS[coin.replace('-USDC', '')] };
+  const coin = (line: string, of: Ctx) => {
+    const r = read(line, of);
+    if ('error' in r) return r.error;
+    const a = r.actions[0]!;
+    return a.kind === 'order' ? a.req.coin : a.kind;
+  };
+  assertEquals(['buy 0.1 btcusdc', 'buy 0.1 btc-usdc', 'buy 0.1 btc', 'buy 0.1 btcusdt', 'buy 0.1 ethusdc'].map((l) => coin(l, two)), ['BTC-USDC', 'BTC-USDC', 'BTC', 'BTC', 'ETH']);
+  assertEquals(coin('buy 0.1 btcusdc', ctx), 'BTC');
+});

@@ -217,7 +217,7 @@ abstract class Algo {
   protected leastText(price: number) {
     const m = this.market();
     const lot = m ? 10 ** -m.szDecimals : 0;
-    return lot * price > (m?.minUsd ?? 10) ? `$${(lot * price).toFixed(2)} (${lot} ${this.spec.coin})` : `$${m?.minUsd ?? 10}`;
+    return lot * price > (m?.minUsd ?? 10) ? `$${(lot * price).toFixed(2)} (${lot} ${baseOf(this.spec.coin)})` : `$${m?.minUsd ?? 10}`;
   }
 
   protected finish(status: AlgoState['status'], detail: string) {

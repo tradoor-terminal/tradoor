@@ -72,12 +72,16 @@ export interface Rig {
   refuse: (match: RegExp, code: string | number, msg?: string, times?: number) => void;
 }
 
-/** An exchange's hub with its two markets listed, nothing opened, and an account on it. */
-export function venue(name: Name, env: unknown): { hub: any; conn: () => any } {
+/** The perpetuals there, the coin's one in USDC after USDT's. */
+const inUsdc = (row: any): any => JSON.parse(JSON.stringify(row).replaceAll(row.quoteCoin ? 'BTCUSDT' : 'USDT', row.quoteCoin ? 'BTCPERP' : 'USDC').replaceAll('"USDT"', '"USDC"').replaceAll('tradeMinUSDC', 'tradeMinUSDT'));
+
+/** An exchange's hub with its two markets listed, or its perpetual in USDC as well, nothing opened, and an account on it. */
+export function venue(name: Name, env: unknown, usdc = false): { hub: any; conn: () => any } {
   const Hub = { binance: BinanceHub, bybit: BybitHub, okx: OkxHub, bingx: BingxHub, bitunix: BitunixHub }[name] as any;
   const Conn = { binance: BinanceConn, bybit: BybitConn, okx: OkxConn, bingx: BingxConn, bitunix: BitunixConn }[name] as any;
   const hub = new Hub('mainnet', env);
-  const [perps, spots] = name === 'binance' ? [readPerps([BN_PERP]), readSpots([BN_SPOT])] : name === 'bybit' ? [bybitMarkets([BY_PERP], false), bybitMarkets([BY_SPOT], true)] : name === 'bingx' ? [bingxPerps([BX_PERP]), bingxSpots([BX_SPOT])] : name === 'bitunix' ? [readPairs([BU_PERP], [{ symbol: 'BTCUSDT', lastPrice: '45000' }]), []] : [okxMarkets([OK_PERP], false), okxMarkets([OK_SPOT], true)];
+  const all = (row: any) => (usdc ? [row, inUsdc(row)] : [row]);
+  const [perps, spots] = name === 'binance' ? [readPerps(all(BN_PERP)), readSpots([BN_SPOT])] : name === 'bybit' ? [bybitMarkets(all(BY_PERP), false), bybitMarkets([BY_SPOT], true)] : name === 'bingx' ? [bingxPerps(all(BX_PERP)), bingxSpots([BX_SPOT])] : name === 'bitunix' ? [readPairs(all(BU_PERP), all({ symbol: 'BTCUSDT', lastPrice: '45000' })), []] : [okxMarkets([OK_PERP], false), okxMarkets([OK_SPOT], true)];
   hub.list(perps, hub.bySymbol);
   hub.list(spots, hub.spotBySymbol);
   return { hub, conn: () => new Conn({ id: 'acct', venue: name, network: 'mainnet', owner: 'key', label: `${name} 1`, mode: 'trade', agent: 'key', validUntil: 0, created: 0 } as AccountRef, hub) };

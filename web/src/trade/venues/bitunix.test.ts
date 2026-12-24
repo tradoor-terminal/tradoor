@@ -38,8 +38,8 @@ test('signed twice over the nonce, the time, the key and what is sent', async ()
 
 test('its markets: those open to the API, by their symbol, with what the smallest order is worth now', () => {
   const row = { symbol: '1000PEPEUSDT', base: 'PEPE', quote: 'USDT', minTradeVolume: '790', basePrecision: 0, quotePrecision: 7, maxLeverage: 75, priceProtectScope: '0.05', symbolStatus: 'OPEN', isApiSupported: true };
-  const list = readPairs([row, { ...row, symbol: 'TSLAUSDT', isApiSupported: false }, { ...row, symbol: 'BTCUSDC', quote: 'USDC' }], [{ symbol: '1000PEPEUSDT', lastPrice: '0.0040000' }]);
-  assertEquals(list.map((m) => [m.coin, m.tick, m.step, m.minQty, m.minUsd, m.band]), [['1000PEPE', 1e-7, 1, 790, 3.23, 0.05]]);
+  const list = readPairs([row, { ...row, symbol: 'TSLAUSDT', isApiSupported: false }, { ...row, symbol: 'BTCUSD', quote: 'USD' }, { ...row, symbol: '1000PEPEUSDC', quote: 'USDC' }], [{ symbol: '1000PEPEUSDT', lastPrice: '0.0040000' }]);
+  assertEquals(list.map((m) => [m.coin, m.tick, m.step, m.minQty, m.minUsd, m.band]), [['1000PEPE', 1e-7, 1, 790, 3.23, 0.05], ['1000PEPE-USDC', 1e-7, 1, 790, 0, 0.05]]);
 });
 
 test('one-way, an order says its side alone; in hedge mode, whether it opens or closes, and which position', async () => {

@@ -23,10 +23,10 @@
  * `../partner.ts`), `X-CHANNEL-API-CODE` added by the server on REST.
  */
 import { PARTNER } from '../partner';
-import { baseOf, isSpot, LEFT, spotPair, type AccountRef, type Fill, type FundingPay, type Guards, type Holding, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position } from '../protocol';
+import { baseOf, isSpot, isUsdc, kindOf, LEFT, spotPair, usdcPerp, type AccountRef, type Fill, type FundingPay, type Guards, type Holding, type Link, type MarketInfo, type MarketKind, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position } from '../protocol';
 import { midOf, reprice } from '../reprice';
 import { carry, hmac256b64, queryOf } from './rest';
-import { emptyState, ENDED, Follows, guard, isPartial, marketBound, NO_SUCH, notNow, num, ownFault, partialSize, SPOT_REDUCE, SPOT_UNREAD, spotRefusal, throttle, TF_MS, type Candle, type Child, type ChildNow, type Conn, type Env, type Hub, type Look } from './common';
+import { emptyState, ENDED, Follows, guard, isPartial, marketBound, NO_SUCH, notNow, num, ownFault, partialSize, SPOT_REDUCE, SPOT_UNREAD, spotRefusal, USDC_UNREAD, throttle, TF_MS, type Candle, type Child, type ChildNow, type Conn, type Env, type Hub, type Look } from './common';
 import { Kids, noneOr, OrderLists, Turns, type Asked } from './lists';
 
 export const BITGET: Record<Network, { ws: string; app: string }> = {
@@ -34,11 +34,11 @@ export const BITGET: Record<Network, { ws: string; app: string }> = {
   testnet: { ws: 'wss://wspap.bitget.com/v3/ws', app: 'https://www.bitget.com' },
 };
 const REST = 'https://api.bitget.com';
-const CATEGORY = 'USDT-FUTURES';
-const WS_CATEGORY = 'usdt-futures';
-/** A coin's category, as REST names it and as the sockets do. */
-const categoryOf = (coin: string) => (isSpot(coin) ? 'SPOT' : CATEGORY);
-const wsCategoryOf = (coin: string) => (isSpot(coin) ? 'spot' : WS_CATEGORY);
+/** A market's category, as REST names it and as the sockets do. */
+const CATEGORY: Record<MarketKind, string> = { perp: 'USDT-FUTURES', usdc: 'USDC-FUTURES', spot: 'SPOT' };
+const categoryOf = (coin: string) => CATEGORY[kindOf(coin)];
+const wsCategoryOf = (coin: string) => categoryOf(coin).toLowerCase();
+const KINDS: MarketKind[] = ['perp', 'usdc', 'spot'];
 
 /** Bitget does not document how its REST API takes a stop (a trigger order), so tradoor sends none. */
 const NO_STOPS = 'Stop orders on Bitget are not in tradoor yet: place the entry with its TP / SL, or set the stop from the position';
@@ -233,7 +233,7 @@ export function prehash(ts: string, method: 'GET' | 'POST', path: string, params
 }
 
 /** A socket's order, as REST takes it: the same fields, but reduce-only in lower case and TP / SL in camel case. */
-export const restOrder = ({ reduceOnly, takeprofit, stoploss, ...o }: Record<string, string>): Record<string, string> => ({ category: CATEGORY, ...o, ...(reduceOnly ? { reduceOnly: 'yes' } : {}), ...(takeprofit ? { takeProfit: takeprofit } : {}), ...(stoploss ? { stopLoss: stoploss } : {}) });
+export const restOrder = ({ reduceOnly, takeprofit, stoploss, ...o }: Record<string, string>): Record<string, string> => ({ category: CATEGORY.perp, ...o, ...(reduceOnly ? { reduceOnly: 'yes' } : {}), ...(takeprofit ? { takeProfit: takeprofit } : {}), ...(stoploss ? { stopLoss: stoploss } : {}) });
 const REST_OF: Record<string, string> = { 'place-order': '/api/v3/trade/place-order', 'batch-place': '/api/v3/trade/place-order', 'cancel-order': '/api/v3/trade/cancel-order', 'batch-cancel': '/api/v3/trade/cancel-order', 'modify-order': '/api/v3/trade/modify-order' };
 
 /** A position as REST lists it, in the socket's names. */
@@ -242,9 +242,12 @@ const restPosition = (p: any) => ({ ...p, size: p.size ?? p.total, liqPrice: p.l
 export class BitgetHub implements Hub {
   markets = new Map<string, MarketInfo>();
   byCoin = new Map<string, Market>();
+  /** The perpetuals, by symbol: USDC's are named apart from USDT's, `BTCPERP` beside `BTCUSDT`. */
   bySymbol = new Map<string, Market>();
   /** The spot markets, by symbol: the perpetuals' share their names. */
   spotBySymbol = new Map<string, Market>();
+  /** Whether the perpetuals priced in USDC are in yet. */
+  usdc: 'coming' | 'there' = 'coming';
   books: Record<string, { bid: number; ask: number }> = {};
   /** Each coin's mark price, from its ticker: what a position's PnL is worked out at. */
   marks: Record<string, number> = {};
@@ -280,10 +283,17 @@ export class BitgetHub implements Hub {
 
   async start() {
     // The demo trades the real exchange's symbols, so one list does for both.
-    const list = (await this.get(`/api/v3/market/instruments?category=${CATEGORY}`)) as any[];
+    this.listPerps((await this.get(`/api/v3/market/instruments?category=${CATEGORY.perp}`)) as any[]);
+    void this.connect();
+    // After USDT's perpetuals, which wait for nothing of the others.
+    void this.startUsdc();
+    void this.startSpot();
+  }
+
+  private listPerps(list: any[]) {
     for (const i of list) {
-      if (i.status !== 'online' || i.quoteCoin !== 'USDT' || i.type !== 'perpetual') continue;
-      const coin = String(i.symbol).replace(/USDT$/, '');
+      if (i.status !== 'online' || !/^USD[TC]$/.test(i.quoteCoin) || i.type !== 'perpetual') continue;
+      const coin = i.quoteCoin === 'USDC' ? usdcPerp(i.baseCoin) : String(i.symbol).replace(/USDT$/, '');
       const pxDecimals = num(i.pricePrecision);
       const m: Market = {
         coin,
@@ -301,9 +311,19 @@ export class BitgetHub implements Hub {
       this.markets.set(coin, m);
     }
     this.sayMarkets();
-    void this.connect();
-    // After the perpetuals, which wait for nothing of spot's.
-    void this.startSpot();
+  }
+
+  /** The perpetuals priced in USDC, read once; tried again every 30 s until they come. */
+  private async startUsdc() {
+    if (this.closed) return;
+    try {
+      this.listPerps((await this.get(`/api/v3/market/instruments?category=${CATEGORY.usdc}`)) as any[]);
+    } catch {
+      return void setTimeout(() => void this.startUsdc(), 30_000);
+    }
+    this.usdc = 'there';
+    this.follows.refresh();
+    for (const c of this.conns.values()) c.usdcRead();
   }
 
   private sayMarkets() {
@@ -526,7 +546,7 @@ export class BitgetConn implements Conn {
   private open = this.lists.open;
   private exitsOpen = new Map<string, OpenOrder>();
   /** The same of what else is read whole: an older answer landing later is dropped. */
-  private turns = { exits: new Turns(), positions: new Turns(), balance: new Turns() };
+  private turns = { exits: new Turns(), positions: new Turns(), usdc: new Turns(), balance: new Turns() };
   /** Algos' orders, by client id. */
   private kids = new Kids();
   /** The account to be read again, as a part of it was not answered; how often that was so in a row. */
@@ -535,8 +555,22 @@ export class BitgetConn implements Conn {
   private hedge = false;
   /** Each market's leverage and margin as set on Bitget (its account settings), by symbol: a coin with no position open keeps what was set. */
   private setUp = new Map<string, { leverage: number; cross: boolean }>();
+  /** Free to open positions with: in the markets priced in USDT, and in those priced in USDC. */
   private available = 0;
-  /** What the account owns, by coin, as Bitget last said it. */
+  private usdcFree = 0;
+  /** What is free of each dollar, as Bitget last said it; and the equity it counts as margin, less than the whole where a coin owned is none. */
+  private cash = { USDT: 0, USDC: 0 };
+  private counted: number | null = null;
+  /** USDT and USDC are one pool of margin (its stablecoin and multi-asset margin modes); apart until Bitget says so. */
+  private pooled = false;
+  /** The account has, or had, something in the markets priced in USDC. */
+  private usdc = false;
+  /** Its positions there were read; and its stream has told of one, so it tells of them all. */
+  private usdcKnown = false;
+  private usdcTold = false;
+  private usdcSoon = throttle(1000, () => void this.readUsdc());
+  /** The second look after the last order or fill there: the list can be a moment behind them. */
+  private usdcLate = 0;
   private owned = new Map<string, Holding>();
   /** Its open spot orders were read, or the key may not read them. */
   private spotKnown = false;
@@ -609,11 +643,18 @@ export class BitgetConn implements Conn {
     this.balanceSoon();
   }
 
+  /** The markets priced in USDC came after the account: its positions, orders and fills there. */
+  usdcRead() {
+    if (this.ws) void this.snapshot(false, true);
+  }
+
   /** An order's or a fill's market: spot's share the perpetuals' names, so its category says. */
   private marketOf(o: any): Market | undefined {
     const category = String(o.category ?? '').toLowerCase();
     if (category === 'margin') return undefined;
-    return category === 'spot' ? this.hub.spotBySymbol?.get(o.symbol) : this.hub.bySymbol.get(o.symbol);
+    const m = category === 'spot' ? this.hub.spotBySymbol?.get(o.symbol) : this.hub.bySymbol.get(o.symbol);
+    if (m && isUsdc(m.coin)) this.usdc = true;
+    return m;
   }
 
   private async readBalance() {
@@ -650,7 +691,7 @@ export class BitgetConn implements Conn {
     void this.snapshot(false, true);
     clearInterval(this.ping);
     // With each ping the balance read again too: Bitget's account push does not come for every move.
-    this.ping = setInterval(() => sock.readyState === WebSocket.OPEN && (sock.send('ping'), this.balanceSoon()), 25_000) as unknown as number;
+    this.ping = setInterval(() => sock.readyState === WebSocket.OPEN && (sock.send('ping'), this.balanceSoon(), this.usdc && this.usdcSoon()), 25_000) as unknown as number;
     sock.onmessage = (e) => this.ws === sock && this.onMessage(parse(e.data));
     sock.onclose = () => {
       if (this.ws !== sock) return;
@@ -669,29 +710,36 @@ export class BitgetConn implements Conn {
     if (this.ref.mode !== 'trade') return;
     const get = (path: string, q: Record<string, string>) => this.rest('GET', path, q).catch(() => ({ error: 'locked', data: null }));
     const spot = !!this.hub.spotBySymbol?.size;
+    // USDC's markets are read with the account, and after that where it has something in them.
+    const usdc = this.hub.usdc === 'there' && (withSettings || this.usdc);
     const none = Promise.resolve({ error: 'not read', data: null });
     const asked = this.lists.asking();
     const n = { exits: this.turns.exits.ask(), positions: this.turns.positions.ask(), balance: this.turns.balance.ask() };
-    const [orders, exits, fills, positions, assets, settings, spotOrders, spotFills] = await Promise.all([
-      get('/api/v3/trade/unfilled-orders', { category: CATEGORY, limit: '100' }),
-      get('/api/v3/trade/unfilled-strategy-orders', { category: CATEGORY }),
-      get('/api/v3/trade/fills', { category: CATEGORY, limit: '100' }),
-      all ? get('/api/v3/position/current-position', { category: CATEGORY }) : Promise.resolve(null),
+    const [orders, exits, fills, positions, assets, settings, spotOrders, spotFills, usdcOrders, usdcExits, usdcFills, usdcHeld] = await Promise.all([
+      get('/api/v3/trade/unfilled-orders', { category: CATEGORY.perp, limit: '100' }),
+      get('/api/v3/trade/unfilled-strategy-orders', { category: CATEGORY.perp }),
+      get('/api/v3/trade/fills', { category: CATEGORY.perp, limit: '100' }),
+      all ? get('/api/v3/position/current-position', { category: CATEGORY.perp }) : Promise.resolve(null),
       all ? get('/api/v3/account/assets', {}) : Promise.resolve(null),
       withSettings ? get('/api/v3/account/settings', {}) : Promise.resolve(null),
-      spot ? get('/api/v3/trade/unfilled-orders', { category: 'SPOT', limit: '100' }) : none,
-      spot ? get('/api/v3/trade/fills', { category: 'SPOT', limit: '100' }) : none,
+      spot ? get('/api/v3/trade/unfilled-orders', { category: CATEGORY.spot, limit: '100' }) : none,
+      spot ? get('/api/v3/trade/fills', { category: CATEGORY.spot, limit: '100' }) : none,
+      usdc ? get('/api/v3/trade/unfilled-orders', { category: CATEGORY.usdc, limit: '100' }) : none,
+      usdc ? get('/api/v3/trade/unfilled-strategy-orders', { category: CATEGORY.usdc }) : none,
+      usdc ? get('/api/v3/trade/fills', { category: CATEGORY.usdc, limit: '100' }) : none,
+      usdc ? this.readUsdc(all) : null,
     ]);
     // The account's position mode, so an order is right with no position open to tell it.
     const mode = settings && !settings.error ? (settings.data?.holdMode ?? settings.data?.posMode) : undefined;
     if (typeof mode === 'string') this.state.twoSided = this.hedge = /hedge/i.test(mode);
     // The leverage each market is set to: shown and used for its sizes with no position open, not a 10× guess.
     if (settings?.data?.uid) this.state.uid = String(settings.data.uid);
+    if (settings?.data?.accountLevel) this.pooled = /^(basic|advanced)$/.test(settings.data.accountLevel), this.free();
     const configs = settings && !settings.error ? settings.data?.symbolConfigList : null;
     if (Array.isArray(configs)) {
       for (const c of configs) {
         const leverage = num(c?.leverage);
-        if (c?.category !== CATEGORY || !(leverage > 0)) continue;
+        if (!/^USD[TC]-FUTURES$/.test(c?.category) || !(leverage > 0)) continue;
         const cross = c.marginMode !== 'isolated';
         this.setUp.set(String(c.symbol), { leverage, cross });
         const m = this.hub.bySymbol.get(String(c.symbol));
@@ -706,17 +754,20 @@ export class BitgetConn implements Conn {
     if (!orders.error) this.readOrders(orders.data?.list ?? [], asked, 'perp');
     if (spot && (!spotOrders.error || /permission/i.test(spotOrders.error))) this.spotKnown = true;
     if (!spotOrders.error) this.readOrders((spotOrders.data?.list ?? []).map((o: any) => ({ ...o, category: 'spot' })), asked, 'spot');
-    if (!exits.error && this.turns.exits.takes(n.exits)) this.readExits(Array.isArray(exits.data) ? exits.data : (exits.data?.list ?? []), true);
+    if (!usdcOrders.error) this.readOrders(usdcOrders.data?.list ?? [], asked, 'usdc');
+    const [here, there] = [exits, usdcExits].map((r) => (r.error ? null : Array.isArray(r.data) ? r.data : (r.data?.list ?? [])));
+    if ((here || there) && this.turns.exits.takes(n.exits)) this.readExits([...(here ?? []), ...(there ?? [])], [...(here ? ['perp' as const] : []), ...(there ? ['usdc' as const] : [])]);
     if (!fills.error) this.readFills(fills.data?.list ?? []);
+    if (!usdcFills.error) this.readFills(usdcFills.data?.list ?? []);
     if (!spotFills.error) this.readFills((spotFills.data?.list ?? []).map((f: any) => ({ ...f, category: 'spot' })));
-    if (positions && !positions.error && this.turns.positions.takes(n.positions)) this.readPositions(((positions.data?.list ?? []) as any[]).map(restPosition), true);
+    if (positions && !positions.error && this.turns.positions.takes(n.positions)) this.readPositions(((positions.data?.list ?? []) as any[]).map(restPosition), ['perp']);
     this.readAssets(assets, n.balance);
     // A part left unread stays so until something is said of it: read again, unless it is being read every 3 s.
-    if (![orders, exits, fills, settings, spotOrders, spotFills].some((r) => r?.error && notNow(r.error))) this.unread = 0;
+    if (![orders, exits, fills, settings, spotOrders, spotFills, usdcOrders, usdcExits, usdcFills, usdcHeld].some((r) => r?.error && notNow(r.error))) this.unread = 0;
     else if (!this.again && !this.poller && !this.stopped)
       this.again = setTimeout(() => {
         this.again = 0;
-        void this.snapshot(false, !!settings?.error);
+        void this.snapshot(false, !!settings?.error || (this.hub.usdc === 'there' && !this.usdcKnown));
       }, [1000, 3000, 10_000][Math.min(this.unread++, 2)]) as unknown as number;
   }
 
@@ -725,6 +776,20 @@ export class BitgetConn implements Conn {
     if (this.poller || this.stopped) return;
     void this.snapshot(true);
     this.poller = setInterval(() => (this.ws ? (clearInterval(this.poller), (this.poller = 0)) : void this.snapshot(true)), 3000) as unknown as number;
+  }
+
+  /**
+   * Its positions in the markets priced in USDC, over REST: Bitget does not document that its stream tells of them.
+   * Once it has, it is the newer word, and they are read no more but with everything else (`all`).
+   */
+  private async readUsdc(all = false): Promise<{ error: string | null }> {
+    if (this.stopped || this.ref.mode !== 'trade' || this.hub.usdc !== 'there' || (this.usdcTold && !all)) return { error: null };
+    const n = this.turns.usdc.ask();
+    const r = await this.rest('GET', '/api/v3/position/current-position', { category: CATEGORY.usdc }).catch(() => ({ error: 'locked', data: null as any }));
+    // Refused outright (a demo without them), there are none; not answered, it is not known.
+    if (!r.error || !notNow(r.error)) this.usdcKnown = true;
+    if (!r.error && this.turns.usdc.takes(n)) this.readPositions(((r.data?.list ?? []) as any[]).map(restPosition), ['usdc']);
+    return r;
   }
 
   private async rest(method: 'GET' | 'POST', path: string, params: Record<string, string | number | undefined>) {
@@ -757,13 +822,29 @@ export class BitgetConn implements Conn {
     const topic = m.arg?.topic;
     if (!topic || !Array.isArray(m.data)) return;
     if (topic === 'account') this.readAccount(m.data[0], m.action === 'snapshot');
-    else if (topic === 'position') this.turns.positions.told(), this.readPositions(m.data, m.action === 'snapshot');
+    else if (topic === 'position') {
+      this.turns.positions.told();
+      if ((m.data as any[]).some((p) => this.usdcMarket(p.symbol))) this.turns.usdc.told(), (this.usdcTold = this.usdcKnown = this.usdc = true);
+      this.readPositions(m.data, m.action !== 'snapshot' ? [] : this.usdcTold ? ['perp', 'usdc'] : ['perp']);
+    }
     else if (topic === 'order') this.readOrders(m.data);
     else if (topic === 'fill') this.readFills(m.data);
     else if (topic === 'strategy-order') this.readExits(m.data);
     // Margin in use and what is free move with each of these, and Bitget's account push may not follow.
     if (topic === 'position' || topic === 'order' || topic === 'fill') this.balanceSoon();
+    if ((topic === 'order' || topic === 'fill') && (m.data as any[]).some((o) => this.usdcMarket(o.symbol))) this.usdcMoved();
   }
+
+  /** An order or a fill in the markets priced in USDC: their positions are read, and once more when it is quiet. */
+  private usdcMoved() {
+    this.usdc = true;
+    if (this.usdcTold) return;
+    this.usdcSoon();
+    clearTimeout(this.usdcLate);
+    this.usdcLate = setTimeout(() => ((this.usdcLate = 0), void this.readUsdc()), 2500) as unknown as number;
+  }
+
+  private usdcMarket = (symbol: string): boolean => isUsdc(this.hub.bySymbol.get(symbol)?.coin ?? '');
 
   private readAccount(a: any, snapshot: boolean) {
     if (!a) return;
@@ -773,9 +854,12 @@ export class BitgetConn implements Conn {
       this.equityBase = this.state.value - this.state.positions.reduce((s, p) => s + p.pnl, 0);
     }
     if (has('imr')) this.state.marginUsed = num(a.imr);
-    const usdt = (a.coin as any[] | undefined)?.find((c) => c.coin === 'USDT');
-    if (usdt || snapshot) this.available = num(usdt?.available);
-    this.state.withdrawable = this.available;
+    if (has('effEquity')) this.counted = a.effEquity === undefined ? null : num(a.effEquity);
+    for (const dollar of ['USDT', 'USDC'] as const) {
+      const c = (a.coin as any[] | undefined)?.find((x) => x.coin === dollar);
+      if (c || snapshot) this.cash[dollar] = num(c?.available);
+    }
+    this.free();
     if (snapshot) this.owned.clear();
     for (const c of (a.coin as any[] | undefined) ?? []) {
       const amount = num(c.balance ?? c.equity);
@@ -787,13 +871,27 @@ export class BitgetConn implements Conn {
     this.changed();
   }
 
+  /**
+   * What is free to open positions with. Where USDT and USDC are one pool, both: but no more than the account's
+   * margin has left, as each coin may be told without what the other's positions take, and never less than the USDT there is.
+   */
+  private free() {
+    const { USDT, USDC } = this.cash;
+    const both = Math.max(USDT, Math.min(USDT + USDC, (this.counted ?? this.state.value) - this.state.marginUsed));
+    this.available = Math.max(0, this.pooled && USDC > 0 ? both : USDT);
+    this.usdcFree = Math.max(0, this.pooled ? this.available : USDC);
+    this.state.withdrawable = this.available;
+    this.state.usdcFree = this.usdcFree;
+  }
+
   /** What is owned, the most worth first, each with its market where tradoor trades one. */
   private listHoldings() {
     this.state.holdings = [...this.owned.values()].map((h) => ({ ...h, coin: this.hub.byCoin.has(spotPair(h.asset)) ? spotPair(h.asset) : null })).sort((x, y) => y.value - x.value);
   }
 
-  private readPositions(list: any[], snapshot: boolean) {
-    if (snapshot) this.positions.clear();
+  /** Positions told of; `whole`: every one there is of those kinds, so any other of them is gone. */
+  private readPositions(list: any[], whole: MarketKind[]) {
+    for (const [key, p] of this.positions) if (whole.includes(kindOf(p.coin))) this.positions.delete(key);
     for (const p of list) {
       const key = `${p.symbol}:${p.posSide}`;
       if (p.holdMode) this.state.twoSided = this.hedge = p.holdMode === 'hedge_mode';
@@ -854,8 +952,8 @@ export class BitgetConn implements Conn {
   }
 
   /** Orders pushed, or (`asked`) answered with; `whole`: every open order of that kind, so any other of it is gone. */
-  private readOrders(list: any[], asked?: Asked, whole: 'spot' | 'perp' | null = null) {
-    if (asked && whole && !this.lists.listed(list.map((o) => String(o.orderId)), asked, (o) => isSpot(o.coin) === (whole === 'spot'))) return;
+  private readOrders(list: any[], asked?: Asked, whole: MarketKind | null = null) {
+    if (asked && whole && !this.lists.listed(list.map((o) => String(o.orderId)), asked, (o) => kindOf(o.coin) === whole)) return;
     for (const o of list) {
       const r = this.readOrder(o);
       if (!r) continue;
@@ -875,8 +973,8 @@ export class BitgetConn implements Conn {
    * Bitget order may hold both: each is a row of its own here, and cancelling
    * either cancels that order.
    */
-  private readExits(list: any[], snapshot = false) {
-    if (snapshot) this.exitsOpen.clear();
+  private readExits(list: any[], whole: MarketKind[] = []) {
+    for (const [key, o] of this.exitsOpen) if (whole.includes(kindOf(o.coin))) this.exitsOpen.delete(key);
     for (const o of list) {
       const found = this.marketOf(o);
       // A TP / SL is a position's here: spot's own are left to Bitget.
@@ -998,7 +1096,7 @@ export class BitgetConn implements Conn {
       }
       const set = this.setUp.get(m.symbol);
       const lev = prev?.leverage || set?.leverage || Math.min(10, m.maxLeverage);
-      const max = (this.available * lev) / mid;
+      const max = ((isUsdc(coin) ? this.usdcFree : this.available) * lev) / mid;
       if (!force && prev && Math.abs(prev.maxBuy - max) < max * 1e-4) continue;
       this.state.assetData[coin] = { leverage: lev, cross: prev?.cross ?? set?.cross ?? true, maxBuy: max, maxSell: max };
       any = true;
@@ -1061,6 +1159,7 @@ export class BitgetConn implements Conn {
     const r = await this.request(topic, args, partner, coin);
     if (off) r.error = (r.each ?? [r.error]).find((no) => no && !NO_SUCH.test(no)) ?? null;
     note(r.error ? 'refused' : 'ok', r.error ?? 'accepted');
+    if (isUsdc(coin)) this.usdcMoved();
     if (topic.includes('place')) (args as { clientOid: string }[]).forEach((o, i) => this.kids.answered(o.clientOid, r.each ? r.each[i] : r.error));
     return r.error;
   }
@@ -1092,14 +1191,14 @@ export class BitgetConn implements Conn {
     if (req.tp) order.takeprofit = this.px(m, req.tp);
     if (req.sl) order.stoploss = this.px(m, req.sl);
     const what = `${req.buy ? 'Buy' : 'Sell'} ${size} ${req.coin} ${req.kind === 'market' ? 'at market' : `@ ${req.price}`}${req.tp ? `, TP ${req.tp}` : ''}${req.sl ? `, SL ${req.sl}` : ''}`;
-    const sent = await this.run(what, 'place-order', [order], true);
+    const sent = await this.run(what, 'place-order', [order], true, false, m.coin);
     if (sent !== WORDS['40774']) return sent;
     // Refused for the position mode, so nothing was placed: the account is in the other mode, and the order goes once more in it.
     this.state.twoSided = this.hedge = !this.hedge;
     delete order.posSide;
     delete order.reduceOnly;
     Object.assign(order, this.sideOf(req.buy, !!req.reduceOnly), { clientOid: clientOid() });
-    return this.run(what, 'place-order', [order], true);
+    return this.run(what, 'place-order', [order], true, false, m.coin);
   }
 
   /**
@@ -1135,6 +1234,14 @@ export class BitgetConn implements Conn {
       const other = rest.length ? await this.cancel(rest) : null;
       return no ?? other;
     }
+    // USDC's perpetuals and USDT's go in requests of their own too.
+    const usdc = orders.filter((o) => isUsdc(o.coin));
+    if (usdc.length && usdc.length < orders.length) {
+      const no = await this.cancel(usdc);
+      const other = await this.cancel(orders.filter((o) => !isUsdc(o.coin)));
+      return no ?? other;
+    }
+    const coin = orders[0]?.coin ?? '';
     const ids = orders.flatMap((o) => (this.orderIds.has(o.oid) && !this.isExit(o.oid) ? [this.orderIds.get(o.oid)!] : []));
     // A TP / SL is a strategy order of Bitget's: REST only. One order may hold both legs: the one cancelled goes, the
     // other is placed again on its own, as it was (Bitget documents no way to clear one leg of it).
@@ -1143,13 +1250,13 @@ export class BitgetConn implements Conn {
     let first: string | null = null;
     for (const orderId of exits) {
       const kept = ['tp', 'sl'].map((leg) => `${orderId}:${leg}`).filter((k) => this.exitsOpen.has(k) && !legs.includes(k)).map((k) => this.exitsOpen.get(k)!);
-      const no = (await this.rested(`Cancel ${orders[0]!.coin} TP / SL`, '/api/v3/trade/cancel-strategy-order', { category: CATEGORY, orderId })).error;
+      const no = (await this.rested(`Cancel ${orders[0]!.coin} TP / SL`, '/api/v3/trade/cancel-strategy-order', { category: categoryOf(coin), orderId })).error;
       // One refused stops none of the others: `first` is only what is said.
       const lost = !no && kept.length ? await this.placeAgain(kept[0]!) : null;
       first ??= no ?? lost;
     }
     if (ids.length) {
-      const no = await this.cancelIds(ids.map((orderId) => ({ orderId })), ids.length === 1 ? `Cancel ${orders[0]!.coin} order` : `Cancel ${ids.length} orders`);
+      const no = await this.cancelIds(ids.map((orderId) => ({ orderId })), ids.length === 1 ? `Cancel ${coin} order` : `Cancel ${ids.length} orders`, false, coin);
       first ??= no;
     }
     // One that is over and still shown: its end was told while the line was down.
@@ -1171,7 +1278,7 @@ export class BitgetConn implements Conn {
       ? { tpTriggerBy: 'mark', tpOrderType: type, takeProfit: this.px(m, o.trigger), ...(o.price > 0 ? { tpLimitPrice: this.px(m, o.price) } : {}) }
       : { slTriggerBy: 'mark', slOrderType: type, stopLoss: this.px(m, o.trigger), ...(o.price > 0 ? { slLimitPrice: this.px(m, o.price) } : {}) };
     const r = await this.rested(`${o.coin} ${tp ? 'TP' : 'SL'} ${o.trigger} kept`, '/api/v3/trade/place-strategy-order', {
-      category: CATEGORY, symbol: m.symbol, posSide: p.posSide, marginMode: p.cross ? 'crossed' : 'isolated', type: 'tpsl', clientOid: clientOid(), ...leg,
+      category: categoryOf(o.coin), symbol: m.symbol, posSide: p.posSide, marginMode: p.cross ? 'crossed' : 'isolated', type: 'tpsl', clientOid: clientOid(), ...leg,
       ...(o.positionTpsl ? { tpslMode: 'full' } : { tpslMode: 'partial', qty: this.qty(m, o.size) }),
     });
     return r.error ? `The ${tp ? 'take profit' : 'stop loss'} at ${o.trigger} went with it and could not be placed again: set it again. ${r.error}` : null;
@@ -1205,7 +1312,7 @@ export class BitgetConn implements Conn {
     if (!m || !orderId) return `No such ${o.coin} order`;
     if (this.isExit(o.oid)) {
       const [id, leg] = orderId.split(':');
-      const r = await this.rested(`Move ${o.coin} ${leg === 'tp' ? 'TP' : 'SL'} to ${price}`, '/api/v3/trade/modify-strategy-order', { category: CATEGORY, orderId: id, qty: this.qty(m, o.size), [leg === 'tp' ? 'takeProfit' : 'stopLoss']: this.px(m, price) });
+      const r = await this.rested(`Move ${o.coin} ${leg === 'tp' ? 'TP' : 'SL'} to ${price}`, '/api/v3/trade/modify-strategy-order', { category: categoryOf(o.coin), orderId: id, qty: this.qty(m, o.size), [leg === 'tp' ? 'takeProfit' : 'stopLoss']: this.px(m, price) });
       if (!r.error) this.retrigger(id!, { [leg!]: price });
       void this.snapshot(false);
       return r.error;
@@ -1219,7 +1326,7 @@ export class BitgetConn implements Conn {
     const l = Math.min(Math.max(1, Math.round(lev)), m.maxLeverage);
     const pos = [...this.positions.values()].find((p) => p.coin === coin);
     // Isolated margin is set per side: the position's, or a long's when there is none.
-    const r = await this.rested(`${coin} ${cross ? 'cross' : 'isolated'} ${l}×`, '/api/v3/account/set-leverage', { category: CATEGORY, symbol: m.symbol, leverage: String(l), marginMode: cross ? 'crossed' : 'isolated', posSide: cross ? undefined : (pos?.posSide ?? 'long') });
+    const r = await this.rested(`${coin} ${cross ? 'cross' : 'isolated'} ${l}×`, '/api/v3/account/set-leverage', { category: categoryOf(coin), symbol: m.symbol, leverage: String(l), marginMode: cross ? 'crossed' : 'isolated', posSide: cross ? undefined : (pos?.posSide ?? 'long') });
     if (!r.error) {
       const prev = this.state.assetData[coin];
       this.setUp.set(m.symbol, { leverage: l, cross });
@@ -1244,7 +1351,7 @@ export class BitgetConn implements Conn {
     if (!m || !p) return `No ${coin} position`;
     if (held.length > 1 && (!(now > 0) || (tp !== null && sl !== null && sl < now !== long))) return `${coin} is held long and short: set the take profit and the stop on either side of the price`;
     const mine = (o: OpenOrder) => o.coin === coin && o.buy === p.size < 0;
-    const base = { category: CATEGORY, symbol: m.symbol, posSide: p.posSide, marginMode: p.cross ? 'crossed' : 'isolated' };
+    const base = { category: categoryOf(coin), symbol: m.symbol, posSide: p.posSide, marginMode: p.cross ? 'crossed' : 'isolated' };
     // Each leg's trigger and order type only with its price: an SL alone carries no TP settings, nor a TP alone SL ones.
     const legs = (hasTp: boolean, hasSl: boolean) => ({ ...(hasTp ? { tpTriggerBy: 'mark', tpOrderType: 'market' } : {}), ...(hasSl ? { slTriggerBy: 'mark', slOrderType: 'market' } : {}) });
     const words = `${coin} ${tp !== null ? `TP ${tp}` : ''}${tp !== null && sl !== null ? ', ' : ''}${sl !== null ? `SL ${sl}` : ''}`;
@@ -1262,7 +1369,7 @@ export class BitgetConn implements Conn {
       const there = [...this.exitsOpen.entries()].find(([, o]) => mine(o) && o.positionTpsl);
       const prices = { ...(tp !== null ? { takeProfit: this.px(m, tp) } : {}), ...(sl !== null ? { stopLoss: this.px(m, sl) } : {}) };
       r = there
-        ? await this.rested(words, '/api/v3/trade/modify-strategy-order', { category: CATEGORY, orderId: there[0].split(':')[0], qty: this.qty(m, Math.abs(p.size)), ...prices })
+        ? await this.rested(words, '/api/v3/trade/modify-strategy-order', { category: categoryOf(coin), orderId: there[0].split(':')[0], qty: this.qty(m, Math.abs(p.size)), ...prices })
         : await this.rested(words, '/api/v3/trade/place-strategy-order', { ...base, ...legs(tp !== null, sl !== null), type: 'tpsl', tpslMode: 'full', clientOid: clientOid(), ...prices });
       if (there && !r.error) this.retrigger(there[0].split(':')[0]!, { tp, sl });
     }
@@ -1277,42 +1384,52 @@ export class BitgetConn implements Conn {
     // The kill switch takes the entries off first, as Training and Hyperliquid do: one resting while the positions
     // closed could fill and open one again. One coin closed keeps its entries.
     if (coin === null && this.hub.spotBySymbol && !this.spotKnown) errors.push(SPOT_UNREAD);
+    if (coin === null && this.hub.usdc && !this.usdcKnown) errors.push(USDC_UNREAD);
+    // Something filled in USDC's markets a moment ago: what it opened may not be shown yet, and is closed at the end.
+    const late = this.usdcLate > 0 && (coin === null || isUsdc(coin));
     // Spot's orders go with them; the coins owned are no position, and stay.
-    for (const spot of [false, true]) {
-      const entries = coin === null ? [...this.open.entries()].filter(([, o]) => !o.reduceOnly && isSpot(o.coin) === spot) : [];
+    for (const kind of KINDS) {
+      const entries = coin === null ? [...this.open.entries()].filter(([, o]) => !o.reduceOnly && kindOf(o.coin) === kind) : [];
       if (!entries.length) continue;
-      const no = await this.cancelIds(entries.map(([orderId]) => ({ orderId })), spot ? 'Cancel every spot order' : 'Cancel every order', false, entries[0]![1].coin, true);
+      const no = await this.cancelIds(entries.map(([orderId]) => ({ orderId })), kind === 'spot' ? 'Cancel every spot order' : 'Cancel every order', false, entries[0]![1].coin, true);
       if (no) errors.push(no);
     }
-    await Promise.all(
-      this.state.positions.filter((x) => x.size !== 0 && (coin === null || x.coin === coin) && (long === undefined || x.size > 0 === long)).map(async (p) => {
+    const close = (which: (coin: string) => boolean) => Promise.all(
+      this.state.positions.filter((x) => x.size !== 0 && which(x.coin) && (coin === null || x.coin === coin) && (long === undefined || x.size > 0 === long)).map(async (p) => {
         const no = await this.place({ coin: p.coin, buy: p.size < 0, size: Math.abs(p.size), kind: 'market', reduceOnly: true, guards: { ...g, maxUsd: 0, slippage: Math.max(g.slippage, 0.02) } });
         if (no) errors.push(`${p.coin}: ${no}`);
       }),
     );
+    await close(() => true);
     // Then the reduce-only ones, once the closes are through. Bitget takes them and the TP / SL off with the position,
     // and may have done so before it is asked to: that is no refusal, and none of the close.
     const closed = coin !== null && !errors.length;
-    const orders = [...this.open.entries()].filter(([, o]) => o.reduceOnly && closes(o)).map(([orderId]) => ({ orderId }));
-    if (orders.length) {
-      const no = await this.cancelIds(orders, coin === null ? 'Cancel every order' : `Cancel ${coin}'s reduce-only orders`, false, '', true);
+    for (const kind of KINDS) {
+      const orders = [...this.open.entries()].filter(([, o]) => o.reduceOnly && closes(o) && kindOf(o.coin) === kind);
+      if (!orders.length) continue;
+      const no = await this.cancelIds(orders.map(([orderId]) => ({ orderId })), coin === null ? 'Cancel every order' : `Cancel ${coin}'s reduce-only orders`, false, orders[0]![1].coin, true);
       if (no) errors.push(no);
     }
     // TP / SL: Bitget's own, cancelled over REST.
-    const exits = [...new Set([...this.exitsOpen.entries()].filter(([, o]) => closes(o)).map(([k]) => k.split(':')[0]!))];
-    for (const orderId of exits) {
-      const r = await this.rested(`Cancel ${coin ?? 'every'} TP / SL`, '/api/v3/trade/cancel-strategy-order', { category: CATEGORY, orderId }, true);
+    const exits = new Map([...this.exitsOpen.entries()].filter(([, o]) => closes(o)).map(([k, o]) => [k.split(':')[0]!, categoryOf(o.coin)]));
+    for (const [orderId, category] of exits) {
+      const r = await this.rested(`Cancel ${coin ?? 'every'} TP / SL`, '/api/v3/trade/cancel-strategy-order', { category, orderId }, true);
       if (r.error) errors.push(r.error);
     }
-    if (exits.length) void this.snapshot(false);
+    if (exits.size) void this.snapshot(false);
+    if (late && !this.usdcTold) {
+      await new Promise((done) => setTimeout(done, 1500));
+      if ((await this.readUsdc(true)).error) errors.push(USDC_UNREAD);
+      await close(isUsdc);
+    }
     return errors.length ? `${closed ? `${LEFT}: ` : ''}${errors.join('; ')}` : null;
   }
 
   async history(): Promise<PastOrder[]> {
     const past = new Map<number, PastOrder>(this.lists.closed.map((o) => [o.oid, o]));
     const read = (category: string) => this.rest('GET', '/api/v3/trade/history-orders', { category, limit: '100' }).catch(() => null);
-    const [perp, spot] = await Promise.all([read(CATEGORY), this.hub.spotBySymbol?.size ? read('SPOT') : null]);
-    for (const o of [...(perp?.data?.list ?? []), ...(spot?.data?.list ?? []).map((x: any) => ({ ...x, category: 'spot' }))] as any[]) {
+    const [perp, usdc, spot] = await Promise.all([read(CATEGORY.perp), this.usdc ? read(CATEGORY.usdc) : null, this.hub.spotBySymbol?.size ? read(CATEGORY.spot) : null]);
+    for (const o of [...(perp?.data?.list ?? []), ...(usdc?.data?.list ?? []), ...(spot?.data?.list ?? []).map((x: any) => ({ ...x, category: 'spot' }))] as any[]) {
       const x = this.readOrder(o);
       if (x) past.set(x.oid, x);
     }
@@ -1325,11 +1442,12 @@ export class BitgetConn implements Conn {
     // isolated; in, out), a hundred a page.
     const from = Math.max(since, Date.now() - 30 * 86_400_000);
     const out: FundingPay[] = [];
+    const markets = this.usdc ? [CATEGORY.perp, CATEGORY.usdc] : [CATEGORY.perp];
     await Promise.all(
-      FUNDING_TYPES.map(async (type) => {
+      markets.flatMap((category) => FUNDING_TYPES.map((type) => ({ category, type }))).map(async ({ category, type }) => {
         let cursor = '';
         for (let page = 0; page < 3; page++) {
-          const r = await this.rest('GET', '/api/v3/account/financial-records', { category: CATEGORY, type, startTime: String(from), limit: '100', ...(cursor ? { cursor } : {}) }).catch(() => null);
+          const r = await this.rest('GET', '/api/v3/account/financial-records', { category, type, startTime: String(from), limit: '100', ...(cursor ? { cursor } : {}) }).catch(() => null);
           const list = (r?.data?.list ?? []) as any[];
           for (const f of list) {
             const fp = readFunding(f, (s) => this.hub.bySymbol.get(s)?.coin);
@@ -1365,7 +1483,7 @@ export class BitgetConn implements Conn {
     const coin = children[0]?.coin ?? '';
     const spot = isSpot(coin);
     // One coin's to a call: the request says whose market it is for, and spot's symbols are the perpetuals' too.
-    if (children.some((c) => c.coin !== coin && isSpot(c.coin) !== spot)) return 'Spot and perpetual orders go apart';
+    if (children.some((c) => kindOf(c.coin) !== kindOf(coin))) return 'Spot and perpetual orders go apart';
     if (spot && children.some((c) => c.reduceOnly)) return SPOT_REDUCE;
     for (const c of children) {
       this.kids.add(c.id);
@@ -1396,8 +1514,12 @@ export class BitgetConn implements Conn {
   }
 
   async childCancel(children: Child[], what: string | null): Promise<string | null> {
-    if (!children.length) return null;
-    const no = await this.cancelIds(children.map((c) => ({ clientOid: c.id })), what ?? '', what === null, children[0]!.coin);
+    let no: string | null = null;
+    for (const kind of KINDS) {
+      const some = children.filter((c) => kindOf(c.coin) === kind);
+      const not = some.length ? await this.cancelIds(some.map((c) => ({ clientOid: c.id })), what ?? '', what === null, some[0]!.coin) : null;
+      no ??= not;
+    }
     // One it says is over, and still shown open: its end was told while the line was down.
     if (no && ENDED.test(no)) for (const c of children) if (this.childState(c).open) void this.childLook(c);
     return no;

@@ -12,7 +12,7 @@ import { cancel, closePrefs, exits, flatten, order } from './client';
 import { coins, pct, price, usd } from './format';
 import { unread } from './price-text';
 import { exitPnl, roiText, roiTyped } from './liq';
-import { isExit, LEFT, VENUE_INFO, type AccountRef, type OpenOrder, type Position } from './protocol';
+import { baseOf, isExit, LEFT, VENUE_INFO, type AccountRef, type OpenOrder, type Position } from './protocol';
 import { Slider } from './Slider';
 
 /** A closing order's fee, as a fraction of what it closes: Hyperliquid's base tier, taker or maker; Lighter's standard accounts pay none. */
@@ -175,7 +175,7 @@ export function TpslDialog(props: { a: AccountRef; p: Position; mark: number; li
       <>
         <span>
           <b class="hi">
-            {coins(shown(), props.dec)} {p().coin}
+            {coins(shown(), props.dec)} {baseOf(p().coin)}
           </b>{' '}
           {tl('at')} <b class="hi">{price(at)}</b>
         </span>
@@ -217,7 +217,7 @@ export function TpslDialog(props: { a: AccountRef; p: Position; mark: number; li
         </button>
       </div>
       <Show when={part()}>
-        <Part qty={qty()} set={setQty} size={size()} dec={props.dec} coin={p().coin} shares={[0.25, 0.5, 0.75, 1]} />
+        <Part qty={qty()} set={setQty} size={size()} dec={props.dec} coin={baseOf(p().coin)} shares={[0.25, 0.5, 0.75, 1]} />
       </Show>
       <For each={[tp, sl]}>
         {(s) => (
@@ -266,7 +266,7 @@ export function TpslDialog(props: { a: AccountRef; p: Position; mark: number; li
                 const e = () => exitPnl({ entry: p().entry, size: p().size > 0 ? o.size : -o.size, margin: (p().margin * o.size) / size(), price: o.trigger ?? 0, fee: feeOf(props.a) });
                 return (
                   <span class="om-dlg-part num">
-                    {tl('Partial')} {Math.round((o.size / size()) * 100)}% · {coins(o.size, props.dec)} {p().coin} · {price(o.trigger)}{' '}
+                    {tl('Partial')} {Math.round((o.size / size()) * 100)}% · {coins(o.size, props.dec)} {baseOf(p().coin)} · {price(o.trigger)}{' '}
                     <b classList={{ bull: e().pnl >= 0, bear: e().pnl < 0 }}>{usd(e().pnl, true)}</b>
                     <button class="tb" data-tip="Cancel it" onClick={() => drop(o)}>
                       ✕
@@ -287,7 +287,7 @@ export function TpslDialog(props: { a: AccountRef; p: Position; mark: number; li
           {tl('Cancel')}
         </button>
         <button class="om-dlg-go" disabled={busy() || bad()} onClick={() => void save()}>
-          {part() ? tlf('Set for {0} {1}', coins(shown(), props.dec), p().coin) : tl('Set')}
+          {part() ? tlf('Set for {0} {1}', coins(shown(), props.dec), baseOf(p().coin)) : tl('Set')}
         </button>
       </div>
     </Card>
@@ -332,13 +332,13 @@ export function CloseDialog(props: { a: AccountRef; p: Position; mark: number; l
           <input class="num" inputmode="decimal" value={px()} onInput={(ev) => setPx(ev.currentTarget.value)} {...pickPrice((v) => setPx(String(Number(v.toPrecision(6)))))} />
         </label>
       </Show>
-      <Part qty={qty()} set={setQty} size={size()} dec={props.dec} coin={p().coin} shares={[...closePrefs().parts.filter((x) => x > 0 && x < 100).map((x) => x / 100), 1]} />
+      <Part qty={qty()} set={setQty} size={size()} dec={props.dec} coin={baseOf(p().coin)} shares={[...closePrefs().parts.filter((x) => x > 0 && x < 100).map((x) => x / 100), 1]} />
       <p class="om-dlg-say">
         <Show when={shown() > 0 && at() > 0} fallback={tl('Choose how much to close')}>
           {tl(limit() ? 'At' : 'About')} <b class="hi">{price(at())}</b>
           {limit() ? ', ' : ` ${tl('now')}, `}
           <b class="hi">
-            {coins(shown(), props.dec)} {p().coin}
+            {coins(shown(), props.dec)} {baseOf(p().coin)}
           </b>{' '}
           {tl('closes.')} {tl(e().pnl >= 0 ? 'Expected profit' : 'Expected loss')}{' '}
           <b classList={{ bull: e().pnl >= 0, bear: e().pnl < 0 }}>
@@ -354,7 +354,7 @@ export function CloseDialog(props: { a: AccountRef; p: Position; mark: number; l
           {tl('Cancel')}
         </button>
         <button class="om-dlg-go" classList={{ danger: true }} disabled={busy() || !(shown() > 0) || !(at() > 0)} onClick={() => void go()}>
-          {all() ? tlf('Close all {0}', p().coin) : tlf('Close {0} {1}', coins(shown(), props.dec), p().coin)}
+          {all() ? tlf('Close all {0}', p().coin) : tlf('Close {0} {1}', coins(shown(), props.dec), baseOf(p().coin))}
         </button>
       </div>
     </Card>

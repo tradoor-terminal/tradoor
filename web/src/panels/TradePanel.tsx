@@ -38,7 +38,8 @@ import { fillEstimate } from '../trade/fill-estimate';
 import { countdown, fundingNow, type FundingNow } from '../trade/funding-now';
 import { Slider } from '../trade/Slider';
 import { orderLiq } from '../trade/liq';
-import { baseOf, isSpot, netName, PAPER_ID, spotOn, SPOT_QUOTE, VENUE_INFO, VENUE_LIST, VENUE_NAME, type AccountRef, type Network, type Venue, type AlgoSpec, type Kind, type OrderRequest } from '../trade/protocol';
+import { baseOf, freeFor, isSpot, isUsdc, netName, PAPER_ID, spotOn, SPOT_QUOTE, VENUE_INFO, VENUE_LIST, VENUE_NAME, type AccountRef, type Network, type Venue, type AlgoSpec, type Kind, type OrderRequest } from '../trade/protocol';
+import { chartFor, elsewhere, productFor, tickerOf } from '../trade/names';
 import { Opening } from '../trade/Opening';
 import type { GuideKind } from '../trade/OrderGuide';
 import '../trade/trade.css';
@@ -400,7 +401,7 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
     const px = refPrice();
     // Spot: the USDT free, less what a market order or an algorithm holds back for the slippage it may take; with none, the coin free to sell.
     if (spot()) return free('USDT') > 0 ? free('USDT') / (kind() === 'market' || algo() ? (1 + Math.min(0.05, Math.max(0.001, trade.guards().slippage))) * Math.max(1, (book()?.ask ?? 0) / px || 1) : 1) : free(baseOf(coin()!)) * px;
-    return px > 0 ? Math.min((state()?.withdrawable ?? 0) * (data()?.leverage || 1), data()?.maxBuy ? data()!.maxBuy * px : Infinity) : 0;
+    return px > 0 ? Math.min(freeFor(state(), coin()) * (data()?.leverage || 1), data()?.maxBuy ? data()!.maxBuy * px : Infinity) : 0;
   };
   /** What is owned on spot and free to trade, of a coin. */
   const free = (asset: string) => state()?.holdings?.find((h) => h.asset === asset)?.available ?? 0;
@@ -415,7 +416,7 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
   const liqText = (long: boolean) => {
     const lev = data()?.leverage ?? 0;
     if (!(size() > 0) || !(lev > 0)) return '—';
-    const at = orderLiq({ entry: refPrice(), size: size(), long, leverage: lev, maxLeverage: info()?.maxLeverage ?? 0, cross: data()?.cross ?? true, free: state()?.withdrawable ?? 0 });
+    const at = orderLiq({ entry: refPrice(), size: size(), long, leverage: lev, maxLeverage: info()?.maxLeverage ?? 0, cross: data()?.cross ?? true, free: freeFor(state(), coin()) });
     // A short's on a big cross account can come out at 1000× the price (46,711,900): as out of reach as a long's
     // fall past 0, and as wide as the box, so past ten times the price it is "none" too.
     if (at !== null && !long && at > refPrice() * 10) return tl('none');
@@ -625,7 +626,7 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
         <div class="om-quote">
           <AccountLine account={a()} inline />
           <ProductPick />
-          <span class="om-coin">{spot() ? coin() : `${coin()}-PERP`}</span>
+          <span class="om-coin">{tickerOf(a().venue, coin()!)}</span>
           <span class="num bull" data-tip="Best bid">
             {quoted(book()?.bid)}
           </span>
@@ -644,6 +645,8 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
           </button>
           </Show>
         </div>
+        {/* The chart is of a market this exchange does not trade: said, as its orders go to the coin's other one. */}
+        <Show when={elsewhere(props.market, a().venue, coin())}>{(m) => <p class="om-note warn">{tlf('This chart is priced in USDC. Your orders go to {0} on {1}.', m(), VENUE_NAME[a().venue])}</p>}</Show>
         <Show when={!spot()}>
           <Funding venue={a().venue} network={a().network} coin={coin()!} />
         </Show>
@@ -744,7 +747,7 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
         </label>
         {/* Half the slider, half what the size comes to: always there, so nothing moves in as the size is set. */}
         <div class="om-sizing" classList={{ boxed: !algo() && !spot() }}>
-          <Slider value={shareNow()} set={share} disabled={spot() ? !(topWorth() > 0) : !(state()?.withdrawable ?? 0)} marks always tip={spot() ? 'Of the USDT you have free to buy with: drag, click, or the mouse wheel (Shift 5%)' : 'Of the margin available, times the leverage: drag, click, or the mouse wheel (Shift 5%)'} />
+          <Slider value={shareNow()} set={share} disabled={spot() ? !(topWorth() > 0) : !freeFor(state(), coin())} marks always tip={spot() ? 'Of the USDT you have free to buy with: drag, click, or the mouse wheel (Shift 5%)' : 'Of the margin available, times the leverage: drag, click, or the mouse wheel (Shift 5%)'} />
           <dl class="om-sized num">
             <dt>{tl('Qty')}</dt>
             <dd>{size() > 0 ? `${coins(sent(), dec())} ${baseOf(coin()!)}` : '—'}</dd>
@@ -905,7 +908,8 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
             <dt>{tl('Margin used')}</dt>
             <dd>{usd(s().marginUsed)}</dd>
             <dt>{tl('Available')}</dt>
-            <dd>{usd(s().withdrawable)}</dd>
+            {/* Two dollars kept apart: what is free for this market, and which it is. */}
+            <dd>{usd(freeFor(s(), coin()))}{s().usdcFree === undefined || s().usdcFree === s().withdrawable ? '' : coin() && isUsdc(coin()!) ? ' USDC' : s().usdcFree ? ' USDT' : ''}</dd>
           </dl>
         )}
       </Show>
@@ -933,15 +937,18 @@ export async function venueProduct(a: AccountRef, coin: string): Promise<{ marke
     return p ? { market: p.market, symbol: coin } : null;
   }
   const venue = `${a.venue}-perp`;
-  const plain = coin.replace(/^k(?=[A-Z])/, '');
   const all = (await catalog()).products.filter((p) => p.venue === venue);
   // A testnet account opens the testnet market where there is one (BTC), so testnet orders are
   // never read against mainnet prices; a mainnet account never opens it.
   const test = all.filter((p) => isTestnetMarket(p.market));
   const live = all.filter((p) => !isTestnetMarket(p.market));
-  const list = a.network === 'testnet' && test.some((p) => p.base === plain.toUpperCase()) ? test : live;
-  const p = list.find((p) => p.base === coin) ?? list.find((p) => p.base.toUpperCase() === plain.toUpperCase());
+  const p = (a.network === 'testnet' ? productFor(test, coin) : undefined) ?? productFor(live, coin);
   return p ? { market: p.market, symbol: p.base + p.quote } : null;
+}
+
+/** The chart a coin of an account is shown on: that market's; else, priced in USDC with no chart of its own, another exchange's in USDC. */
+export async function chartMarket(a: AccountRef, coin: string): Promise<string | null> {
+  return (await venueMarket(a, coin)) ?? chartFor((await catalog()).products, a.venue, coin)?.market ?? null;
 }
 
 type PlainKind = 'market' | 'limit' | 'stop';

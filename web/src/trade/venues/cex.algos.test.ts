@@ -8,7 +8,7 @@
 import { Runner } from '../algos.ts';
 import { DEFAULT_GUARDS, type AlgoSpec, type AlgoState } from '../protocol.ts';
 import { NAMES } from './cex.harness.ts';
-import { CALM, open, OWN, ROUGH, type Any } from './cex.trip.ts';
+import { CALM, IN_USDC, open, OWN, ROUGH, type Any } from './cex.trip.ts';
 import { q8, r1, rng, type Nature } from './cex.world.ts';
 
 const test = (name: string, fn: () => Promise<void> | void) => Deno.test({ name, fn, sanitizeOps: false, sanitizeResources: false });
@@ -31,7 +31,7 @@ async function run(name: Any, seed: number, nature: Nature): Promise<string[]> {
     for (let n = 0; n < EACH; n++) {
       const spot = random() < 0.3 && name !== 'bitunix';
       const buy = spot ? random() < 0.5 : random() < 0.5;
-      const coin = spot ? 'BTC/USDT' : 'BTC';
+      const coin = spot ? 'BTC/USDT' : t.coin;
       const size = q8(0.02 + Math.floor(random() * 30) / 1000);
       const base = { account: c.ref.id, coin, buy, size, reduceOnly: false };
       const kind = pick(['chase', 'twap', 'twap', 'swarm', 'scale'] as const);
@@ -77,8 +77,9 @@ async function run(name: Any, seed: number, nature: Nature): Promise<string[]> {
       if (kind !== 'scale' && left.length) tell(`${left.length} orders left open`);
       if (kind !== 'scale' && Math.abs(state().filled - filled) > off) tell(`says ${q8(state().filled)}, the exchange filled ${filled}`);
       if (end.status === 'done' && kind === 'scale' && Math.abs(mine.reduce((sum, o) => sum + o.first, 0) - size) > off) tell(`its orders come to ${q8(mine.reduce((sum, o) => sum + o.first, 0))}`);
-      await t.until(c.flatten(null, { ...DEFAULT_GUARDS, maxUsd: 0 }));
+      const kept = await t.until(c.flatten(null, { ...DEFAULT_GUARDS, maxUsd: 0 }));
       await clock.advance(rough ? 30_000 : 3_000);
+      if (!rough && kept === null && !notes.length && (x.pos.long.size || x.pos.short.size)) tell(`the kill switch left ${x.pos.long.size}/${x.pos.short.size}, nothing said`);
     }
   } catch (e) {
     problems.push(`${name} seed ${seed}: ${(e as Error).stack}`);
@@ -99,7 +100,7 @@ for (const name of [...NAMES, 'bitget', 'gate'] as Any[]) {
     if (arg('kind') && !what.includes(arg('kind')!)) continue;
     test(`${name} algos, ${what}: no more than asked, nothing left behind, and it says what it filled`, async () => {
       const all: string[] = [];
-      for (let i = 0; i < RUNS; i++) all.push(...(await run(name, (FROM + i) * 6151, { ...CALM, ...OWN[name], ...nature, hedge: (FROM + i) % 2 === 0 })));
+      for (let i = 0; i < RUNS; i++) all.push(...(await run(name, (FROM + i) * 6151, { ...CALM, ...OWN[name], ...nature, hedge: (FROM + i) % 2 === 0, usdc: IN_USDC.includes(name) && (FROM + i) % 3 === 0 })));
       if (all.length) throw new Error(`${all.length} problems:\n${all.slice(0, Number(arg('show') ?? 12)).join('\n')}`);
     });
   }

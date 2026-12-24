@@ -8,7 +8,7 @@ import { setDraft } from './chart-live';
 import { toast } from '../lib/toasts';
 import { runAlgo, stopAlgo, trade } from './client';
 import { coins, price } from './format';
-import { isSpot, type AlgoSpec, type AlgoState, type BoundsAction } from './protocol';
+import { baseOf, isSpot, type AlgoSpec, type AlgoState, type BoundsAction } from './protocol';
 import { tl, tlf } from '../lib/i18n';
 import { Slider } from './Slider';
 
@@ -370,7 +370,7 @@ export function AlgoRow(props: { a: AlgoState; szDecimals: number }) {
       <dl class="om-algo-facts num">
         <dt>{tl('Filled')}</dt>
         <dd>
-          {coins(a().filled, props.szDecimals)} / {coins(a().spec.size, props.szDecimals)} {a().spec.coin}
+          {coins(a().filled, props.szDecimals)} / {coins(a().spec.size, props.szDecimals)} {baseOf(a().spec.coin)}
         </dd>
         <dt>{tl('Avg price')}</dt>
         <dd>{a().avg > 0 ? price(a().avg) : '—'}</dd>

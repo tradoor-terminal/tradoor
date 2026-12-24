@@ -38,7 +38,7 @@ test('what is sent is signed sorted and as it reads, and encoded only after', as
 test('its markets: those open to the API, and stocks and metals by names no coin has', () => {
   const row = { symbol: 'BTC-USDT', currency: 'USDT', status: 1, apiStateOpen: 'true', pricePrecision: 1, quantityPrecision: 4, tradeMinQuantity: 0.0001, tradeMinUSDT: 2 };
   const list = readPerps([row, { ...row, symbol: '1000PEPE-USDT', pricePrecision: 7, quantityPrecision: 0, tradeMinQuantity: 400 }, { ...row, symbol: 'NCSKTSLA2USD-USDT', pricePrecision: 2 }, { ...row, symbol: 'X-USDT', apiStateOpen: 'false' }, { ...row, symbol: 'Y-USDT', status: 25 }, { ...row, symbol: 'BTC-USDC', currency: 'USDC' }]);
-  assertEquals(list.map((m) => [m.coin, m.tick, m.step, m.minQty]), [['BTC', 0.1, 0.0001, 0.0001], ['1000PEPE', 1e-7, 1, 400], ['NCSKTSLA2USD', 0.01, 0.0001, 0.0001]]);
+  assertEquals(list.map((m) => [m.coin, m.tick, m.step, m.minQty]), [['BTC', 0.1, 0.0001, 0.0001], ['1000PEPE', 1e-7, 1, 400], ['NCSKTSLA2USD', 0.01, 0.0001, 0.0001], ['BTC-USDC', 0.1, 0.0001, 0.0001]]);
   assertEquals(readSpots([{ symbol: 'BTC-USDT', status: 1, apiStateBuy: true, apiStateSell: true, tickSize: 0.01, stepSize: 0.000001, minQty: 0.00002, minNotional: 1 }, { symbol: 'BTC-USDC', status: 1, apiStateBuy: true, apiStateSell: true, tickSize: 1, stepSize: 1 }]).map((m) => [m.coin, m.symbol, m.szDecimals, m.pxDecimals]), [['BTC/USDT', 'BTC-USDT', 6, 2]]);
 });
 

@@ -12,6 +12,7 @@ import { session } from '../lib/owner';
 import { journalSync, trade } from './client';
 import { type AccountRef, isExit } from './protocol';
 import { keepSent } from './keep-sent';
+import { chartFor } from './names';
 import { tradesOf } from './trips';
 
 /** After a change, for the rest of what came with it: a position and the fill that made it, a TWAP's slices. */
@@ -54,11 +55,7 @@ export function startJournalSync(): void {
     // Not read (the server away as the page opened), it is asked for again with the next try.
     const products = await (markets ??= catalog().then((c) => c.products)).catch(() => (markets = undefined));
     if (!products) return false;
-    const marketOf = (a: AccountRef, coin: string) => {
-      const list = products.filter((p) => p.venue === `${a.venue}-perp`);
-      const plain = coin.replace(/^k(?=[A-Z])/, '');
-      return (list.find((p) => p.base === coin) ?? list.find((p) => p.base.toUpperCase() === plain.toUpperCase()))?.market ?? null;
-    };
+    const marketOf = (a: AccountRef, coin: string) => chartFor(products, a.venue, coin)?.market ?? null;
     // Training's trades are its own statistics, never the journal's.
     for (const a of trade.accounts().filter((x) => x.venue !== 'paper')) {
       const s = trade.states()[a.id];

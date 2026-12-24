@@ -630,3 +630,160 @@ test('opened on the laptop and closed on the phone, each with a key of its own: 
   assertEquals([l[0]!.was, p[0]!.was], [`bitget:${laptop.c.ref.network}:laptopkey:BTC:${at}`, `bitget:${laptop.c.ref.network}:phonekey:BTC:${at + 7}`]);
   for (const t of [l[0]!, p[0]!]) assertEquals([t.side, t.entry, t.exit, t.closedAt], ['long', 47_000, 46_800, at + 60_000]);
 });
+
+// ---- the perpetuals priced in USDC, and USDC as margin ----
+
+const BTC_USDC = { ...BTC, coin: 'BTC-USDC', symbol: 'BTCPERP', maxLeverage: 125 };
+const HELD = { symbol: 'BTCPERP', posSide: 'long', holdMode: 'one_way_mode', total: '0.0200', avgPrice: '45000', markPrice: '45100', unrealisedPnl: '2', positionBalance: '9', liquidationPrice: '40000', leverage: '100', marginMode: 'crossed' };
+
+/** The same, on an exchange whose USDC markets are read; `lists` is what REST answers, by path and category. */
+function usdcConn(lists: Record<string, unknown> = {}) {
+  const r = conn();
+  const hub = r.c.hub;
+  hub.usdc = 'there';
+  hub.byCoin.set('BTC-USDC', BTC_USDC);
+  hub.bySymbol.set('BTCPERP', BTC_USDC);
+  hub.books['BTC-USDC'] = { bid: 45_000, ask: 45_000.1 };
+  r.c.rest = async (method: string, path: string, params: any) => (r.rest.push({ method, path, params }), { error: null, data: lists[`${path.split('/').pop()} ${params.category ?? ''}`.trim()] ?? { list: [] } });
+  return r;
+}
+const settings = (accountLevel: string) => ({ settings: { uid: '7', holdMode: 'one_way_mode', accountLevel, symbolConfigList: [{ category: 'USDC-FUTURES', symbol: 'BTCPERP', leverage: '25', marginMode: 'crossed' }] } });
+
+test('USDC alone is free money where Bitget pools the two dollars, and only then', async () => {
+  for (const [level, free] of [['basic', 900], ['advanced', 900], ['isolated', 0], ['delta', 0]] as const) {
+    const { c, state } = usdcConn(settings(level));
+    c.onMessage(push('account', [{ totalEquity: '1000', effEquity: '1000', imr: '100', coin: [{ coin: 'USDC', available: '1000', balance: '1000', usdValue: '1000' }] }], 'snapshot'));
+    // Before Bitget has said how the account is set, nothing is taken for granted.
+    assertEquals(state().withdrawable, 0, level);
+    await c.snapshot(false, true);
+    assertEquals(state().withdrawable, free, level);
+    assertEquals(state().usdcFree, free || 1000, level);
+    // The most a buy can be follows it, in each market with its own.
+    assertEquals(state().assetData.BTC!.maxBuy > 0, free > 0, level);
+    assertEquals(state().assetData['BTC-USDC']!.maxBuy > 0, true, level);
+  }
+});
+
+test('USDT and USDC add up, never past the margin left, and never below the USDT there is', async () => {
+  const both = async (a: Record<string, unknown>, usdt: string, usdc: string) => {
+    const { c, state } = usdcConn(settings('basic'));
+    await c.snapshot(false, true);
+    c.onMessage(push('account', [{ ...a, coin: [{ coin: 'USDT', available: usdt }, { coin: 'USDC', available: usdc }] }], 'snapshot'));
+    return state().withdrawable;
+  };
+  assertEquals(await both({ totalEquity: '3000', effEquity: '3000', imr: '0' }, '2000', '1000'), 3000);
+  assertEquals(await both({ totalEquity: '3000', effEquity: '3000', imr: '500' }, '2000', '1000'), 2500);
+  // A push without the equity that counts as margin: the whole of it, which the two dollars together still bound.
+  assertEquals(await both({ totalEquity: '9000', imr: '500' }, '2000', '1000'), 3000);
+  assertEquals(await both({ totalEquity: '1990', effEquity: '1990', imr: '0' }, '2000', '0'), 2000);
+  assertEquals(await both({ totalEquity: '900', effEquity: '900', imr: '1000' }, '-50', '950'), 0);
+});
+
+test("a USDC position opened elsewhere is shown, whether Bitget's stream tells of it or not", async () => {
+  const { c, state, rest } = usdcConn({ ...settings('basic'), 'current-position USDC-FUTURES': { list: [HELD] } });
+  c.onMessage(push('position', [{ symbol: 'BTCUSDT', posSide: 'long', size: '0.01', avgPrice: '45000', marginMode: 'crossed' }], 'snapshot'));
+  await c.snapshot(false, true);
+  assertEquals(state().positions.map((p) => [p.coin, p.size]), [['BTC', 0.01], ['BTC-USDC', 0.02]]);
+  assertEquals(state().positions[1]!.liquidation, 40_000);
+  // USDT's told of whole again: USDC's stays, as the stream has never told of one.
+  c.onMessage(push('position', [{ symbol: 'BTCUSDT', posSide: 'long', size: '0.03', avgPrice: '45000', marginMode: 'crossed' }], 'snapshot'));
+  assertEquals(state().positions.map((p) => [p.coin, p.size]).sort(), [['BTC', 0.03], ['BTC-USDC', 0.02]]);
+  // Once it has, it is the word on them, and REST is asked no more.
+  c.onMessage(push('position', [{ symbol: 'BTCPERP', posSide: 'long', size: '0.02', avgPrice: '45000', positionStatus: 'ended' }]));
+  assertEquals(state().positions.map((p) => p.coin), ['BTC']);
+  const asked = rest.length;
+  await c.readUsdc();
+  assertEquals(rest.length, asked);
+});
+
+test('a list of USDC positions asked for before the stream told of one is old', async () => {
+  const { c, state } = usdcConn();
+  let answer!: (r: unknown) => void;
+  c.rest = () => new Promise((r) => (answer = r));
+  const read = c.readUsdc();
+  c.onMessage(push('position', [{ symbol: 'BTCPERP', posSide: 'long', size: '0', positionStatus: 'ended' }]));
+  answer({ error: null, data: { list: [HELD] } });
+  await read;
+  assertEquals(state().positions, []);
+});
+
+test('every request for a USDC market names its own category', async () => {
+  const { c, sent, rest } = usdcConn();
+  c.onMessage(push('position', [{ ...HELD, size: '0.02' }], 'snapshot'));
+  const o = { symbol: 'BTCPERP', side: 'buy', orderType: 'limit', price: '44000', qty: '0.01', cumExecQty: '0', orderStatus: 'live' };
+  c.onMessage(push('order', [{ ...o, orderId: '71' }, { ...o, orderId: '72', symbol: 'BTCUSDT' }]));
+  const [usdc, usdt] = ['BTC-USDC', 'BTC'].map((coin) => c.state.orders.find((x: any) => x.coin === coin));
+  sent.length = 0;
+  assertEquals(await c.place(order({ coin: 'BTC-USDC' })), null);
+  assertEquals(await c.move(usdc, 44_100), null);
+  assertEquals(await c.cancel([usdc, usdt]), null);
+  assertEquals(await c.childPlace([{ id: 'td9', coin: 'BTC-USDC', buy: true, size: 0.01, price: 44_000, tif: 'Gtc', reduceOnly: false }], null), null);
+  assertEquals(sent.map((m) => [m.topic, m.category]), [['place-order', 'usdc-futures'], ['modify-order', 'usdc-futures'], ['cancel-order', 'usdc-futures'], ['cancel-order', 'usdt-futures'], ['place-order', 'usdc-futures']]);
+  assertEquals(sent[0].args[0].symbol, 'BTCPERP');
+  rest.length = 0;
+  assertEquals(await c.leverage('BTC-USDC', 20, true), null);
+  assertEquals(await c.exits('BTC-USDC', 50_000, 40_000), null);
+  assertEquals(rest.filter((x) => x.method === 'POST').map((x) => [x.path.split('/').pop(), x.params.category, x.params.symbol]), [['set-leverage', 'USDC-FUTURES', 'BTCPERP'], ['place-strategy-order', 'USDC-FUTURES', 'BTCPERP']]);
+});
+
+test('the kill switch closes what is held in USDC with the rest, and says so when it cannot know', async () => {
+  const resting = { symbol: 'BTCPERP', orderId: '71', side: 'buy', orderType: 'limit', price: '44000', qty: '0.01', cumExecQty: '0', orderStatus: 'live' };
+  const { c, sent, rest } = usdcConn({ ...settings('basic'), 'current-position USDC-FUTURES': { list: [HELD] }, 'unfilled-orders USDC-FUTURES': { list: [resting] }, 'unfilled-strategy-orders USDC-FUTURES': [{ symbol: 'BTCPERP', orderId: '90', posSide: 'long', stopLoss: '40000', status: 'pending' }] });
+  c.onMessage(push('position', [{ symbol: 'BTCUSDT', posSide: 'short', size: '0.01', avgPrice: '45000', markPrice: '45000', marginMode: 'crossed' }], 'snapshot'));
+  assert(/USDC are not read yet/.test(await c.flatten(null, DEFAULT_GUARDS)));
+  sent.length = 0;
+  await c.snapshot(false, true);
+  rest.length = 0;
+  assertEquals(await c.flatten(null, DEFAULT_GUARDS), null);
+  assertEquals(sent.map((m) => [m.topic, m.category, m.args[0].symbol ?? m.args[0].orderId, m.args[0].side, m.args[0].qty]), [
+    ['cancel-order', 'usdc-futures', '71', undefined, undefined],
+    ['place-order', 'usdt-futures', 'BTCUSDT', 'buy', '0.0100'],
+    ['place-order', 'usdc-futures', 'BTCPERP', 'sell', '0.0200'],
+  ]);
+  assertEquals(rest.filter((x) => x.method === 'POST').map((x) => [x.path.split('/').pop(), x.params]), [['cancel-strategy-order', { category: 'USDC-FUTURES', orderId: '90' }]]);
+});
+
+test('cancelled together, an order in USDC that is refused does not keep the one in USDT', async () => {
+  const { c } = usdcConn();
+  const o = { symbol: 'BTCPERP', side: 'buy', orderType: 'limit', price: '44000', qty: '0.01', cumExecQty: '0', orderStatus: 'live' };
+  c.onMessage(push('order', [{ ...o, orderId: '71' }, { ...o, orderId: '72', symbol: 'BTCUSDT' }]));
+  const asked: string[] = [];
+  c.cancelIds = async (_ids: object[], _what: string, _quiet: boolean, coin: string) => (asked.push(coin), coin === 'BTC-USDC' ? 'refused' : null);
+  assertEquals(await c.cancel(c.state.orders), 'refused');
+  assertEquals(asked, ['BTC-USDC', 'BTC']);
+});
+
+test('the kill switch closes what filled in USDC a moment before, though the list does not have it yet', async () => {
+  const lists: Record<string, unknown> = { ...settings('basic') };
+  const { c, sent, state } = usdcConn(lists);
+  await c.snapshot(false, true);
+  c.onMessage(push('fill', [{ symbol: 'BTCPERP', execId: '5', orderId: '71', side: 'buy', tradeSide: 'open', execPrice: '45000', execQty: '0.02', execTime: String(Date.now()), tradeScope: 'taker', feeDetail: [] }]));
+  assertEquals(state().positions, []);
+  sent.length = 0;
+  const no = c.flatten(null, DEFAULT_GUARDS);
+  setTimeout(() => (lists['current-position USDC-FUTURES'] = { list: [HELD] }), 1200);
+  assertEquals(await no, null);
+  assertEquals(sent.map((m) => [m.topic, m.category, m.args[0].symbol, m.args[0].side, m.args[0].qty]), [['place-order', 'usdc-futures', 'BTCPERP', 'sell', '0.0200']]);
+  clearTimeout(c.usdcLate);
+});
+
+test('an account with nothing in USDC is asked about it at login alone', async () => {
+  const { c, rest } = usdcConn(settings('basic'));
+  await c.snapshot(false, true);
+  assertEquals(rest.filter((x) => x.params.category === 'USDC-FUTURES').length, 4);
+  rest.length = 0;
+  await c.snapshot(false);
+  assertEquals(rest.filter((x) => x.params.category === 'USDC-FUTURES').length, 0);
+});
+
+test('half a position closed is a fill of its own, and the position is the half that is left', () => {
+  const { c, state } = conn();
+  const f = (id: string, side: string, tradeSide: string, price: string, size: string, at: number, pnl = '0') => ({ symbol: 'BTCUSDT', execId: id, orderId: `9${id}`, side, tradeSide, execPrice: price, execQty: size, execPnl: pnl, execTime: String(at), tradeScope: 'taker', feeDetail: [] });
+  c.onMessage(push('fill', [f('1', 'buy', 'open', '46776.3', '0.0042', 1_798_100_000_000)]));
+  c.onMessage(push('position', [{ symbol: 'BTCUSDT', posSide: 'long', size: '0.0042', avgPrice: '46776.3', marginMode: 'crossed', marginSize: '1.31' }], 'snapshot'));
+  c.onMessage(push('fill', [f('2', 'sell', 'close', '49600', '0.0021', 1_798_100_600_000, '5.93')]));
+  c.onMessage(push('position', [{ symbol: 'BTCUSDT', posSide: 'long', size: '0.0021', avgPrice: '46776.3', marginMode: 'crossed', marginSize: '0.655' }]));
+  assertEquals(state().positions.map((p) => [p.size, p.margin]), [[0.0021, 0.655]]);
+  const [t] = tradesOf(REF, state(), () => 'bitget-perp:BTCUSDT');
+  assertEquals([t!.closedAt, t!.fills.map((x) => [x.kind, x.price, x.qty])], [undefined, [['entry', 46_776.3, 0.0042], ['take', 49_600, 0.0021]]]);
+});

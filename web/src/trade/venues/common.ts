@@ -186,6 +186,8 @@ export function spotRefusal(req: OrderRequest): string | null {
 
 /** The kill switch pressed before an account's spot orders were read: what it could not cancel is said, never taken for done. */
 export const SPOT_UNREAD = 'Its spot orders are not read yet, none of them was cancelled. Try again in a moment';
+/** The same for its positions in the perpetuals priced in USDC. */
+export const USDC_UNREAD = 'Its positions priced in USDC are not read yet, none of them was closed. Try again in a moment';
 
 /**
  * An algo's order as its fills and, once it is over, the order itself say: an exchange may tell of its end before

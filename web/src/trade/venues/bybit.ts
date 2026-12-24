@@ -1,12 +1,12 @@
 /**
- * Bybit in the trade worker, over its v5 API: a unified account's USDT
+ * Bybit in the trade worker, over its v5 API: a unified account's
  * perpetuals and its spot, one wallet under both. Orders go over Bybit's
  * trade socket, or over REST when the socket is not there within 100 ms,
  * never both. Either way Bybit only says it took the request: what became of
  * the order comes on the account's own stream, a late refusal among it.
  */
 import { PARTNER } from '../partner';
-import { isSpot, spotPair, type AccountRef, type FundingPay, type Network, type OpenOrder, type PastOrder, type Tif } from '../protocol';
+import { isSpot, isUsdc, kindOf, spotPair, usdcPerp, type AccountRef, type FundingPay, type Network, type OpenOrder, type PastOrder, type Tif } from '../protocol';
 import { chunks, CexConn, CexHub, clientId, decimals, keepKey, pooled, px, qty, type Ask, type Creds, type Held, type Leg, type Market, type Ref, type Seen, type StopAsk, type Told, type ToldFill } from './cex';
 import { num, ownFault, type Candle, type Env } from './common';
 import { Feed, Line, loggedIn, Reach } from './reach';
@@ -20,6 +20,8 @@ const HOSTS: Record<Network, { rest: string; ws: string }> = {
 type Params = Record<string, string | number | boolean | undefined>;
 type Answer = { error: string | null; result: any; /** A batch's own answer for each of its orders. */ each?: { code: number; msg: string }[] };
 
+/** Its `10005` of an order priced in USDC: a key is given those apart. */
+const NO_USDC = 'This API key may not trade what is priced in USDC: give it USDC contracts too, on Bybit';
 /** Bybit's refusals in words. */
 const WORDS: Record<string, string> = {
   '10000': ownFault('Bybit'),
@@ -88,13 +90,14 @@ const queryOf = (p: Params) => Object.entries(p).filter((e) => e[1] !== undefine
 
 export function readMarkets(list: any[], spot: boolean): Market[] {
   return list.flatMap((s) => {
-    if (s.quoteCoin !== 'USDT' || s.status !== 'Trading' || (!spot && s.contractType !== 'LinearPerpetual')) return [];
+    const usdc = !spot && s.quoteCoin === 'USDC';
+    if ((s.quoteCoin !== 'USDT' && !usdc) || s.status !== 'Trading' || (!spot && s.contractType !== 'LinearPerpetual')) return [];
     const lot = s.lotSizeFilter;
     const tick = num(s.priceFilter?.tickSize);
     const step = num(spot ? lot.basePrecision : lot.qtyStep);
     if (!(tick > 0) || !(step > 0)) return [];
     const szDecimals = decimals(step);
-    return [{ coin: spot ? spotPair(s.baseCoin) : s.baseCoin, symbol: s.symbol, szDecimals, digits: szDecimals, pxDecimals: decimals(tick), tick, step, lot: 1, minQty: num(lot.minOrderQty), minUsd: num(spot ? lot.minOrderAmt : lot.minNotionalValue) || 5, maxLeverage: spot ? 1 : num(s.leverageFilter?.maxLeverage) || 1, band: num(s.riskParameters?.priceLimitRatioX) }];
+    return [{ coin: spot ? spotPair(s.baseCoin) : usdc ? usdcPerp(s.baseCoin) : s.baseCoin, symbol: s.symbol, szDecimals, digits: szDecimals, pxDecimals: decimals(tick), tick, step, lot: 1, minQty: num(lot.minOrderQty), minUsd: num(spot ? lot.minOrderAmt : lot.minNotionalValue) || 5, maxLeverage: spot ? 1 : num(s.leverageFilter?.maxLeverage) || 1, band: num(s.riskParameters?.priceLimitRatioX) }];
   });
 }
 
@@ -336,15 +339,29 @@ export class BybitConn extends CexConn<BybitHub> {
     return !no;
   }
 
-  private async readFigures(quiet = true): Promise<string | null> {
+  /** Bybit keeps a position mode for each of its dollars: `hedge` is USDT's, this one USDC's. */
+  private usdcHedge = false;
+  /** The wallet holds margin for a position or an order priced in USDC. */
+  private usdcAtWork = false;
+  private usesUsdc = () => this.usdcAtWork || [...this.positions.values(), ...this.open.values()].some((x) => isUsdc(x.coin));
+
+  /** Bybit lists the positions of one dollar at a time: USDC's in every whole read (`all`), and between where there are any. */
+  private async readFigures(quiet = true, all = false): Promise<string | null> {
     const asked = this.asking();
-    const [w, p] = await Promise.all([this.rest('GET', '/v5/account/wallet-balance', { accountType: 'UNIFIED' }, quiet), this.rest('GET', '/v5/position/list', { category: 'linear', settleCoin: 'USDT', limit: 200 }, quiet)]);
+    const list = (settleCoin: string) => this.rest('GET', '/v5/position/list', { category: 'linear', settleCoin, limit: 200 }, quiet);
+    const [w, p, u] = await Promise.all([this.rest('GET', '/v5/account/wallet-balance', { accountType: 'UNIFIED' }, quiet), list('USDT'), all || this.usesUsdc() ? list('USDC') : null]);
     if (!p.error) {
-      const list = p.result.list as any[];
-      if (list.length) this.setHedge(list.some((x) => x.positionIdx > 0));
-      this.hold(list.flatMap((x) => this.held(x)), { asked });
+      const usdt = p.result.list as any[];
+      const usdc = u && !u.error ? (u.result.list as any[]) : null;
+      const twoWay = (rows: any[]) => rows.some((x) => x.positionIdx > 0);
+      if (usdt.length) this.setHedge(twoWay(usdt));
+      if (usdc?.length) this.usdcHedge = twoWay(usdc);
+      // Not read, those priced in USDC stay as they are.
+      this.hold([...[...usdt, ...(usdc ?? [])].flatMap((x) => this.held(x)), ...(usdc ? [] : [...this.positions].filter(([, x]) => isUsdc(x.coin)))], { asked });
     }
     if (!w.error && w.result.list?.[0]) this.wallet(w.result.list[0], { asked });
+    // A key may be let nothing there: that matters where the wallet says there is something.
+    if (u) this.usdcUnread = !!u.error && this.usdcAtWork;
     return p.error ?? w.error;
   }
 
@@ -353,10 +370,11 @@ export class BybitConn extends CexConn<BybitHub> {
     const coins = (w.coin ?? []) as any[];
     const sum = (k: string) => coins.reduce((s, c) => s + num(c[k]), 0);
     // With isolated margin Bybit leaves the account's own figure empty: what is free is the wallet's, coin by coin.
-    const usdt = coins.find((c) => c.coin === 'USDT');
-    const free = num(usdt?.walletBalance) - num(usdt?.totalPositionIM) - num(usdt?.totalOrderIM) - num(usdt?.locked) - num(usdt?.bonus);
-    if (whole || w.totalAvailableBalance || usdt) this.balance(num(w.totalEquity), num(w.totalInitialMargin) || sum('totalPositionIM') + sum('totalOrderIM'), w.totalAvailableBalance ? num(w.totalAvailableBalance) : free);
-    this.own(coins.map((c) => ({ asset: c.coin, amount: num(c.walletBalance), available: num(c.walletBalance) - num(c.locked) - (c.coin === 'USDT' ? num(c.totalPositionIM) + num(c.totalOrderIM) : 0), value: num(c.usdValue) })), whole);
+    const [usdt, usdc] = ['USDT', 'USDC'].map((coin) => coins.find((c) => c.coin === coin));
+    const free = (c: any) => num(c?.walletBalance) - num(c?.totalPositionIM) - num(c?.totalOrderIM) - num(c?.locked) - num(c?.bonus);
+    if (whole || usdc) this.usdcAtWork = num(usdc?.totalPositionIM) + num(usdc?.totalOrderIM) > 0;
+    if (whole || w.totalAvailableBalance || usdt) this.balance(num(w.totalEquity), num(w.totalInitialMargin) || sum('totalPositionIM') + sum('totalOrderIM'), w.totalAvailableBalance ? num(w.totalAvailableBalance) : free(usdt), w.totalAvailableBalance ? undefined : usdc ? free(usdc) : (this.state.usdcFree ?? 0));
+    this.own(coins.map((c) => ({ asset: c.coin, amount: num(c.walletBalance), available: num(c.walletBalance) - num(c.locked) - (/^USD[TC]$/.test(c.coin) ? num(c.totalPositionIM) + num(c.totalOrderIM) : 0), value: num(c.usdValue) })), whole);
   }
 
   private held(x: any): [string, Held][] {
@@ -387,10 +405,14 @@ export class BybitConn extends CexConn<BybitHub> {
     const info = await this.rest('GET', '/v5/account/info');
     if (info.error) this.complain(info.error);
     else this.isolated = info.result.marginMode === 'ISOLATED_MARGIN';
-    const [no, perps, spots] = await Promise.all([this.readFigures(), this.pages('/v5/order/realtime', { category: 'linear', settleCoin: 'USDT' }), this.pages('/v5/order/realtime', { category: 'spot' })]);
+    const open = (settleCoin: string) => this.pages('/v5/order/realtime', { category: 'linear', settleCoin });
+    const [no, perps, usdc, spots] = await Promise.all([this.readFigures(true, true), open('USDT'), open('USDC'), this.pages('/v5/order/realtime', { category: 'spot' })]);
     const why = no ?? perps.error;
     if (why) this.complain(why);
-    if (!perps.error) this.tell(perps.list.flatMap((o) => this.told(o, false) ?? []), { of: (o) => !isSpot(o.coin), asked });
+    if (!perps.error) this.tell(perps.list.flatMap((o) => this.told(o, false) ?? []), { of: (o) => kindOf(o.coin) === 'perp', asked });
+    if (!usdc.error) this.tell(usdc.list.flatMap((o) => this.told(o, false) ?? []), { of: (o) => kindOf(o.coin) === 'usdc', asked });
+    else if (this.usdcAtWork) this.usdcUnread = true;
+    if (this.usdcUnread) this.unread();
     if (!spots.error && this.hub.spotBySymbol.size) {
       this.tell(spots.list.flatMap((o) => this.told(o, true) ?? []), { of: (o) => isSpot(o.coin), asked });
       this.spotKnown = true;
@@ -423,7 +445,9 @@ export class BybitConn extends CexConn<BybitHub> {
       const x = r.error ? null : r.result.list?.[0];
       if (!x) return;
       // Hedge mode lists both sides, held or not.
-      if (!this.positions.size) this.setHedge(r.result.list.some((y: any) => y.positionIdx > 0));
+      const usdc = isUsdc(m.coin);
+      const twoWay = r.result.list.some((y: any) => y.positionIdx > 0);
+      if ([...this.positions.values()].every((p) => isUsdc(p.coin) !== usdc)) usdc ? (this.usdcHedge = twoWay) : this.setHedge(twoWay);
       this.setTo(m, num(x.leverage), !this.isolated);
       this.sizes(true);
       this.changed();
@@ -494,10 +518,15 @@ export class BybitConn extends CexConn<BybitHub> {
 
   protected override wrongMode = (no: string) => /position idx not match/i.test(no);
 
-  private idx = (buy: boolean, closing: boolean) => (this.hedge ? (buy !== closing ? 1 : 2) : 0);
+  protected override otherMode(asks: Ask[]) {
+    if (asks.some((a) => isUsdc(a.m.coin))) this.usdcHedge = !this.usdcHedge;
+    if (asks.some((a) => !isUsdc(a.m.coin))) super.otherMode(asks);
+  }
+
+  private idx = (m: Market, buy: boolean, closing: boolean) => ((isUsdc(m.coin) ? this.usdcHedge : this.hedge) ? (buy !== closing ? 1 : 2) : 0);
 
   /** What every perpetual order says besides its price. */
-  private perp = (buy: boolean, reduce: boolean): Params => ({ positionIdx: this.idx(buy, reduce), ...(reduce ? { reduceOnly: true } : {}) });
+  private perp = (m: Market, buy: boolean, reduce: boolean): Params => ({ positionIdx: this.idx(m, buy, reduce), ...(reduce ? { reduceOnly: true } : {}) });
 
   protected async send(asks: Ask[]): Promise<(string | null)[]> {
     const no = await this.many(
@@ -512,7 +541,7 @@ export class BybitConn extends CexConn<BybitHub> {
           price: px(a.m, a.price),
           timeInForce: TIF_IN[a.tif],
           orderLinkId: a.id,
-          ...(isSpot(a.m.coin) ? { isLeverage: 0 } : this.perp(a.buy, a.reduceOnly)),
+          ...(isSpot(a.m.coin) ? { isLeverage: 0 } : this.perp(a.m, a.buy, a.reduceOnly)),
           ...(a.tp ? { takeProfit: px(a.m, a.tp), tpTriggerBy: 'MarkPrice' } : {}),
           ...(a.sl ? { stopLoss: px(a.m, a.sl), slTriggerBy: 'MarkPrice' } : {}),
           ...(a.tp || a.sl ? { tpslMode: 'Full' } : {}),
@@ -520,11 +549,11 @@ export class BybitConn extends CexConn<BybitHub> {
       })),
     );
     if (!this.streaming()) void this.snapshot();
-    return no;
+    return no.map((x, i) => (x === WORDS['10005'] && isUsdc(asks[i]!.m.coin) ? NO_USDC : x));
   }
 
   protected async sendStop(a: StopAsk): Promise<string | null> {
-    const r = await this.order('create', { category: 'linear', symbol: a.m.symbol, side: a.buy ? 'Buy' : 'Sell', orderType: a.limit ? 'Limit' : 'Market', qty: qty(a.m, a.size), ...(a.limit ? { price: px(a.m, a.price), timeInForce: 'GTC' } : {}), triggerPrice: px(a.m, a.trigger), triggerDirection: a.rise ? 1 : 2, triggerBy: 'LastPrice', orderLinkId: a.id, ...this.perp(a.buy, a.reduceOnly) });
+    const r = await this.order('create', { category: 'linear', symbol: a.m.symbol, side: a.buy ? 'Buy' : 'Sell', orderType: a.limit ? 'Limit' : 'Market', qty: qty(a.m, a.size), ...(a.limit ? { price: px(a.m, a.price), timeInForce: 'GTC' } : {}), triggerPrice: px(a.m, a.trigger), triggerDirection: a.rise ? 1 : 2, triggerBy: 'LastPrice', orderLinkId: a.id, ...this.perp(a.m, a.buy, a.reduceOnly) });
     if (!this.streaming()) void this.snapshot();
     return r.error;
   }
@@ -539,7 +568,7 @@ export class BybitConn extends CexConn<BybitHub> {
     // A whole position's TP / SL is taken off the position, and went with one closed by now; everything else is an order.
     const whole = refs.filter((r) => r.order?.positionTpsl);
     const rest = refs.filter((r) => !r.order?.positionTpsl);
-    const off = await pooled(whole, 5, (r) => this.stops(r.m, { positionIdx: this.idx(r.order!.buy, true), tpslMode: 'Full', [/^Take/.test(r.order!.kind) ? 'takeProfit' : 'stopLoss']: '0' }).then((e) => (e && /zero position/i.test(e) ? WORDS['110001']! : e)));
+    const off = await pooled(whole, 5, (r) => this.stops(r.m, { positionIdx: this.idx(r.m, r.order!.buy, true), tpslMode: 'Full', [/^Take/.test(r.order!.kind) ? 'takeProfit' : 'stopLoss']: '0' }).then((e) => (e && /zero position/i.test(e) ? WORDS['110001']! : e)));
     const no = rest.length ? await this.many('cancel', rest.map((r) => ({ m: r.m, row: { ...this.named(r), ...(r.id && this.filters.has(r.id) ? { orderFilter: this.filters.get(r.id) } : {}) } }))) : [];
     if (!this.streaming()) void this.snapshot();
     return refs.map((r) => (r.order?.positionTpsl ? off[whole.indexOf(r)]! : no[rest.indexOf(r)]!));
@@ -548,10 +577,10 @@ export class BybitConn extends CexConn<BybitHub> {
   /** Ten a second is Bybit's most by themselves, and the positions wait for them: forty took four seconds. All at once is one request. */
   protected override async sweep(refs: Ref[]): Promise<(string | null)[]> {
     const said = new Map<Ref, string | null>();
-    for (const spot of [false, true]) {
-      const plain = refs.filter((r) => isSpot(r.m.coin) === spot && r.order?.trigger === null);
+    for (const kind of ['perp', 'usdc', 'spot'] as const) {
+      const plain = refs.filter((r) => kindOf(r.m.coin) === kind && r.order?.trigger === null);
       if (plain.length <= 10) continue;
-      const r = await this.rest('POST', '/v5/order/cancel-all', { category: spot ? 'spot' : 'linear', ...(spot ? {} : { settleCoin: 'USDT' }), orderFilter: 'Order' });
+      const r = await this.rest('POST', '/v5/order/cancel-all', { ...(kind === 'spot' ? { category: 'spot' } : { category: 'linear', settleCoin: kind === 'usdc' ? 'USDC' : 'USDT' }), orderFilter: 'Order' });
       if (!r.error && r.result?.success !== '0') for (const x of plain) said.set(x, null);
     }
     const rest = refs.filter((r) => !said.has(r));
@@ -564,14 +593,14 @@ export class BybitConn extends CexConn<BybitHub> {
   protected async moveTrigger(r: Ref & { order: OpenOrder }, trigger: number): Promise<string | null> {
     const { m, order: o } = r;
     if (o.kind === 'Trailing Stop') return 'A trailing stop follows the price by itself: tradoor does not move it';
-    if (o.positionTpsl) return this.stops(m, { positionIdx: this.idx(o.buy, true), tpslMode: 'Full', ...this.leg(m, /^Take/.test(o.kind), trigger) });
+    if (o.positionTpsl) return this.stops(m, { positionIdx: this.idx(m, o.buy, true), tpslMode: 'Full', ...this.leg(m, /^Take/.test(o.kind), trigger) });
     return (await this.order('amend', { category: 'linear', ...this.named(r), triggerPrice: px(m, trigger), ...(o.price > 0 ? { price: px(m, o.price + (trigger - o.trigger!)) } : {}) })).error;
   }
 
   private leg = (m: Market, tp: boolean, at: number): Params => (tp ? { takeProfit: px(m, at), tpTriggerBy: 'MarkPrice' } : { stopLoss: px(m, at), slTriggerBy: 'MarkPrice' });
 
   protected async setExits(m: Market, p: Held, tp: number | null, sl: number | null, there: { tp?: Leg; sl?: Leg }): Promise<string | null> {
-    const no = await this.stops(m, { positionIdx: this.idx(p.size < 0, true), tpslMode: 'Full', ...(tp !== null ? this.leg(m, true, tp) : {}), ...(sl !== null ? this.leg(m, false, sl) : {}) });
+    const no = await this.stops(m, { positionIdx: this.idx(m, p.size < 0, true), tpslMode: 'Full', ...(tp !== null ? this.leg(m, true, tp) : {}), ...(sl !== null ? this.leg(m, false, sl) : {}) });
     if (no) return no;
     // The whole position's is changed where it is; a part that had come to be all of it goes.
     const old = [...(tp !== null && there.tp ? [there.tp] : []), ...(sl !== null && there.sl ? [there.sl] : [])].filter((l) => !l.order.positionTpsl);
@@ -579,7 +608,7 @@ export class BybitConn extends CexConn<BybitHub> {
   }
 
   protected addExit(m: Market, p: Held, tp: boolean, at: number, size: number): Promise<string | null> {
-    return this.stops(m, { positionIdx: this.idx(p.size < 0, true), tpslMode: 'Partial', ...this.leg(m, tp, at), ...(tp ? { tpSize: qty(m, size), tpOrderType: 'Market' } : { slSize: qty(m, size), slOrderType: 'Market' }) });
+    return this.stops(m, { positionIdx: this.idx(m, p.size < 0, true), tpslMode: 'Partial', ...this.leg(m, tp, at), ...(tp ? { tpSize: qty(m, size), tpOrderType: 'Market' } : { slSize: qty(m, size), slOrderType: 'Market' }) });
   }
 
   protected async setLeverage(m: Market, leverage: number, cross: boolean): Promise<string | null> {
@@ -588,7 +617,7 @@ export class BybitConn extends CexConn<BybitHub> {
   }
 
   protected async addMargin(m: Market, p: Held, usd: number): Promise<string | null> {
-    return (await this.rest('POST', '/v5/position/add-margin', { category: 'linear', symbol: m.symbol, margin: usd.toFixed(2), positionIdx: this.idx(p.size < 0, true) })).error;
+    return (await this.rest('POST', '/v5/position/add-margin', { category: 'linear', symbol: m.symbol, margin: usd.toFixed(2), positionIdx: this.idx(m, p.size < 0, true) })).error;
   }
 
   // ---- what is over ----

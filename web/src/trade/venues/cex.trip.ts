@@ -26,13 +26,17 @@ export const CALM: Nature = { hedge: false, tidy: true, stays: false, keepsId: f
 /** A line that loses requests and answers, and takes up to a second each way. */
 export const ROUGH: Partial<Nature> = { latency: [10, 900], lose: 0.04, miss: 0.04, hang: 0.01, thin: 0.5, refuse: 0.03 };
 
-/** Bitget's or Gate's hub with its two markets listed, nothing opened, and an account on it. */
+/** Those with a coin's perpetual in USDC beside the one in USDT. */
+export const IN_USDC: Any[] = ['binance', 'bybit', 'bingx', 'bitunix', 'bitget'];
+
+/** Bitget's or Gate's hub with its markets listed, nothing opened, and an account on it. */
 function own(name: 'bitget' | 'gate', env: any): { hub: any; conn: () => any } {
   const hub: any = name === 'bitget' ? new BitgetHub('mainnet', env) : new GateHub('mainnet', env);
   const both = { pxDecimals: 1, tick: 0.1, maxLeverage: 100 };
   const [perp, spot] = [{ ...both, coin: 'BTC', szDecimals: name === 'gate' ? 4 : 3, minUsd: 5, step: 0.001, minQty: 0.001, symbol: 'BTCUSDT', contract: 'BTC_USDT', q: Q, minContracts: 1 }, { ...both, coin: 'BTC/USDT', szDecimals: 5, minUsd: 1, step: 0.00001, minQty: 0.00001, symbol: 'BTCUSDT', pair: 'BTC_USDT' }];
   hub.byCoin.set('BTC', perp);
-  if (name === 'bitget') hub.bySymbol.set('BTCUSDT', perp), hub.byCoin.set('BTC/USDT', spot), hub.spotBySymbol.set('BTCUSDT', spot);
+  const usdc = { ...perp, coin: 'BTC-USDC', symbol: 'BTCPERP' };
+  if (name === 'bitget') hub.bySymbol.set('BTCUSDT', perp).set('BTCPERP', usdc), hub.byCoin.set('BTC-USDC', usdc), hub.markets.set('BTC-USDC', usdc), (hub.usdc = 'there'), hub.byCoin.set('BTC/USDT', spot), hub.spotBySymbol.set('BTCUSDT', spot);
   else hub.byContract.set('BTC_USDT', perp), hub.spot.byCoin.set('BTC/USDT', spot), hub.spot.byPair.set('BTC_USDT', spot);
   hub.markets.set('BTC', perp).set('BTC/USDT', spot);
   const ref = { id: 'acct', venue: name, network: 'mainnet', owner: 'key', label: `${name} 1`, mode: 'trade', agent: 'key', validUntil: 0, created: 0 } as AccountRef;
@@ -42,6 +46,8 @@ function own(name: 'bitget' | 'gate', env: any): { hub: any; conn: () => any } {
 export interface Trip {
   c: any;
   hub: any;
+  /** The perpetual traded. */
+  coin: string;
   x: Exchange;
   net: Net;
   clock: Clock;
@@ -68,7 +74,8 @@ export async function open(name: Any, seed: number, nature: Nature): Promise<Tri
     auth: () => ({}),
   };
   const older = name === 'bitget' || name === 'gate';
-  const { hub, conn } = older ? own(name, env) : venue(name, env);
+  const { hub, conn } = older ? own(name, env) : venue(name, env, IN_USDC.includes(name));
+  const coin = nature.usdc ? 'BTC-USDC' : 'BTC';
   const c = conn();
 
   // What is shown never goes back: an order gone stays gone, a position's sizes come in the order they were.
@@ -105,14 +112,14 @@ export async function open(name: Any, seed: number, nature: Nature): Promise<Tri
 
   const quote = () => {
     if (older) {
-      for (const coin of ['BTC', 'BTC/USDT']) hub.books[coin] = { bid: x.bid, ask: x.ask };
-      hub.marks.BTC = x.mark;
+      for (const k of [coin, 'BTC/USDT']) hub.books[k] = { bid: x.bid, ask: x.ask };
+      hub.marks[coin] = x.mark;
       return c.priced();
     }
-    for (const [coin, by] of [['BTC', hub.bySymbol], ['BTC/USDT', hub.spotBySymbol]] as const) {
-      const m = hub.byCoin.get(coin);
+    for (const [k, by] of [[coin, hub.bySymbol], ['BTC/USDT', hub.spotBySymbol]] as const) {
+      const m = hub.byCoin.get(k);
       if (m && by.size) hub.quote(m, x.bid, x.ask);
-      if (m && coin === 'BTC') hub.mark(m, x.mark);
+      if (m && k === coin) hub.mark(m, x.mark);
     }
   };
   const price = (to: number) => {
@@ -127,10 +134,10 @@ export async function open(name: Any, seed: number, nature: Nature): Promise<Tri
     if ('e' in over) throw (over as { e: unknown }).e;
     return (over as { v: T }).v;
   };
-  hub.followed = new Set(['BTC', 'BTC/USDT']);
+  hub.followed = new Set([coin, 'BTC/USDT']);
   hub.add(c);
   quote();
-  const loaded = () => (name === 'bitget' ? c.ws && c.spotKnown : name === 'gate' ? c.ws && c.spot.known && c.spot.up : c.loaded);
+  const loaded = () => (name === 'bitget' ? c.ws && c.spotKnown && c.usdcKnown : name === 'gate' ? c.ws && c.spot.known && c.spot.up : c.loaded);
   for (let i = 0; i < 1800 && !loaded(); i++) await clock.advance(50);
   if (!loaded()) throw new Error(`${name} never read the account`);
   await clock.advance(1500);
@@ -158,5 +165,5 @@ export async function open(name: Any, seed: number, nature: Nature): Promise<Tri
     });
     return no;
   };
-  return { c, hub, x, net, clock, problems, notes, until, price, close: () => (c.unsubscribe(), undo()) };
+  return { c, hub, coin, x, net, clock, problems, notes, until, price, close: () => (c.unsubscribe(), undo()) };
 }

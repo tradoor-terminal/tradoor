@@ -15,7 +15,7 @@ import { coinOfMarket, follow, guardsFor, order, placeOf, trade, type Place } fr
 import { setOverlay } from '../app/ui';
 import { Icon } from '../lib/icons';
 import { coins, price, usd } from './format';
-import { isSpot, VENUE_INFO, type AccountRef, type Position } from './protocol';
+import { freeFor, isSpot, isUsdc, VENUE_INFO, type AccountRef, type Position } from './protocol';
 import { catalog } from '../lib/api';
 import { symbolOf } from '../lib/markets';
 import { guard } from './venues/common';
@@ -77,6 +77,10 @@ const heldOf = (account: string, coin: string, long?: boolean) => {
   return (twoSided(account) && long !== undefined ? all.filter((p) => p.size > 0 === long) : all).reduce((s, p) => s + p.size, 0);
 };
 
+/** The money a leg takes its margin from: the account's, or its USDC where that is kept apart. */
+const purse = (account: string, coin: string) => (isUsdc(coin) && trade.states()[account]?.usdcFree !== undefined ? `${account} USDC` : account);
+const inPurse = (p: string) => (p.endsWith(' USDC') ? freeFor(trade.states()[p.slice(0, -5)], '-USDC') : freeFor(trade.states()[p], null));
+
 /** A leg as it would go: its price (the side of the book it takes), size, value and margin, and what stops it or is worth knowing. */
 interface Row {
   leg: Leg;
@@ -136,8 +140,8 @@ export function Basket(props: { account: AccountRef; coin: string }) {
     });
     // Each account's legs against its margin free: refused on the exchange anyway, said here first.
     const need = new Map<string, number>();
-    for (const r of list) if (r.account) need.set(r.account.id, (need.get(r.account.id) ?? 0) + r.margin);
-    for (const r of list) if (!r.problem && r.account && (need.get(r.account.id) ?? 0) > (trade.states()[r.account.id]?.withdrawable ?? 0)) r.problem = tlf('More margin than {0} has free', r.account.label);
+    for (const r of list) if (r.account) need.set(purse(r.account.id, r.leg.coin), (need.get(purse(r.account.id, r.leg.coin)) ?? 0) + r.margin);
+    for (const r of list) if (!r.problem && r.account && (need.get(purse(r.account.id, r.leg.coin)) ?? 0) > inPurse(purse(r.account.id, r.leg.coin))) r.problem = tlf('More margin than {0} has free', r.account.label);
     return list;
   });
   const blocker = () => (!(Number(size()) > 0) ? tl('The basket’s order value, in dollars') : (rows().find((r) => r.problem && r.leg.weight > 0)?.problem ?? null));
@@ -180,7 +184,7 @@ export function Basket(props: { account: AccountRef; coin: string }) {
   });
   onCleanup(() => followed.forEach((k) => follow(k, null)));
 
-  const top = () => topWorth(legs().map((l) => ({ account: l.account, weight: l.weight, leverage: lev(l.account, l.coin) })), (id) => trade.states()[id]?.withdrawable ?? 0);
+  const top = () => topWorth(legs().map((l) => ({ account: purse(l.account, l.coin), weight: l.weight, leverage: lev(l.account, l.coin) })), inPurse);
   const shareNow = () => (top() > 0 ? Math.min(1, Number(size()) / top()) : 0);
   const share = (f: number) => {
     const t = top();

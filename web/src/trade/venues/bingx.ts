@@ -1,5 +1,5 @@
 /**
- * BingX in the trade worker: its USDT perpetuals here, on the real exchange
+ * BingX in the trade worker: its perpetuals here, on the real exchange
  * and on its demo; its spot wallet beside them in `bingx-spot.ts` (one API
  * key, a wallet apart). BingX takes orders over REST alone, and answers no
  * page there: each request is signed here and carried by tradoor's server.
@@ -9,7 +9,7 @@
  * BingX changes no order. One moved is cancelled and placed again in one
  * request, under a new id, and here it stays the same order.
  */
-import { isSpot, type AccountRef, type FundingPay, type Network, type OpenOrder, type PastOrder } from '../protocol';
+import { isSpot, isUsdc, usdcPerp, type AccountRef, type FundingPay, type Network, type OpenOrder, type PastOrder } from '../protocol';
 import { Api, cidIn, GONE, HOSTS, idIn, isOpen, json, KEY_REFUSED, MODE, movedOf, offOn, PING, refusal, SPOT_PING, statusOf, TAKEN, TIF_IN, unmoved, Word, WORDS, yes, type Answer, type Op, type Params } from './bingx-api';
 import { BingxSpot } from './bingx-spot';
 import { CexConn, CexHub, chunks, decimals, fixed, keepKey, pooled, px, qty, type Ask, type Creds, type Held, type Leg, type Market, type Ref, type Seen, type StopAsk, type Told, type ToldFill } from './cex';
@@ -25,15 +25,16 @@ const CANCELS = 10;
 const MOST_LEVERAGE = 150;
 
 /**
- * The perpetuals priced in USDT that take orders over the API. Its stocks, metals and currencies go by BingX's own
+ * The perpetuals priced in USDT and in USDC that take orders over the API. Its stocks, metals and currencies go by BingX's own
  * long names (`NCSKTSLA2USD`), never by a ticker that a coin may have too.
  */
 export function readPerps(list: any[]): Market[] {
   return list.flatMap((c) => {
-    if (c.currency !== 'USDT' || c.status !== 1 || !yes(c.apiStateOpen) || !c.symbol.endsWith('-USDT')) return [];
+    if (!/^USD[TC]$/.test(c.currency) || c.status !== 1 || !yes(c.apiStateOpen) || !c.symbol.endsWith(`-${c.currency}`)) return [];
     const szDecimals = num(c.quantityPrecision);
     const pxDecimals = num(c.pricePrecision);
-    return [{ coin: c.symbol.slice(0, -5), symbol: c.symbol, tick: num(fixed(10 ** -pxDecimals, pxDecimals)), step: num(fixed(10 ** -szDecimals, szDecimals)), minQty: num(c.tradeMinQuantity), lot: 1, digits: szDecimals, szDecimals, pxDecimals, minUsd: num(c.tradeMinUSDT) || 2, maxLeverage: MOST_LEVERAGE, band: 0 }];
+    const base = c.symbol.slice(0, -5);
+    return [{ coin: c.currency === 'USDC' ? usdcPerp(base) : base, symbol: c.symbol, tick: num(fixed(10 ** -pxDecimals, pxDecimals)), step: num(fixed(10 ** -szDecimals, szDecimals)), minQty: num(c.tradeMinQuantity), lot: 1, digits: szDecimals, szDecimals, pxDecimals, minUsd: num(c.tradeMinUSDT) || 2, maxLeverage: MOST_LEVERAGE, band: 0 }];
   });
 }
 
@@ -272,19 +273,26 @@ export class BingxConn extends CexConn<BingxHub> {
 
   protected async readAccount(quiet = true): Promise<boolean> {
     const asked = this.asking();
-    const { asset } = this.hub.hosts;
-    const [b, p] = await Promise.all([this.api.ask('balance', { currency: asset }, quiet), this.api.ask('positions', { currency: asset }, quiet)]);
+    const { currency } = this;
+    const [b, p] = await Promise.all([this.api.ask('balance', { currency }, quiet), this.api.ask('positions', { currency }, quiet)]);
     const known = this.readFigures(b, p, asked);
     this.readPaid();
     return known;
   }
 
+  /** What its lists are asked for: not named, BingX answers for both of its dollars at once. */
+  private currency = this.hub.hosts.asset === 'USDT' ? undefined : this.hub.hosts.asset;
+  /** Its USDC wallet, apart from the other. */
+  private usdc = 0;
+
   private readFigures(b: Answer, p: Answer, asked: number): boolean {
     if (!p.error) this.hold(((p.result ?? []) as any[]).flatMap((x) => this.held(x)), { asked });
     if (!b.error) {
       const rows = (Array.isArray(b.result) ? b.result : [b.result?.balance ?? b.result]) as any[];
-      const x = rows.find((r) => r?.asset === this.hub.hosts.asset) ?? {};
-      this.balance(num(x.equity), num(x.usedMargin) + num(x.frozenMargin ?? x.freezedMargin), num(x.availableMargin));
+      const [x, u] = [this.hub.hosts.asset, 'USDC'].map((asset) => rows.find((r) => r?.asset === asset) ?? {});
+      const used = (r: any) => num(r.usedMargin) + num(r.frozenMargin ?? r.freezedMargin);
+      this.usdc = num(u.equity);
+      this.balance(num(x.equity) + this.usdc, used(x) + used(u), num(x.availableMargin), num(u.availableMargin));
     }
     return !p.error && !b.error;
   }
@@ -309,7 +317,7 @@ export class BingxConn extends CexConn<BingxHub> {
   protected override spotWhole = () => this.spot.whole();
 
   protected async readAll(): Promise<boolean> {
-    const { asset: currency } = this.hub.hosts;
+    const { currency } = this;
     // Beside it, not after: a request here that is not answered is not to hold spot up as well.
     this.spot.read();
     const asked = this.asking();
@@ -326,7 +334,7 @@ export class BingxConn extends CexConn<BingxHub> {
   /** The open orders alone: a stop's change on the stream says too little of it. */
   private async readOpen() {
     const asked = this.asking();
-    const r = await this.api.ask('open', { currency: this.hub.hosts.asset }).catch(() => null);
+    const r = await this.api.ask('open', { currency: this.currency }).catch(() => null);
     if (!r || r.error) return this.unread();
     this.listed(r.result, asked);
   }
@@ -349,12 +357,20 @@ export class BingxConn extends CexConn<BingxHub> {
   /** The latest fills: a week's at first, then what came since the last. The oldest come first, a thousand to a page. */
   private async readFills() {
     const now = Date.now();
-    const span = { startTs: this.filledTo ? this.filledTo - 60_000 : now - 7 * 86_400_000 + 60_000, endTs: now + 60_000, currency: this.hub.hosts.asset, pageSize: 1000 };
-    const first = await this.api.ask('fills', { ...span, pageIndex: 1 });
-    if (first.error) return this.unread();
-    const pages = Math.ceil(num(first.result?.total) / 1000);
-    const rows = (first.result?.fill_history_orders ?? []) as any[];
-    if (pages > 1) for (const r of await Promise.all([...new Set([pages - 1, pages])].filter((n) => n > 1).map((pageIndex) => this.api.ask('fills', { ...span, pageIndex })))) if (!r.error) rows.push(...(r.result?.fill_history_orders ?? []));
+    const of = async (currency: string): Promise<any[] | null> => {
+      const span = { startTs: this.filledTo ? this.filledTo - 60_000 : now - 7 * 86_400_000 + 60_000, endTs: now + 60_000, currency, pageSize: 1000 };
+      const first = await this.api.ask('fills', { ...span, pageIndex: 1 });
+      if (first.error) return null;
+      const pages = Math.ceil(num(first.result?.total) / 1000);
+      const rows = (first.result?.fill_history_orders ?? []) as any[];
+      if (pages > 1) for (const r of await Promise.all([...new Set([pages - 1, pages])].filter((n) => n > 1).map((pageIndex) => this.api.ask('fills', { ...span, pageIndex })))) if (!r.error) rows.push(...(r.result?.fill_history_orders ?? []));
+      return rows;
+    };
+    // This list has one dollar at a time: USDC's is asked for where there is any.
+    const usdc = this.usdc > 0 || [...this.positions.values()].some((p) => isUsdc(p.coin));
+    const lists = await Promise.all([this.hub.hosts.asset, ...(usdc ? ['USDC'] : [])].map(of));
+    if (lists.includes(null)) return this.unread();
+    const rows = lists.flatMap((l) => l!);
     this.filled(rows.flatMap((f) => this.fill({ symbol: f.symbol, id: f.tradeId, order: idIn(f), cid: cidIn(f), buy: f.side === 'BUY', price: num(f.price), size: num(f.qty), pnl: num(f.realisedPNL ?? f.realizedPnl), fee: num(f.commission), asset: f.commissionAsset, time: Date.parse(f.filledTime) || num(f.filledTime), maker: f.role === 'maker', side: f.positionSide }) ?? []).sort((a, b) => a.time - b.time));
     this.filledTo = this.state.fills.reduce((t, f) => (isSpot(f.coin) ? t : Math.max(t, f.time)), this.filledTo);
   }
@@ -710,8 +726,8 @@ export class BingxConn extends CexConn<BingxHub> {
   }
 
   protected async past(): Promise<PastOrder[]> {
-    const [r, spot] = await Promise.all([this.api.ask('past', { limit: 200, currency: this.hub.hosts.asset }), this.spot.past()]);
-    const perps = r.error ? [] : ((r.result?.orders ?? []) as any[]).flatMap((o) => this.told(this.rowOf(o)) ?? []);
+    const [spot, ...lists] = await Promise.all([this.spot.past(), ...[this.hub.hosts.asset, ...(this.usdc > 0 ? ['USDC'] : [])].map((currency) => this.api.ask('past', { limit: 200, currency }))]);
+    const perps = lists.flatMap((r) => (r.error ? [] : ((r.result?.orders ?? []) as any[]).flatMap((o) => this.told(this.rowOf(o)) ?? [])));
     return [...perps, ...spot].filter((t) => !t.open).map((t) => ({ ...t.order, oid: this.idOf(t.id) }));
   }
 

@@ -5,7 +5,7 @@
  * hour; the others every one to eight, coin by coin.
  * Read from the exchange's own public endpoint, a minute apart at most.
  */
-import type { Network, Venue } from './protocol';
+import { baseOf, isUsdc, type Network, type Venue } from './protocol';
 
 const HL: Record<Network, string> = { mainnet: 'https://api.hyperliquid.xyz', testnet: 'https://api.hyperliquid-testnet.xyz' };
 const LIGHTER: Record<Network, string> = { mainnet: 'https://mainnet.zklighter.elliot.ai', testnet: 'https://testnet.zklighter.elliot.ai' };
@@ -32,6 +32,9 @@ const relayed = (url: string): Promise<any> => json(`/api/relay/rest?url=${encod
 /** A rate as the exchange writes it; null where it gives none. */
 const rateOf = (v: unknown): number => (v === undefined || v === null || v === '' ? NaN : Number(v));
 
+/** A coin's symbol there: with one ending where it is priced in USDT, another in USDC. */
+const named = (coin: string, usdt: string, usdc: string): string => baseOf(coin) + (isUsdc(coin) ? usdc : usdt);
+
 const READ: Record<Venue, ((coin: string, network: Network) => Promise<FundingNow>) | null> = {
   hyperliquid: async (coin, network) => {
     const [meta, ctxs] = (await json(`${HL[network]}/info`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'metaAndAssetCtxs' }) })) as [{ universe: { name: string }[] }, { funding?: string }[]];
@@ -44,7 +47,7 @@ const READ: Record<Venue, ((coin: string, network: Network) => Promise<FundingNo
   },
   // The demos and testnets keep rates of their own, or made up: the real exchange's.
   bitget: async (coin) => {
-    const f = (await json(`https://api.bitget.com/api/v3/market/current-fund-rate?category=USDT-FUTURES&symbol=${coin}USDT`)).data?.[0];
+    const f = (await json(`https://api.bitget.com/api/v3/market/current-fund-rate?category=${isUsdc(coin) ? 'USDC' : 'USDT'}-FUTURES&symbol=${named(coin, 'USDT', 'PERP')}`)).data?.[0];
     return { rate: rateOf(f?.fundingRate), next: nextFunding(Date.now(), Number(f?.fundingRateInterval) || 8) };
   },
   gate: async (coin) => {
@@ -52,11 +55,11 @@ const READ: Record<Venue, ((coin: string, network: Network) => Promise<FundingNo
     return { rate: rateOf(f.funding_rate), next: Number(f.funding_next_apply) * 1000 };
   },
   binance: async (coin) => {
-    const f = await json(`https://fapi.binance.com/fapi/v1/premiumIndex?symbol=${coin}USDT`);
+    const f = await json(`https://fapi.binance.com/fapi/v1/premiumIndex?symbol=${named(coin, 'USDT', 'USDC')}`);
     return { rate: rateOf(f.lastFundingRate), next: Number(f.nextFundingTime) };
   },
   bybit: async (coin) => {
-    const f = (await json(`https://api.bybit.com/v5/market/tickers?category=linear&symbol=${coin}USDT`)).result?.list?.[0];
+    const f = (await json(`https://api.bybit.com/v5/market/tickers?category=linear&symbol=${named(coin, 'USDT', 'PERP')}`)).result?.list?.[0];
     return { rate: rateOf(f?.fundingRate), next: Number(f?.nextFundingTime) };
   },
   okx: async (coin) => {
@@ -64,12 +67,12 @@ const READ: Record<Venue, ((coin: string, network: Network) => Promise<FundingNo
     return { rate: rateOf(f?.fundingRate), next: Number(f?.fundingTime) };
   },
   bingx: async (coin) => {
-    const f = (await relayed(`https://open-api.bingx.com/openApi/swap/v2/quote/premiumIndex?symbol=${coin}-USDT`)).data;
+    const f = (await relayed(`https://open-api.bingx.com/openApi/swap/v2/quote/premiumIndex?symbol=${named(coin, '-USDT', '-USDC')}`)).data;
     return { rate: rateOf(f?.lastFundingRate), next: Number(f?.nextFundingTime) };
   },
   bitunix: async (coin) => {
     // Told in percent.
-    const f = (await relayed(`https://fapi.bitunix.com/api/v1/futures/market/funding_rate?symbol=${coin}USDT`)).data;
+    const f = (await relayed(`https://fapi.bitunix.com/api/v1/futures/market/funding_rate?symbol=${named(coin, 'USDT', 'USDC')}`)).data;
     return { rate: rateOf(f?.fundingRate) / 100, next: Number(f?.nextFundingTime) };
   },
   paper: null,

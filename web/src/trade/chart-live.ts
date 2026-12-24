@@ -27,6 +27,7 @@ import { isTestnetMarket } from '../lib/markets';
 import { CHART_THEME } from '../lib/theme';
 import { doc } from '../workspace/store';
 import { chartPrefs, liqOf, placeOf, trade, type FillMarks } from './client';
+import { coinsOf, standIns } from './names';
 import { isGuard } from './protect';
 import { positionFills } from './position-fills';
 import { coins, pct, price, usd } from './format';
@@ -107,8 +108,10 @@ export function startChartLive(): void {
         // A testnet account's shapes go on its coin's testnet chart and its mainnet one (`chartsOf`),
         // a mainnet account's never on a testnet chart.
         const net = isTestnetMarket(p.market) ? 'testnet' : 'mainnet';
-        for (const coin of new Set([p.base, `k${p.base}`])) m.set(`${p.venue}|${coin}|${net}`, [...(m.get(`${p.venue}|${coin}|${net}`) ?? []), p.market]);
+        for (const coin of coinsOf(p)) m.set(`${p.venue}|${coin}|${net}`, [...(m.get(`${p.venue}|${coin}|${net}`) ?? []), p.market]);
       }
+      // One priced in USDC with no chart of its own exchange's: its shapes go where it is shown.
+      for (const p of standIns(c.products)) for (const v of traded) for (const coin of coinsOf(p)) if (!m.has(`${v}|${coin}|mainnet`)) m.set(`${v}|${coin}|mainnet`, [p.market]);
       setIndex(m);
     });
     // A clock for what moves with time: lines running to now, a TWAP's next slice.

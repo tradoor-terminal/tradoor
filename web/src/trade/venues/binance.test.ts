@@ -61,7 +61,7 @@ test('order ids past what a number holds come through whole', () => {
 
 test('stock and metal perpetuals are listed with the coins; dated futures and other quotes are not', () => {
   const s = (o: object) => ({ symbol: 'X', status: 'TRADING', baseAsset: 'X', quoteAsset: 'USDT', contractType: 'PERPETUAL', requiredMarginPercent: '5', filters: [{ filterType: 'PRICE_FILTER', tickSize: '0.01' }, { filterType: 'LOT_SIZE', minQty: '0.1', stepSize: '0.1' }], ...o });
-  assertEquals(readPerps([s({}), s({ baseAsset: 'TSLA', contractType: 'TRADIFI_PERPETUAL' }), s({ baseAsset: 'D', contractType: 'CURRENT_QUARTER' }), s({ baseAsset: 'C', quoteAsset: 'USDC' }), s({ baseAsset: 'S', status: 'SETTLING' })]).map((m) => m.coin), ['X', 'TSLA']);
+  assertEquals(readPerps([s({}), s({ baseAsset: 'TSLA', contractType: 'TRADIFI_PERPETUAL' }), s({ baseAsset: 'D', contractType: 'CURRENT_QUARTER' }), s({ baseAsset: 'C', quoteAsset: 'USDC' }), s({ baseAsset: 'B', quoteAsset: 'BTC' }), s({ baseAsset: 'S', status: 'SETTLING' })]).map((m) => m.coin), ['X', 'TSLA', 'C-USDC']);
 });
 
 test('a TP and a SL are algo orders that close all of the position, at the mark price', async () => {

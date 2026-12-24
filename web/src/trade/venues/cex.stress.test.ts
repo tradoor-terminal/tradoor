@@ -9,7 +9,7 @@
 import { DEFAULT_GUARDS } from '../protocol.ts';
 import { NAMES, type Name } from './cex.harness.ts';
 import { DIALECTS } from './cex.dialects.ts';
-import { CALM, open, OWN, ROUGH, type Trip } from './cex.trip.ts';
+import { CALM, IN_USDC, open, OWN, ROUGH, type Trip } from './cex.trip.ts';
 import { Exchange, isWhole, q8, r1, rng, SIDES, type Nature, type Side } from './cex.world.ts';
 
 const test = (name: string, fn: () => Promise<void> | void) => Deno.test({ name, fn, sanitizeOps: false, sanitizeResources: false });
@@ -22,7 +22,7 @@ const near = (v: number) => (v > 100 ? Math.round(v) : q8(v));
 const pair = (a: string[], b: string[]): string | null => (a.sort().join() === b.sort().join() ? null : `shown ${a.join(', ') || '-'}; held ${b.join(', ') || '-'}`);
 
 /** What tradoor shows against what the exchange holds. */
-function mirror({ c, x }: Trip): string[] {
+function mirror({ c, x, coin }: Trip): string[] {
   // BingX and OKX do not say which way an entry's trigger waits: with the price past it on the way there, that is anyone's guess.
   const entry = (kind: string) => (/bingx|okx/.test(c.ref.venue) && x.nature.lose ? '' : kind);
   const out: string[] = [];
@@ -35,14 +35,14 @@ function mirror({ c, x }: Trip): string[] {
   say(
     'orders',
     st.orders.filter((o: any) => o.trigger === null).map((o: any) => `${o.coin} ${o.buy ? 'buy' : 'sell'} ${o.size} @${o.price}${o.reduceOnly ? ' ro' : ''}`),
-    [...x.orders.values()].map((o) => `${o.spot ? 'BTC/USDT' : 'BTC'} ${o.buy ? 'buy' : 'sell'} ${q8(o.size - o.filled)} @${o.price}${o.reduce ? ' ro' : ''}`),
+    [...x.orders.values()].map((o) => `${o.spot ? 'BTC/USDT' : coin} ${o.buy ? 'buy' : 'sell'} ${q8(o.size - o.filled)} @${o.price}${o.reduce ? ' ro' : ''}`),
   );
   say(
     'stops',
     st.orders.filter((o: any) => o.trigger !== null).map((o: any) => `${o.reduceOnly ? '' : 'entry '}${o.buy ? 'buy' : 'sell'} ${((k) => (o.reduceOnly ? k : entry(k)))(/take/i.test(o.kind) ? 'tp' : 'sl')} ${o.trigger}${o.price ? ` @${o.price}` : ''} ${o.positionTpsl ? 'whole' : o.size}`),
     [...x.algos.values()].flatMap((a) => (['tp', 'sl'] as const).flatMap((k) => (a[k] ? [`${a.reduce ? '' : 'entry '}${a.buy ? 'buy' : 'sell'} ${a.reduce ? k : entry(k)} ${a[k]!.trigger}${a[k]!.price ? ` @${a[k]!.price}` : ''} ${a[k]!.size || 'whole'}`] : []))),
   );
-  say('fills', st.fills.map((f: any) => `${f.coin} ${f.buy ? 'buy' : 'sell'} ${f.size} @${f.price}`), x.fills.map((f) => `${f.order.spot ? 'BTC/USDT' : 'BTC'} ${f.order.buy ? 'buy' : 'sell'} ${f.qty} @${f.price}`));
+  say('fills', st.fills.map((f: any) => `${f.coin} ${f.buy ? 'buy' : 'sell'} ${f.size} @${f.price}`), x.fills.map((f) => `${f.order.spot ? 'BTC/USDT' : coin} ${f.order.buy ? 'buy' : 'sell'} ${f.qty} @${f.price}`));
   if (st.holdings && x.owned) {
     const free = x.free();
     say('spot', st.holdings.map((h: any) => `${h.asset} ${near(h.amount)} (${near(h.available)})`), (['BTC', 'USDT'] as const).map((a) => `${a} ${near(x.owned[a])} (${near(free[a])})`));
@@ -57,11 +57,11 @@ const fullOf = (x: Exchange, side: Side) => {
 };
 
 /** A refusal that is the right answer to what was asked. */
-const FAIR = /smallest size|already cover|No BTC position|already past this trigger|wrong side|would have crossed|Not enough free|take profit and the stop on either side|nothing for it to reduce|no position (left )?for this|no such order|smallest order|place it from the position once the entry fills|on that side for it to guard|takes no stop that opens a position|can only decrease the position|is too small for \w+ to place again/i;
+const FAIR = /smallest size|already cover|No BTC(-USDC)? position|already past this trigger|wrong side|would have crossed|Not enough free|take profit and the stop on either side|nothing for it to reduce|no position (left )?for this|no such order|smallest order|place it from the position once the entry fills|on that side for it to guard|takes no stop that opens a position|can only decrease the position|is too small for \w+ to place again/i;
 
 async function run(name: Name, seed: number, nature: Nature, steps: number): Promise<string[]> {
   const t = await open(name, seed, nature);
-  const { c, x, net, clock, problems, notes, until, price } = t;
+  const { c, x, coin, net, clock, problems, notes, until, price } = t;
   const random = rng(seed ^ 0x5eed);
   const over = new Set<string>();
   const rough = nature.lose > 0;
@@ -86,7 +86,7 @@ async function run(name: Name, seed: number, nature: Nature, steps: number): Pro
         const at = market ? undefined : random() < 0.1 ? r1(x.mark + (buy ? 5 : -5)) : away(!buy);
         const size = q8(0.002 * (1 + Math.floor(random() * 10)));
         const [tp, sl] = random() < 0.35 ? [away(buy), away(!buy)] : [];
-        return { what: `${buy ? 'buy' : 'sell'} ${size} ${market ? 'market' : `@${at} ${tif}`}${tp ? ` tp ${tp} sl ${sl}` : ''}`, no: c.place({ coin: 'BTC', buy, size, kind: market ? 'market' : 'limit', price: at, tif, ...(tp ? { tp, sl } : {}), guards: g }) };
+        return { what: `${buy ? 'buy' : 'sell'} ${size} ${market ? 'market' : `@${at} ${tif}`}${tp ? ` tp ${tp} sl ${sl}` : ''}`, no: c.place({ coin, buy, size, kind: market ? 'market' : 'limit', price: at, tif, ...(tp ? { tp, sl } : {}), guards: g }) };
       }
       if (kind === 'spot') {
         const buy = random() < 0.5;
@@ -105,13 +105,13 @@ async function run(name: Name, seed: number, nature: Nature, steps: number): Pro
         const long = side === 'long';
         const tp = random() < 0.7 ? away(long) : null;
         const sl = tp === null || random() < 0.6 ? away(!long) : null;
-        return { what: `${side} exits tp ${tp} sl ${sl}`, no: c.exits('BTC', tp, sl), kept: { side, tp: tp ?? was[side].tp, sl: sl ?? was[side].sl } };
+        return { what: `${side} exits tp ${tp} sl ${sl}`, no: c.exits(coin, tp, sl), kept: { side, tp: tp ?? was[side].tp, sl: sl ?? was[side].sl } };
       }
       if (kind === 'part' && sides().length) {
         const side = pick(sides());
         const isTp = random() < 0.5;
         const at = away(isTp === (side === 'long'));
-        return { what: `${side} part ${isTp ? 'tp' : 'sl'} ${at}`, no: c.exits('BTC', isTp ? at : null, isTp ? null : at, 0.25 + random() * 0.5), kept: { side, ...was[side] } };
+        return { what: `${side} part ${isTp ? 'tp' : 'sl'} ${at}`, no: c.exits(coin, isTp ? at : null, isTp ? null : at, 0.25 + random() * 0.5), kept: { side, ...was[side] } };
       }
       if (kind === 'cancel' && shown.length) {
         const list = shown.filter(() => random() < 0.5);
@@ -131,14 +131,14 @@ async function run(name: Name, seed: number, nature: Nature, steps: number): Pro
       }
       if (kind === 'close' && sides().length) {
         const side = pick(sides());
-        return { what: `close the ${side}`, no: c.flatten('BTC', g, side === 'long'), untouched: side === 'long' ? 'short' : 'long' };
+        return { what: `close the ${side}`, no: c.flatten(coin, g, side === 'long'), untouched: side === 'long' ? 'short' : 'long' };
       }
       if (kind === 'reduce' && sides().length) {
         const side = pick(sides());
         const size = Math.max(0.002, Math.floor((x.pos[side].size / 2) * 1000) / 1000);
         const market = random() < 0.5;
         const at = market ? undefined : away(side === 'long');
-        return { what: `close ${size} of the ${side} ${market ? 'at the market' : `@${at}`}`, no: c.place({ coin: 'BTC', buy: side === 'short', size, kind: market ? 'market' : 'limit', price: at, reduceOnly: true, guards: g }) };
+        return { what: `close ${size} of the ${side} ${market ? 'at the market' : `@${at}`}`, no: c.place({ coin, buy: side === 'short', size, kind: market ? 'market' : 'limit', price: at, reduceOnly: true, guards: g }) };
       }
       if (kind === 'stop' || kind === 'stopIn') {
         const reduceOnly = kind === 'stop';
@@ -148,7 +148,7 @@ async function run(name: Name, seed: number, nature: Nature, steps: number): Pro
         const trigger = away(random() < 0.7 ? buy : !buy);
         const limit = random() < 0.4;
         const size = q8(side ? Math.max(0.002, Math.floor((x.pos[side].size / 2) * 1000) / 1000) : 0.004);
-        return { what: `${buy ? 'buy' : 'sell'} stop ${size} at ${trigger}${reduceOnly ? ' reduce' : ''}${limit ? ' limit' : ''}`, no: c.place({ coin: 'BTC', buy, size, kind: limit ? 'stopLimit' : 'stop', trigger, ...(limit ? { price: r1(trigger * (buy ? 1.001 : 0.999)) } : {}), reduceOnly, guards: g }) };
+        return { what: `${buy ? 'buy' : 'sell'} stop ${size} at ${trigger}${reduceOnly ? ' reduce' : ''}${limit ? ' limit' : ''}`, no: c.place({ coin, buy, size, kind: limit ? 'stopLimit' : 'stop', trigger, ...(limit ? { price: r1(trigger * (buy ? 1.001 : 0.999)) } : {}), reduceOnly, guards: g }) };
       }
       if (kind === 'price') {
         const to = r1(x.mark * (1 + (random() - 0.5) * 0.03));
@@ -158,7 +158,7 @@ async function run(name: Name, seed: number, nature: Nature, steps: number): Pro
       }
       if (kind === 'scale') {
         const buy = random() < 0.5;
-        const kids = Array.from({ length: 1 + Math.floor(random() * 12) }, (_, i) => ({ id: c.childId('BTC'), coin: 'BTC', buy, size: 0.002, price: away(!buy), tif: i % 3 ? 'Gtc' : 'Alo', reduceOnly: false }));
+        const kids = Array.from({ length: 1 + Math.floor(random() * 12) }, (_, i) => ({ id: c.childId(coin), coin, buy, size: 0.002, price: away(!buy), tif: i % 3 ? 'Gtc' : 'Alo', reduceOnly: false }));
         const off = random() < 0.6;
         return { what: `scale ${buy ? 'buy' : 'sell'} ${kids.length}${off ? ', some off again' : ''}`, no: c.childPlace(kids, 'Scale').then((no: string | null) => no ?? (off ? c.childCancel(kids.slice(1), 'Scale') : null)) };
       }
@@ -256,7 +256,7 @@ for (const name of NAMES) {
     if (arg('kind') && !what.includes(arg('kind')!)) continue;
     test(`${name} stress, ${what}: what tradoor shows is what the exchange holds, nothing lost unsaid`, async () => {
       const all: string[] = [];
-      for (const hedge of [false, true]) for (let i = 0; i < RUNS; i++) all.push(...(await run(name, (FROM + i) * 7919 + (hedge ? 1 : 0), { ...CALM, ...OWN[name], ...nature, hedge, tidy: (FROM + i) % 2 === 1, stays: !!OWN[name].stays && (FROM + i) % 3 === 1 }, STEPS)));
+      for (const hedge of [false, true]) for (let i = 0; i < RUNS; i++) all.push(...(await run(name, (FROM + i) * 7919 + (hedge ? 1 : 0), { ...CALM, ...OWN[name], ...nature, hedge, tidy: (FROM + i) % 2 === 1, stays: !!OWN[name].stays && (FROM + i) % 3 === 1, usdc: IN_USDC.includes(name) && (FROM + i) % 3 === 0 }, STEPS)));
       if (all.length) throw new Error(`${all.length} problems:\n${all.slice(0, Number(arg('show') ?? 12)).join('\n')}`);
     });
   }

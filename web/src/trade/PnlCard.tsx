@@ -9,7 +9,7 @@ import { readJson, writePref } from '../lib/prefs';
 import { savePicture } from '../lib/save-picture';
 import { toast } from '../lib/toasts';
 import { price } from './format';
-import { VENUE_NAME, type Venue } from './protocol';
+import { isUsdc, VENUE_NAME, type Venue } from './protocol';
 import type { ExchangeMark } from '../lib/exchange-marks';
 import { tl } from '../lib/i18n';
 
@@ -118,12 +118,13 @@ function draw(c: HTMLCanvasElement, p: Shot, showMoney: boolean, showPrices: boo
   // The coin, the side, the leverage.
   ctx.fillStyle = text;
   ctx.font = `700 64px ${font}`;
-  ctx.fillText(`${p.coin}-PERP`, 64, 230);
+  const name = isUsdc(p.coin) ? p.coin : `${p.coin}-PERP`;
+  ctx.fillText(name, 64, 230);
   const side = long ? 'LONG' : 'SHORT';
   ctx.font = `700 26px ${font}`;
   const sw = ctx.measureText(side).width + 36;
   ctx.font = `700 64px ${font}`;
-  const x0 = 64 + ctx.measureText(`${p.coin}-PERP`).width + 28;
+  const x0 = 64 + ctx.measureText(name).width + 28;
   ctx.fillStyle = long ? bull : bear;
   ctx.fillRect(x0, 186, sw, 48);
   ctx.fillStyle = '#070907';
