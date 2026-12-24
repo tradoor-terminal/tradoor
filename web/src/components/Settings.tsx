@@ -864,7 +864,7 @@ const splitParts = (raw: string) => raw.split(',').filter(Boolean);
 
 /** A number kept in the theme, empty for the engine's own. */
 /** A number of the charts' look, the app's own while it is the `fallback` or, where that depends on the chart (none given), left empty. */
-function NumberRow(props: { label: string; tip: string; name: string; fallback?: number; min: number; max: number; unit: string }) {
+function NumberRow(props: { label: string; tip: string; name: string; fallback?: number; min: number; max: number; step?: number; unit: string }) {
   return (
     <Row label={props.label} tip={props.tip}>
       <div class="set-inline set-field">
@@ -872,7 +872,7 @@ function NumberRow(props: { label: string; tip: string; name: string; fallback?:
           <span>
             <input
               type="number"
-              step="any"
+              step={props.step ?? 'any'}
               min={props.min}
               max={props.max}
               placeholder={props.fallback === undefined ? tl('Auto') : undefined}
@@ -902,7 +902,7 @@ function ChartCard() {
         <NumberRow label="Top margin" tip="Empty room above the highest bar on screen" name="marginTop" fallback={20} min={0} max={45} unit="%" />
         <NumberRow label="Bottom margin" tip="Empty room under the lowest bar on screen" name="marginBottom" fallback={10} min={0} max={45} unit="%" />
         <NumberRow label="Right margin" tip="Empty bars right of the last one, where the chart opens or resets" name="rightBars" fallback={2} min={0} max={200} unit="bars" />
-        <NumberRow label="Minimum bar spacing" tip={SPACING.tip} name="minSpacing" min={SPACING.least} max={SPACING.most} unit="px" />
+        <NumberRow label="Minimum bar spacing" tip={SPACING.tip} name="minSpacing" min={SPACING.least} max={SPACING.most} step={SPACING.step} unit="px" />
         <Row label="Pane separators" tip="The line between the price pane and each pane under it">
           <div class="set-inline">
             <label class="set-check">

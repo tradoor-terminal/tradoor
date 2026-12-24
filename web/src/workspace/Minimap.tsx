@@ -679,7 +679,7 @@ export function Minimap(props: { /** The one chart it is of; without, the chart 
               <span>
                 <input
                   type="number"
-                  step="any"
+                  step={SPACING.step}
                   min={SPACING.least}
                   max={SPACING.most}
                   placeholder={tl('Auto')}

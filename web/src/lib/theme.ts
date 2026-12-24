@@ -81,12 +81,14 @@ export const SPACING = {
   name: 'minSpacing',
   least: 0.02,
   most: 50,
+  /** What an arrow of its field adds: a whole pixel would pass both ends. */
+  step: 0.01,
   tip: 'How far the charts zoom out: the least room a bar takes, in pixels. 0.05 shows ten times as many bars as 0.5, and has more to draw. Left empty: 0.5, and at most 1,500 bars at once on 15m and shorter',
 };
-/** What was typed, as the theme keeps it; null where it is no number from `least` to `most`. */
+/** What was typed, as the theme keeps it, past either end the nearest there is; null where it is no number. */
 export function numberIn(typed: string, least: number, most: number): string | null {
   const v = typed.trim() === '' ? Number.NaN : Number(typed);
-  return v >= least && v <= most ? String(v) : null;
+  return Number.isFinite(v) ? String(Math.min(most, Math.max(least, v))) : null;
 }
 
 export const FONT_PX = { name: 'fontPx', value: '11' };
