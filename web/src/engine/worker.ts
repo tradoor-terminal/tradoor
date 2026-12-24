@@ -8,6 +8,7 @@ import wasmUrl from '../wasm/pkg/tradoor_wasm_bg.wasm?url';
 import secondsUrl from './seconds.ts?worker&url';
 import keptUrl from './kept.ts?worker&url';
 import ratioUrl from './ratio.ts?worker&url';
+import treeUrl from './start-tree.ts?worker&url';
 import { decimalsOf, MAX_PRICE_DECIMALS } from '../lib/format';
 import { demoHit } from '../lib/demo';
 import { same } from '../lib/same';
@@ -20,7 +21,7 @@ import type { RatioSeries } from './ratio';
 import type { TradeSeries } from './seconds';
 import { lacksUtcOf, marketInterval } from './intervals';
 import { nativeOf } from '../lib/native';
-import type { CallName, Calls, ChartEvent, ChartStatus, DailyBars, FormulaRun, FromWorker, IndicatorValues, PointerKind, StrategyDrawing, StudyDefinition, ToWorker } from './protocol';
+import type { CallName, Calls, ChartEvent, ChartStatus, DailyBars, FormulaRun, FromWorker, IndicatorValues, Legend, PointerKind, StrategyDrawing, StudyDefinition, ToWorker } from './protocol';
 import type { ViewKind } from '../lib/chart-view';
 import { followLiquidations } from '../lib/liquidation-feed';
 import { serverTicker } from '../lib/liquidation-venues';
@@ -135,7 +136,7 @@ interface ProfileSpec {
   from: string;
 }
 
-const scope = self as unknown as { postMessage(msg: FromWorker, transfer?: Transferable[]): void; onmessage: ((e: MessageEvent<ToWorker>) => void) | null; tradoorMini?: typeof import('./mini').mini };
+const scope = self as unknown as { postMessage(msg: FromWorker, transfer?: Transferable[]): void; onmessage: ((e: MessageEvent<ToWorker>) => void) | null; tradoorMini?: typeof import('./mini').mini; tradoorTree?: typeof import('./start-tree').stamp };
 const post = (msg: FromWorker): void => scope.postMessage(msg);
 /**
  * When a load that failed is tried again by itself: a throttled exchange once
@@ -309,7 +310,7 @@ class Slot {
   gen = 0;
   private cleanup: (() => void)[] = [];
   private status: ChartStatus = { loading: false, error: null, bars: 0, source: null, live: 'off', relayed: false, exhausted: false };
-  private legendSent: unknown = null;
+  private legendSent: Legend | null = null;
   private cursor = '';
   /** The time at its right edge when last seen or given, so only a scroll of its own goes to the others. */
   edge: number | undefined;
@@ -1528,6 +1529,22 @@ class Slot {
     else await this.readOlder(series!, () => series!.older());
   }
 
+  /** The tree before the first bar there is (start-tree.ts), where it is in view: its file is fetched with the first chart scrolled back that far. */
+  tree(ctx = this.textCanvas.getContext('2d'), px = this.shown.dpr): void {
+    const { legendSent: legend } = this;
+    const series = this.far ?? this.series;
+    const first = (this.engine.visible_from() + 0.5) * -this.engine.bar_spacing();
+    if (!(first > 100) || !ctx || !legend?.mark || !series?.exhausted) return;
+    // Older bars held, by the series or a replay, are only not in the engine yet.
+    if (!(series.cols.time[0]! >= this.closed.time[0]!) || (this.replayAt !== null && this.replayEnd() > this.window)) return;
+    if (scope.tradoorTree) scope.tradoorTree(ctx, px, first, this.fp[0]! > this.engine.bar_time_at(1e9)!, legend, theme);
+    else
+      treeIn ??= import(/* @vite-ignore */ treeUrl).then(
+        () => slots.forEach((s) => s.hidden || s.tree()),
+        () => {},
+      );
+  }
+
   /** The forming bar as trades last moved it, into the engine: before a picture, and from frames no oftener than LIVE_MS. */
   flushLive(): void {
     if (!this.liveDue) return;
@@ -1550,6 +1567,7 @@ class Slot {
         this.legendSent = legend;
         post({ t: 'legend', id: this.id, value: legend });
       }
+      this.tree();
       const e = this.engine;
       this.heat?.postMessage([e.visible_from(), e.right_room(), e.bar_time_at(0) ?? NaN, e.bar_time_at(1e9) ?? NaN, e.price_at(0), e.price_at(500), e.price_at(1000), legend.axisX, legend.panes[legend.panes.findIndex((p: { group: string }) => p.group === 'price') + 1]?.top]);
       scope.tradoorMini?.tell(this);
@@ -1704,6 +1722,7 @@ async function captureCall({ id, wide }: Calls['capture']['args']): Promise<Call
   const labels = new OffscreenCanvas(w, h);
   slot.flushLive();
   slot.engine.draw_into(shapes, labels, scale, Date.now());
+  slot.tree(labels.getContext('2d'), dpr * scale);
   const out = new OffscreenCanvas(w, h);
   const ctx = out.getContext('2d');
   if (!ctx) throw new Error('this browser will not draw the picture');
@@ -1758,6 +1777,8 @@ function tick(): void {
 
 /** The minimap's side of the engine, a file of its own fetched with the first one shown, from where the page says: once, for two reads of it may end in either order and its messages with them. */
 let miniIn: Promise<unknown> | undefined;
+/** The start tree's file, asked for once: a chart does without it where it will not load. */
+let treeIn: Promise<unknown> | undefined;
 
 /** What the layout keeps in step across its charts, as the page's switches say. */
 let syncCrosshair = false;
