@@ -104,6 +104,11 @@ Deno.test('the style tab lists what a study draws, and what only carries values 
   assertEquals(studyPlots('keylevels', [{ id: 'keylevels:wo', label: 'WO', color: '#fffcbc', width: 0 }]).map((p) => [p.key, p.label, p.width]), [['wo', 'Weekly open', 1]], 'levels draw as segments');
   assertEquals(studyPlots('macd:12:26:9', [{ id: 'macd:12:26:9:histogram', label: 'Histogram', color: '#000', width: 1 }, { id: 'macd:12:26:9:macd', label: 'MACD', color: '#000', width: 1 }]).map((p) => p.key), ['histogram', 'histogramDown', 'macd']);
   assertEquals(studyPlots('rsi:14', [{ id: 'rsi:14:rsi', label: 'RSI 14', color: '#000', width: 1 }]).at(-1)?.owner, 'pct', 'the guides are the pane’s');
+  assertEquals(studyPlots('sessionprofile', []).map((p) => [p.key, p.label, p.color]), [['volume', 'Total volume', '#7fb2ff99']]);
+});
+
+Deno.test('the session profile offers Daily UTC', () => {
+  assertEquals(paramUi('sessionprofile', param('session', 0, 0, 4)).options, ['New York', 'London', 'Asia', 'Custom', 'Daily (UTC)']);
 });
 
 Deno.test('saved inputs are started with where the study still takes them', () => {

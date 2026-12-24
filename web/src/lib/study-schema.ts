@@ -35,6 +35,7 @@ const STUDIES: Record<string, Described> = {
   atr: { name: 'Average True Range', category: 'Volatility', keywords: 'stop distance', about: 'Average range of a bar, in the instrument’s own price units. A stop distance, not a direction.' },
   keylevels: { name: 'Historical Key Levels', category: 'Levels and structure', keywords: 'weekly monthly yearly open monday high low', about: 'Weekly, monthly and yearly opens plus Monday’s high and low: the prices the week is measured against.' },
   vpvr: { name: 'Volume Profile, Visible Range', category: 'Levels and structure', keywords: 'vp vrvp vpvr poc value area vah val', about: 'Volume by price over the bars on screen, split by whether each bar closed up or down, with its point of control and value area. It redraws as you scroll. Each bar’s volume is spread evenly over its range, so the levels are zones.' },
+  sessionprofile: { name: 'Session Volume + Delta Profile', category: 'Flow and positioning', keywords: 'volume delta profile session new york london asia poc vah val', about: 'Recorded volume and signed taker delta by price, anchored at the session open. New York follows daylight saving time; recorded coverage is shown on the profile.' },
   swingmap: { name: 'Range Swing Structure Map', category: 'Levels and structure', keywords: 'pivot zigzag hh hl lh ll market structure', about: 'Zigzag of confirmed pivots tagged HH/HL/LH/LL, with each leg’s move and duration, and the averages across the window.' },
   flow: { name: 'Net Taker Flow Marks', category: 'Flow and positioning', keywords: 'delta orderflow buyers sellers', about: 'Minutes whose net taker flow ran hard one way, marked where they traded, the dot larger the harder it ran. What counts as hard is the size set per market in the Flow panel, and the server keeps two days of them.' },
   volumedelta: { name: 'Volume Delta', category: 'Flow and positioning', keywords: 'cvd cumulative taker buyers sellers orderflow', about: 'What market buyers took less what market sellers did, in coins, bar by bar or added up. Exact where the exchange reports its buyers, as Binance does. Any other bar is estimated from where it closed in its range, and the legend says how many are.' },
@@ -277,6 +278,13 @@ const PARAMS: Record<string, Record<string, ParamUi>> = {
     lev: { label: 'Leverage', options: ['All (5–100×)', '5–10×', '20–25×', '50–100×'], hint: 'The part of the assumed leverage mix to draw' },
   },
   vpvr: { rows: { label: 'Rows' }, va: { label: 'Value area, %' }, width: { label: 'Width, % of pane' }, side: { label: 'Side', options: ['Right', 'Left'] } },
+  sessionprofile: {
+    session: { label: 'Session', options: ['New York', 'London', 'Asia', 'Custom', 'Daily (UTC)'] },
+    range: { label: 'Profiles', options: ['Latest session', 'Recent sessions'] },
+    ticks: { label: 'Ticks per row', hint: '0 chooses a row size from the session range' },
+    va: { label: 'Value area, %' },
+    width: { label: 'Width, % of session' },
+  },
   volumedelta: { view: { label: 'View', options: ['Each bar', 'Cumulative'] } },
   cvd: {
     reset: { label: 'Reset', options: ['None', 'Session', 'Week', 'Month', 'Year', 'Quarter'], order: [0, 1, 2, 3, 5, 4], hint: 'Where the sum starts again from zero, as the VWAP’s anchor does. A session is a UTC day' },
@@ -366,7 +374,7 @@ export function toHex(css: string): string {
 }
 
 /** The ones with no value on the axis to show or hide: drawn as tags, segments, boxes or marks. */
-const NO_SCALE_LABELS = new Set(['vwaplevels', 'keylevels', 'vpvr', 'liqmap', 'sessions', 'moon', 'flow']);
+const NO_SCALE_LABELS = new Set(['vwaplevels', 'keylevels', 'vpvr', 'sessionprofile', 'liqmap', 'sessions', 'moon', 'flow']);
 
 /** Its Style rows and, where it has values on the axis, one to keep them off it. */
 export const withScaleRow = (id: string, plots: StylePlot[]): StylePlot[] => (NO_SCALE_LABELS.has(id.split(':')[0]!) ? plots : [...plots, { key: 'scale', label: 'Labels on price scale', onlyToggle: true }]);
@@ -396,6 +404,7 @@ export function studyPlots(id: string, lines: readonly StudyLine[]): StylePlot[]
   if (kind === 'sessions') out.push({ key: 'asia', label: 'Asia', color: '#e3cd2a', noWidth: true }, { key: 'london', label: 'London', color: '#c8202e', noWidth: true }, { key: 'ny', label: 'New York', color: '#2f5bd8', noWidth: true });
   if (kind === 'moon') out.push({ key: 'full', label: 'Full moon', color: '#f5efc8', noWidth: true }, { key: 'new', label: 'New moon', color: '#9aa0a6', noWidth: true });
   if (kind === 'vpvr') out.push({ key: 'up', label: 'Bars that closed up', theme: 'bull', noWidth: true }, { key: 'down', label: 'Bars that closed down', theme: 'bear', noWidth: true }, { key: 'poc', label: 'Point of control', theme: 'tpoPoc', width: 1, noPattern: true }, { key: 'va', label: 'Value area edges', theme: 'text', width: 1, noPattern: true });
+  if (kind === 'sessionprofile') out.push({ key: 'volume', label: 'Total volume', color: '#7fb2ff99', noToggle: true, noWidth: true });
   if (kind === 'liqmap') out.push({ key: 'long', label: 'Longs liquidated', theme: 'bear', noWidth: true }, { key: 'short', label: 'Shorts liquidated', theme: 'bull', noWidth: true });
   if (kind === 'swingmap') out.push({ key: 'labels', label: 'Swing labels', onlyToggle: true }, { key: 'stats', label: 'Averages in the legend', onlyToggle: true });
   if (kind === 'flow') out.push({ key: 'bought', label: 'Bought', theme: 'bull', noWidth: true }, { key: 'sold', label: 'Sold', theme: 'bear', noWidth: true });

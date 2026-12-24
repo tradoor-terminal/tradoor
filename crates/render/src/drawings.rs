@@ -3,6 +3,7 @@
 use tradoor_core::num::Within;
 use tradoor_core::format::fixed;
 use tradoor_core::format::{format_billions, format_compact, format_price};
+use tradoor_core::indicators::profile::ProfileCoverage;
 use tradoor_core::studies::Group;
 use tradoor_core::ChartTimeframe;
 
@@ -459,13 +460,14 @@ impl LineSpec {
 }
 
 /// What a profile's rows show: buying and selling side by side, the two
-/// together, or the one less the other.
+/// together, one less the other, or signed delta left + total volume right.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ProfileVolume {
     #[default]
     UpDown,
     Total,
     Delta,
+    VolumeDelta,
 }
 
 /// A volume profile's inputs and look.
@@ -711,6 +713,7 @@ impl DrawingStyle {
                 self.profile.volume = match value {
                     "total" => ProfileVolume::Total,
                     "delta" => ProfileVolume::Delta,
+                    "vd" => ProfileVolume::VolumeDelta,
                     _ => ProfileVolume::UpDown,
                 }
             }
@@ -850,7 +853,7 @@ pub struct Placed<'a> {
 }
 
 /// A volume profile's rows and levels, on screen.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Profile {
     /// Each row from the low up: its top and bottom on screen, then its buying and selling.
     pub rows: Vec<(f32, f32, f64, f64)>,
@@ -860,19 +863,46 @@ pub struct Profile {
     /// The box's left and right edges.
     pub x0: f32,
     pub x1: f32,
+    /// The box's vertical span on screen (even when rows are empty while loading/no data).
+    pub box_top: f32,
+    pub box_bottom: f32,
     /// The POC, the value area's high and its low as they stood at each bar: x, then the three on screen.
     pub developing: Vec<(f32, f32, f32, f32)>,
     /// The prices of the POC, the VAH and the VAL.
     pub levels: [f64; 3],
+    pub coverage: ProfileCoverage,
+    pub show_delta: bool,
+    pub low_price: f64,
+    pub step: f64,
+}
+
+impl Default for Profile {
+    fn default() -> Self {
+        Self {
+            rows: Vec::new(),
+            poc: 0,
+            va: (0, 0),
+            x0: 0.0,
+            x1: 0.0,
+            box_top: 0.0,
+            box_bottom: 0.0,
+            developing: Vec::new(),
+            levels: [0.0; 3],
+            coverage: ProfileCoverage::RecordedTrades,
+            show_delta: true,
+            low_price: 0.0,
+            step: 0.0,
+        }
+    }
 }
 
 impl Profile {
     pub fn top(&self) -> f32 {
-        self.rows.last().map_or(0.0, |r| r.0)
+        self.rows.last().map_or(self.box_top, |r| r.0.min(r.1))
     }
 
     pub fn bottom(&self) -> f32 {
-        self.rows.first().map_or(0.0, |r| r.1)
+        self.rows.first().map_or(self.box_bottom, |r| r.0.max(r.1))
     }
 
     /// The middle of a row on screen.
@@ -963,6 +993,13 @@ pub fn handles(d: &Placed<'_>) -> Vec<(f32, f32)> {
             let (mx, my) = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
             vec![a, b, (a.0, b.1), (b.0, a.1), (a.0, my), (b.0, my), (mx, a.1), (mx, b.1)]
         }
+        DrawingKind::VolumeProfile if d.shape.style.profile.volume == ProfileVolume::VolumeDelta => match &d.profile {
+            Some(pr) => {
+                let my = (pr.top() + pr.bottom()) / 2.0;
+                vec![(pr.x0, my), (pr.x1, my)]
+            }
+            None => d.points.clone(),
+        },
         _ => d.points.clone(),
     }
 }
@@ -1408,6 +1445,141 @@ pub fn profile_tags(d: &Placed<'_>, theme: &Theme) -> Vec<(f64, Color)> {
     profile_lines(d, pr, color).into_iter().filter(|l| l.0.on).map(|(spec, price, _, c)| (price, spec.color.unwrap_or(c))).collect()
 }
 
+pub(crate) fn coverage_label(coverage: ProfileCoverage) -> &'static str {
+    match coverage {
+        ProfileCoverage::Loading => "Loading…",
+        ProfileCoverage::RecordedTrades => "Recorded trades",
+        ProfileCoverage::PartialHistory => "Partial history",
+        ProfileCoverage::EstimatedVolume => "Estimated volume",
+        ProfileCoverage::NoData => "No profile data",
+    }
+}
+
+pub(crate) fn volume_delta_reach(span_px: f32, plot_w: f32, width_share: f32) -> (f32, f32) {
+    let right = (span_px.abs() * width_share).clamp(18.0, (plot_w * 0.45).max(18.0));
+    (right * 0.75, right)
+}
+
+pub(crate) struct VolumeDeltaPaint<'a> {
+    pub x0: f32,
+    pub x1: f32,
+    pub line_end: f32,
+    pub top: f32,
+    pub bottom: f32,
+    pub rows: &'a [(f32, f32, f64, f64)],
+    pub va: (usize, usize),
+    pub show_delta: bool,
+    pub coverage: ProfileCoverage,
+    pub bars: bool,
+    pub width_share: f32,
+    pub values: bool,
+    pub values_color: Option<Color>,
+    pub box_color: Color,
+    pub border_color: Option<Color>,
+    pub dashed_border: bool,
+    pub vol_color: Color,
+    pub va_vol_color: Color,
+    pub delta_up: Color,
+    pub delta_down: Color,
+    pub va_delta_up: Color,
+    pub va_delta_down: Color,
+    pub lines: [(LineSpec, f32, Color); 3],
+    pub header: Option<&'a str>,
+}
+
+/// Paints a combined Volume + Delta profile anchored on `x0`:
+/// signed delta extends left and total volume extends right, with independent width scales.
+pub(crate) fn paint_volume_delta_profile(frame: &mut Frame, plot: Rect, theme: &Theme, font: f32, p: &VolumeDeltaPaint<'_>) {
+    let (x0, x1) = (p.x0.min(p.x1), p.x0.max(p.x1));
+    let (top, bottom) = (p.top.min(p.bottom), p.top.max(p.bottom));
+    let box_h = (bottom - top).max(16.0);
+    let box_w = (x1 - x0).max(1.0);
+    if p.box_color.a > 0 {
+        frame.rect(x0, top, box_w, box_h, p.box_color);
+    }
+    if let Some(bc) = p.border_color {
+        let dash = if p.dashed_border { Dash::Dotted } else { Dash::Solid };
+        for (a, b) in [((x0, top), (x1, top)), ((x1, top), (x1, bottom)), ((x1, bottom), (x0, bottom)), ((x0, bottom), (x0, top))] {
+            stroke(frame, a, b, 1.0, bc, dash);
+        }
+    }
+    // Single baseline at the start of the selected window.
+    frame.vline(x0, top, top + box_h, 1.0, theme.text.with_alpha(96));
+
+    let size = font.min(11.0);
+    if p.bars && !p.rows.is_empty() && !matches!(p.coverage, ProfileCoverage::Loading | ProfileCoverage::NoData) {
+        let (left_reach, right_reach) = volume_delta_reach(x1 - x0, plot.w, p.width_share);
+        let max_vol = p.rows.iter().map(|r| r.2 + r.3).fold(0.0, f64::max);
+        let max_abs_delta = if p.show_delta {
+            p.rows.iter().map(|r| (r.2 - r.3).abs()).fold(0.0, f64::max)
+        } else {
+            0.0
+        };
+        for (i, &(yt, yb, buy, sell)) in p.rows.iter().enumerate() {
+            let (rt, rb) = (yt.min(yb), yt.max(yb));
+            let h = (rb - rt - if rb - rt > 3.0 { 1.0 } else { 0.0 }).max(1.0);
+            let in_va = i >= p.va.0 && i <= p.va.1;
+            let total = buy + sell;
+            let w_vol = if max_vol > 0.0 && total > 0.0 { (total / max_vol) as f32 * right_reach } else { 0.0 };
+            if w_vol > 0.0 {
+                let vc = if in_va { p.va_vol_color } else { p.vol_color };
+                frame.rect(x0, rt, w_vol, h, vc);
+            }
+            let delta = buy - sell;
+            let w_delta = if p.show_delta && max_abs_delta > 0.0 && delta != 0.0 {
+                (delta.abs() / max_abs_delta) as f32 * left_reach
+            } else {
+                0.0
+            };
+            if w_delta > 0.0 {
+                let dc = if delta > 0.0 {
+                    if in_va { p.va_delta_up } else { p.delta_up }
+                } else if in_va {
+                    p.va_delta_down
+                } else {
+                    p.delta_down
+                };
+                frame.rect(x0 - w_delta, rt, w_delta, h, dc);
+            }
+            if p.values && rb - rt >= size {
+                let tone = p.values_color.unwrap_or(theme.text);
+                if total > 0.0 {
+                    frame.text(x0 + w_vol + 3.0, (rt + rb) / 2.0, format_compact(total), tone, Align::Left, Baseline::Middle, size, None, Some(plot));
+                }
+                if p.show_delta && delta != 0.0 {
+                    let sign = if delta > 0.0 { "+" } else { "-" };
+                    let dt = format!("{sign}{}", format_compact(delta.abs()));
+                    let dc = if delta > 0.0 { theme.study_up } else { theme.study_down };
+                    frame.text(x0 - w_delta - 3.0, (rt + rb) / 2.0, dt, dc, Align::Right, Baseline::Middle, size, None, Some(plot));
+                }
+            }
+        }
+    }
+
+    if !p.rows.is_empty() && !matches!(p.coverage, ProfileCoverage::Loading | ProfileCoverage::NoData) {
+        for (spec, y, fallback) in p.lines {
+            if spec.on {
+                stroke(frame, (x0, y), (p.line_end, y), spec.width, spec.color.unwrap_or(fallback), spec.dash);
+            }
+        }
+    }
+
+    let status = coverage_label(p.coverage);
+    let label = match p.header {
+        Some(h) if !h.is_empty() => format!("{h} · {status}"),
+        _ => status.to_string(),
+    };
+    let tag_y = if top >= plot.y + size + 6.0 { top - 3.0 } else { top + 3.0 };
+    let base = if top >= plot.y + size + 6.0 { Baseline::Bottom } else { Baseline::Top };
+    let tag_color = match p.coverage {
+        ProfileCoverage::RecordedTrades => theme.text.with_alpha(175),
+        ProfileCoverage::Loading => theme.text.with_alpha(150),
+        ProfileCoverage::PartialHistory | ProfileCoverage::EstimatedVolume => theme.text.with_alpha(200),
+        ProfileCoverage::NoData => theme.study_down.with_alpha(210),
+    };
+    frame.text(x0 + 4.0, tag_y, label, tag_color, Align::Left, base, size.min(10.0), Some(theme.background.with_alpha(190)), Some(plot));
+}
+
 /// A volume profile: its box, its rows from the box's left or right edge
 /// (buying and selling side by side, together, or one less the other), the
 /// value area's rows the stronger, then its lines.
@@ -1416,6 +1588,51 @@ fn paint_profile(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme, c
     let p = &d.shape.style.profile;
     let (x0, x1, top, bottom) = (pr.x0, pr.x1, pr.top(), pr.bottom());
     let box_color = p.box_color.unwrap_or(color.with_alpha(14));
+    if p.volume == ProfileVolume::VolumeDelta {
+        let end = if d.shape.kind == DrawingKind::AnchoredProfile || d.shape.style.extend_right.unwrap_or(false) {
+            plot.right()
+        } else {
+            x1
+        };
+        let border = if d.selected || d.hovered || d.draft {
+            Some(color.with_alpha(180))
+        } else {
+            Some(color.with_alpha(72))
+        };
+        let lines = profile_lines(d, pr, color);
+        let paint = VolumeDeltaPaint {
+            x0,
+            x1,
+            line_end: end,
+            top,
+            bottom,
+            rows: &pr.rows,
+            va: pr.va,
+            show_delta: pr.show_delta,
+            coverage: pr.coverage,
+            bars: p.bars,
+            width_share: p.width,
+            values: p.values,
+            values_color: p.values_color,
+            box_color,
+            border_color: border,
+            dashed_border: d.selected || d.hovered || d.draft,
+            vol_color: theme.text.with_alpha(64),
+            va_vol_color: theme.text.with_alpha(132),
+            delta_up: p.up.unwrap_or(theme.study_up.with_alpha(110)),
+            delta_down: p.down.unwrap_or(theme.study_down.with_alpha(110)),
+            va_delta_up: p.va_up.unwrap_or(theme.study_up.with_alpha(205)),
+            va_delta_down: p.va_down.unwrap_or(theme.study_down.with_alpha(205)),
+            lines: [
+                (lines[0].0, lines[0].2, lines[0].3),
+                (lines[1].0, lines[1].2, lines[1].3),
+                (lines[2].0, lines[2].2, lines[2].3),
+            ],
+            header: None,
+        };
+        paint_volume_delta_profile(frame, plot, theme, font, &paint);
+        return;
+    }
     if box_color.a > 0 {
         frame.rect(x0, top, x1 - x0, bottom - top, box_color);
     }
@@ -1445,6 +1662,7 @@ fn paint_profile(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme, c
                 ProfileVolume::UpDown => ([(len(buy), cu), (len(sell), cd)], buy + sell),
                 ProfileVolume::Total => ([(len(buy + sell), cu), (0.0, cd)], buy + sell),
                 ProfileVolume::Delta => ([(len((buy - sell).abs()), if buy >= sell { cu } else { cd }), (0.0, cd)], buy - sell),
+                ProfileVolume::VolumeDelta => ([(0.0, cu), (0.0, cd)], buy + sell),
             };
             let mut at = 0.0;
             for (w, c) in parts.into_iter().filter(|(w, _)| *w > 0.0) {

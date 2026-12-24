@@ -403,6 +403,10 @@ impl ChartEngine {
         self.chart.set_replay(on);
     }
 
+    pub fn set_replay_at(&mut self, at: f64) {
+        self.chart.set_replay_at(at.is_finite().then_some(at as i64));
+    }
+
     pub fn bar_time_at(&self, x: f32) -> Option<f64> {
         self.chart.bar_time_at(self.chart.chart_x(x)).map(|t| t as f64)
     }
@@ -614,6 +618,21 @@ impl ChartEngine {
             }
             None => set(&o, "footprint", JsValue::NULL),
         }
+        match l.profile_cell {
+            Some(cell) => {
+                let c = obj();
+                set(&c, "priceLow", cell.price_low);
+                set(&c, "priceHigh", cell.price_high);
+                set(&c, "buy", cell.buy);
+                set(&c, "sell", cell.sell);
+                set(&c, "showDelta", cell.show_delta);
+                set(&c, "coverage", cell.coverage);
+                set(&c, "x", f64::from(cell.x));
+                set(&c, "y", f64::from(cell.y));
+                set(&o, "profileCell", c);
+            }
+            None => set(&o, "profileCell", JsValue::NULL),
+        }
         match l.tpo {
             Some(h) => {
                 let t = obj();
@@ -691,6 +710,38 @@ impl ChartEngine {
             }
         }
         self.chart.set_footprint(bars, grid, fitted);
+    }
+
+    /// Raw one-minute footprint: `[at, count, price, buy, sell, …]` per minute.
+    pub fn set_profile_minutes(&mut self, flat: &[f64], grid: f64, replace: bool) {
+        let mut minutes = Vec::new();
+        let mut i = 0usize;
+        while i + 1 < flat.len() {
+            let at = flat[i] as i64;
+            let count = flat[i + 1].max(0.0) as usize;
+            i += 2;
+            let end = (i + count * 3).min(flat.len());
+            let levels = flat[i..end].chunks_exact(3)
+                .filter(|c| c[0].is_finite() && c[1].is_finite() && c[2].is_finite())
+                .map(|c| (c[0], c[1], c[2])).collect();
+            i = end;
+            minutes.push(tradoor_core::indicators::profile::MinuteFootprint { at, levels });
+        }
+        self.chart.set_profile_minutes(minutes, grid, replace);
+    }
+
+    /// Spans currently loading as `[start, end, …]`.
+    pub fn set_profile_loading(&mut self, flat: &[f64]) {
+        self.chart.set_profile_loading(flat.chunks_exact(2).map(|v| (v[0] as i64, v[1] as i64)).collect());
+    }
+
+    pub fn clear_profile_data(&mut self) {
+        self.chart.clear_profile_data();
+    }
+
+    /// Needed raw minute windows, flattened as `[start, end, …]`.
+    pub fn needed_profile_windows(&self, now: f64) -> Vec<f64> {
+        self.chart.needed_profile_windows(now as i64).into_iter().flat_map(|(a, b)| [a as f64, b as f64]).collect()
     }
 
     pub fn set_footprint_shown(&mut self, shown: bool) {

@@ -13,7 +13,7 @@ use tradoor_core::num::Within;
 use tradoor_core::format::{format_price, format_turnover};
 use tradoor_core::indicators::profile::value_area;
 use tradoor_core::indicators::tpo::{tpo_session, TpoOptions, TpoSession};
-use tradoor_core::time::{civil, london, new_york, weekday, DAY, HOUR, MINUTE};
+use tradoor_core::time::{civil, session_windows, weekday, CustomSession, SessionPreset, DAY, HOUR};
 use tradoor_core::{Candle, ChartTimeframe};
 
 use crate::color::Color;
@@ -143,8 +143,8 @@ struct Window {
 
 /// Every session window from the one holding `from` to the one holding `to`.
 fn windows(period: Period, sessions: &[Session], from: i64, to: i64) -> Vec<Window> {
-    let mut out = Vec::new();
     if let Some(tf) = period.fixed() {
+        let mut out = Vec::new();
         let mut start = tf.align(from);
         while start <= to {
             let end = tf.end(start);
@@ -153,41 +153,31 @@ fn windows(period: Period, sessions: &[Session], from: i64, to: i64) -> Vec<Wind
         }
         return out;
     }
-    // A session can run past midnight, so the day before counts too.
-    let mut day = from.div_euclid(DAY) * DAY - DAY;
-    while day <= to {
-        let mut push = |a: i64, b: i64, name: &'static str, color: Option<Color>| {
-            if b > a {
-                out.push(Window { start: day + a * MINUTE, end: day + b * MINUTE, name, color });
-            }
-        };
-        let (lo, lc) = london(day);
-        let (no, nc) = new_york(day);
-        match period {
-            Period::Asia => push(0, 8 * 60, "Asia", Some(ASIA)),
-            Period::London => push(lo, lc, "London", Some(LONDON)),
-            Period::NewYork => push(no, nc, "New York", Some(NEW_YORK)),
-            Period::Intraday => {
-                push(0, lo, "Asia", Some(ASIA));
-                push(lo, no, "London", Some(LONDON));
-                push(no, 24 * 60, "New York", Some(NEW_YORK));
-            }
-            _ => {
-                for s in sessions {
-                    let end = if s.end <= s.start { s.end + 24 * 60 } else { s.end };
-                    push(s.start, end, "", Some(s.color));
-                }
-            }
-        }
-        day += DAY;
-    }
-    tradoor_core::sort::insertion_sort_by(&mut out, |a, b| a.start < b.start);
-    // Overlapping sessions: a bar goes to the one that opened first.
-    for i in 1..out.len() {
-        out[i].start = out[i].start.max(out[i - 1].end.min(out[i].end));
-    }
-    out.retain(|w| w.end > w.start);
-    out
+    let preset = match period {
+        Period::Asia => SessionPreset::Asia,
+        Period::London => SessionPreset::London,
+        Period::NewYork => SessionPreset::NewYork,
+        Period::Intraday => SessionPreset::Intraday,
+        _ => SessionPreset::Custom,
+    };
+    let custom: Vec<CustomSession> = sessions.iter().map(|s| CustomSession { start: s.start, end: s.end }).collect();
+    // Look back one day before `from` so a session crossing midnight is included cleanly.
+    // TPO needs each calendar day's full session shape even when the latest
+    // candle is early in that day; only existing candles contribute to it.
+    session_windows(preset, &custom, from - DAY, to + DAY - 1)
+        .into_iter()
+        .map(|w| {
+            let (name, color) = match preset {
+                SessionPreset::Custom => ("", sessions.get(w.slot).map(|s| s.color)),
+                _ => match w.slot {
+                    0 => ("Asia", Some(ASIA)),
+                    1 => ("London", Some(LONDON)),
+                    _ => ("New York", Some(NEW_YORK)),
+                },
+            };
+            Window { start: w.start, end: w.end, name, color }
+        })
+        .collect()
 }
 
 /// What was done to profiles by hand: which are drawn expanded, which were
@@ -2019,6 +2009,7 @@ mod tests {
 
     #[test]
     fn sessions_follow_london_and_new_york_summer_time() {
+        use tradoor_core::time::{london, new_york, MINUTE};
         // 2026-01-15, winter in both; 2026-07-15, summer in both; 2026-03-16,
         // between New York's change (8 March) and London's (29 March).
         let winter = utc(2026, 0, 15);

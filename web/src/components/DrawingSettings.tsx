@@ -551,6 +551,7 @@ function ProfileInputs(props: ReadFlags & { kind: string }) {
           <option value="updown">{tl('Buy/Sell')}</option>
           <option value="total">{tl('Total')}</option>
           <option value="delta">{tl('Delta')}</option>
+          <option value="vd">{tl('Volume + Delta')}</option>
         </select>
       </SettingRow>
       <p class="dnote">{tl('Buying and selling from the exchange’s taker flow; where it gives none, from where each bar closed in its range. Delta is the buying less the selling.')}</p>

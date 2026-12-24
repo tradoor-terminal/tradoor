@@ -32,6 +32,7 @@ import { LevelFeed } from './vwap-levels';
 import { describeFormula, formulaModule, formulaReady, runFormula, type FormulaBars } from './formula';
 import { labelOf, othersOf } from './formula-meta';
 import { OtherMarkets } from './others';
+import { profileRefreshSpans } from './profile-refresh';
 
 /** Closed bars a chart opens with: enough for EMA 200 to settle, with room to scroll. */
 const CHART_BARS = 1_500;
@@ -300,6 +301,10 @@ class Slot {
   footprint = false;
   /** A bar replay's cursor: bars opening from here on are hidden. Null when live. */
   replayAt: number | null = null;
+  private profileRefreshAt = 0;
+  private profileRequest = 0;
+  private profileWindowsKey = '';
+  private profileThrough = new Map<number, number>();
   /** The bars the engine holds, newest last, and what it holds at rest (see WINDOW_BARS). */
   window = Number.POSITIVE_INFINITY;
   private rest = Number.POSITIVE_INFINITY;
@@ -837,6 +842,11 @@ class Slot {
       this.stay = (timeframe !== this.timeframe && time[Math.round(time.length + this.engine.right_room()) + 1]) || 0;
     }
     this.detach();
+    this.engine.clear_profile_data();
+    this.profileRefreshAt = 0;
+    this.profileRequest += 1;
+    this.profileWindowsKey = '';
+    this.profileThrough.clear();
     const gen = this.gen;
     this.reached = 0;
     this.market = market;
@@ -899,6 +909,70 @@ class Slot {
     } catch (e) {
       if (gen === this.gen) this.fail(errorText(e), againAt(e));
     }
+  }
+
+  /** Fetch only the raw minutes required by this chart's visible profiles. */
+  async refreshProfileData(now = Date.now()): Promise<void> {
+    if (!this.market) return;
+    const windows = Array.from(this.engine.needed_profile_windows(now)).reduce<number[][]>((out, value, i, all) => {
+      if (i % 2 === 0 && all[i + 1] !== undefined) out.push([value, all[i + 1]!]);
+      return out;
+    }, []);
+    if (!windows.length) {
+      this.profileRequest += 1;
+      this.profileWindowsKey = '';
+      this.profileThrough.clear();
+      this.profileRefreshAt = 0;
+      this.engine.clear_profile_data();
+      return;
+    }
+    const key = windows.map(([start]) => start).join(',');
+    const full = key !== this.profileWindowsKey;
+    if (now - this.profileRefreshAt < (full ? 60_000 : 10_000)) return;
+    this.profileRefreshAt = now;
+    const request = ++this.profileRequest;
+    if (full) this.engine.set_profile_loading(Float64Array.from(windows.flat()));
+    try {
+      const typedWindows = windows as [number, number][];
+      const spans = profileRefreshSpans(typedWindows, now, full, this.profileThrough);
+      const answers = await Promise.all(spans.map(async ([from, to]) => {
+        const query = new URLSearchParams({ market: this.market, from: String(Math.round(from)), to: String(Math.round(to)) });
+        const response = await fetch(`/api/footprint?${query}`, { credentials: 'same-origin' });
+        if (!response.ok) throw new Error(`footprint request failed (${response.status})`);
+        return await response.json() as { tick: number; bars: { at: number; levels: [number, number, number][] }[] };
+      }));
+      if (request !== this.profileRequest) return;
+      const byAt = new Map<number, { at: number; levels: [number, number, number][] }>();
+      for (const answer of answers) for (const bar of answer.bars) byAt.set(bar.at, bar);
+      const bars = [...byAt.values()].sort((a, b) => a.at - b.at);
+      const flat: number[] = [];
+      for (const bar of bars) flat.push(bar.at, bar.levels.length, ...bar.levels.flat());
+      if (full) {
+        this.engine.set_profile_loading(new Float64Array());
+        this.profileWindowsKey = key;
+      }
+      this.engine.set_profile_minutes(Float64Array.from(flat), answers[0]?.tick ?? 0, full);
+      for (const [start, end] of typedWindows) {
+        const to = Math.min(end, now);
+        this.profileThrough.set(start, Math.max(this.profileThrough.get(start) ?? 0, to));
+      }
+    } catch {
+      if (request === this.profileRequest) {
+        if (full) {
+          this.engine.set_profile_loading(new Float64Array());
+          this.engine.set_profile_minutes(new Float64Array(), 0, true);
+          this.profileWindowsKey = '';
+          this.profileThrough.clear();
+        }
+      }
+    }
+  }
+
+  profilesChanged(): void {
+    this.profileRefreshAt = 0;
+    this.profileRequest += 1;
+    this.profileWindowsKey = '';
+    this.profileThrough.clear();
   }
 
   /**
@@ -1366,6 +1440,7 @@ class Slot {
     if (keepView && anchor !== null) this.engine.pin_view(this.newestAt(anchor));
     this.replayAt = at;
     this.engine.set_replay(at !== null);
+    this.engine.set_replay_at(at ?? Number.NaN);
     if (at === null) {
       this.engine.clear_live();
       this.liveBar = null;
@@ -1500,6 +1575,7 @@ class Slot {
   }
 
   frame(now: number): void {
+    void this.refreshProfileData(now);
     // Every trade drew the whole chart again to move the forming bar, some twenty times a second on BTC:
     // ten is as smooth to read and half the drawing, which a slow laptop with two charts feels.
     if (now - this.liveAt >= (this.footprint ? FOOTPRINT_LIVE_MS : LIVE_MS)) {
@@ -1859,6 +1935,7 @@ function handle(msg: ToWorker): void {
       break;
     case 'studies':
       slot.setStudies(msg.value);
+      slot.profilesChanged();
       break;
     case 'formulas':
       slot.setFormulas(msg.value);
@@ -1874,6 +1951,7 @@ function handle(msg: ToWorker): void {
       break;
     case 'hidden':
       slot.setHidden(msg.value);
+      slot.profilesChanged();
       slot.markMeta();
       break;
     case 'studyStyles':
@@ -1907,6 +1985,7 @@ function handle(msg: ToWorker): void {
       break;
     case 'drawings':
       slot.engine.set_drawings(msg.list);
+      slot.profilesChanged();
       break;
     case 'alerts':
       slot.engine.set_alerts(Float64Array.from(msg.list.flatMap((a) => [a.id, a.price, rgba(a.style?.color), DASHES[a.style?.dash ?? ''] ?? 0, a.style?.width ?? 0])));

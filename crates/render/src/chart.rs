@@ -6,10 +6,10 @@ use tradoor_core::chart::{engine_series_with, EngineSeries};
 use tradoor_core::indicators::Series;
 use tradoor_core::format::{format_billions, format_compact, format_countdown, format_price, format_turnover, price_precision};
 use tradoor_core::live::LiveBar;
-use tradoor_core::indicators::profile::value_area;
+use tradoor_core::indicators::profile::{build_volume_delta_profile, value_area, MinuteFootprint, ProfileCoverage, ProfileWindowInput, VolumeDeltaProfile};
 use tradoor_core::indicators::bar_delta;
 use tradoor_core::studies::{anchor_period, compute_study_with, idle_study, open_interest_live, parse_studies, ComputedStudy, Group, LineStyle, LineType, Pattern, StudyFill, StudyInputs, StudyKind, StudySpec, Tone, source_price, FROM_EDGE, RIGHT_EDGE};
-use tradoor_core::time::DAY;
+use tradoor_core::time::{session_windows, CustomSession, SessionPreset, SessionWindow, DAY, MINUTE};
 use tradoor_core::{Candle, ChartTimeframe, Interval};
 use tradoor_core::timeframe::Source;
 
@@ -48,7 +48,7 @@ const MARK: f32 = 34.0;
 /// own hourly and daily bars; volume delta waits for a bar's buyers, which only
 /// a closed one reports.
 fn reads_bars(kind: StudyKind) -> bool {
-    !matches!(kind, StudyKind::VwapLevels | StudyKind::VolumeDelta | StudyKind::VisibleProfile | StudyKind::LiqLevels | StudyKind::Flow | StudyKind::Formula)
+    !matches!(kind, StudyKind::VwapLevels | StudyKind::VolumeDelta | StudyKind::VisibleProfile | StudyKind::SessionProfile | StudyKind::LiqLevels | StudyKind::Flow | StudyKind::Formula)
 }
 
 /// The bars a study is worked out over: the closed ones and the forming one,
@@ -237,6 +237,8 @@ pub struct Legend {
     /// The footprint cell under the pointer, as the screen groups it, for the
     /// page to hang its reading on.
     pub footprint: Option<FootprintCell>,
+    /// A Volume + Delta profile row under the pointer (session or fixed range).
+    pub profile_cell: Option<ProfileCell>,
     /// The TPO profile under the pointer, for the page's menu on it.
     pub tpo: Option<tpo::Hover>,
     /// Where the page stands the owl over the chart, its top left, and the theme's inks.
@@ -256,6 +258,19 @@ pub struct FootprintCell {
     pub step: f64,
     pub buy: f64,
     pub sell: f64,
+    pub x: f32,
+    pub y: f32,
+}
+
+/// One Volume + Delta profile row under the pointer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ProfileCell {
+    pub price_low: f64,
+    pub price_high: f64,
+    pub buy: f64,
+    pub sell: f64,
+    pub show_delta: bool,
+    pub coverage: &'static str,
     pub x: f32,
     pub y: f32,
 }
@@ -296,6 +311,19 @@ struct VisibleProfile {
     poc: usize,
     /// The rows holding the value area, lowest and highest.
     area: (usize, usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ProfileCacheKey {
+    start: i64,
+    end: i64,
+    cutoff_bucket: i64,
+    by_ticks: bool,
+    rows: u32,
+    va_bps: u32,
+    source_grid_bits: u64,
+    tick_bits: u64,
+    data_gen: u64,
 }
 
 impl VisibleProfile {
@@ -583,6 +611,24 @@ pub struct Chart {
     footprint_fitted: bool,
     /// A bar replay is under way.
     replay: bool,
+    /// Replay cutoff timestamp in ms (`None` when live).
+    replay_at: Option<i64>,
+    /// 1-minute footprint data (native units) for Session and Fixed Range Volume + Delta profiles.
+    profile_minutes: Vec<MinuteFootprint>,
+    /// 1-minute candles (native units) for completeness checking and fallback.
+    profile_candles: Vec<Candle>,
+    /// Finest recorded footprint step (e.g. `0.1` for XAUUSDT), independent of visible footprint settings.
+    profile_grid: f64,
+    /// Spans `[start, end)` currently loading minute footprint data.
+    profile_loading: Vec<(i64, i64)>,
+    /// Incremented whenever profile minute/candle/loading state changes.
+    profile_data_gen: u64,
+    /// Cached Volume + Delta profiles keyed by window, row settings, and data version.
+    profile_cache: std::cell::RefCell<Vec<(ProfileCacheKey, VolumeDeltaProfile)>>,
+    /// The latest Session Volume + Delta profile's POC/VAH/VAL for the legend.
+    session_profile_levels: std::cell::Cell<Option<[Option<f64>; 3]>>,
+    /// Last `now` passed to `paint`, for legend/hover calculations.
+    last_now: std::cell::Cell<i64>,
     /// A bar's time, and where on the plot the next layout puts it back.
     view_pin: Option<(i64, f64)>,
     /// Pixels a column and columns right of the newest bar the next opening
@@ -711,6 +757,15 @@ impl Chart {
             footprint_grid: 0.0,
             footprint_fitted: true,
             replay: false,
+            replay_at: None,
+            profile_minutes: Vec::new(),
+            profile_candles: Vec::new(),
+            profile_grid: 0.0,
+            profile_loading: Vec::new(),
+            profile_data_gen: 0,
+            profile_cache: std::cell::RefCell::new(Vec::new()),
+            session_profile_levels: std::cell::Cell::new(None),
+            last_now: std::cell::Cell::new(0),
             view_pin: None,
             view_wanted: None,
             view_default: None,
@@ -882,6 +937,9 @@ impl Chart {
             self.view_ready = false;
             // Another market on its way: the last one's footprint is not its.
             self.footprint.clear();
+            self.profile_cache.borrow_mut().clear();
+        } else {
+            self.profile_cache.borrow_mut().retain(|(_, p)| p.coverage == ProfileCoverage::RecordedTrades);
         }
         if let Some((from, to)) = self.span {
             self.frame_span(from, to);
@@ -1340,6 +1398,7 @@ impl Chart {
         let settings = tpo::Settings::parse(raw);
         if settings != self.tpo_settings {
             self.tpo_settings = settings;
+            self.profile_cache.borrow_mut().clear();
             self.touch();
         }
     }
@@ -1391,6 +1450,198 @@ impl Chart {
             self.footprint_grid = grid;
             self.footprint_fitted = fitted;
             self.touch();
+        }
+    }
+
+    pub fn clear_profile_data(&mut self) {
+        self.profile_minutes.clear();
+        self.profile_candles.clear();
+        self.profile_grid = 0.0;
+        self.profile_loading.clear();
+        self.profile_data_gen = self.profile_data_gen.wrapping_add(1);
+        self.profile_cache.borrow_mut().clear();
+        self.session_profile_levels.set(None);
+        self.touch();
+    }
+
+    /// Updates 1-minute footprint data (native units) for Session and Fixed Range Volume + Delta profiles.
+    /// When `replace` is true, replaces all held minutes; otherwise merges/replaces overlapping minutes.
+    pub fn set_profile_minutes(&mut self, mut minutes: Vec<MinuteFootprint>, grid: f64, replace: bool) {
+        minutes.sort_by_key(|m| m.at);
+        minutes.dedup_by(|a, b| {
+            if a.at == b.at {
+                // Keep the later entry (`a` is moved into `b`? Wait: dedup_by drops `a` when true, so swap).
+                std::mem::swap(a, b);
+                true
+            } else {
+                false
+            }
+        });
+        if replace {
+            self.profile_minutes = minutes;
+        } else {
+            for m in minutes {
+                match self.profile_minutes.binary_search_by_key(&m.at, |x| x.at) {
+                    Ok(i) => self.profile_minutes[i] = m,
+                    Err(i) => self.profile_minutes.insert(i, m),
+                }
+            }
+        }
+        if grid > 0.0 {
+            self.profile_grid = grid;
+        }
+        self.profile_data_gen = self.profile_data_gen.wrapping_add(1);
+        self.profile_cache.borrow_mut().clear();
+        self.touch();
+    }
+
+    pub fn set_profile_candles(&mut self, mut candles: Vec<Candle>) {
+        candles.sort_by_key(|c| c.open_time);
+        candles.dedup_by_key(|c| c.open_time);
+        if self.profile_candles != candles {
+            self.profile_candles = candles;
+            self.profile_data_gen = self.profile_data_gen.wrapping_add(1);
+            self.profile_cache.borrow_mut().clear();
+            self.touch();
+        }
+    }
+
+    pub fn set_profile_loading(&mut self, spans: Vec<(i64, i64)>) {
+        if self.profile_loading != spans {
+            self.profile_loading = spans;
+            self.profile_data_gen = self.profile_data_gen.wrapping_add(1);
+            self.profile_cache.borrow_mut().clear();
+            self.touch();
+        }
+    }
+
+    /// Half-open `[start, end)` windows requested by active Session Volume + Delta indicators
+    /// and Fixed Range `Volume + Delta` drawings, sorted and merged.
+    pub fn needed_profile_windows(&self, now: i64) -> Vec<(i64, i64)> {
+        let settled_at = self.effective_settled_at(now);
+        let mut raw: Vec<(i64, i64)> = Vec::new();
+        for shape in &self.drawings {
+            if shape.kind == DrawingKind::VolumeProfile
+                && shape.style.profile.volume == drawings::ProfileVolume::VolumeDelta
+                && shape.points.len() >= 2
+            {
+                let (t0, t1) = self.fixed_profile_bounds(shape);
+                let end = t1.min(settled_at);
+                if end > t0 {
+                    raw.push((t0, end));
+                }
+            }
+        }
+        for (_, study) in self.visible_studies() {
+            if study.kind == StudyKind::SessionProfile {
+                for w in self.session_windows_for(study, now) {
+                    let end = w.end.min(settled_at);
+                    if end > w.start {
+                        raw.push((w.start, end));
+                    }
+                }
+            }
+        }
+        raw.sort_by_key(|w| w.0);
+        let mut merged: Vec<(i64, i64)> = Vec::new();
+        for (a, b) in raw {
+            if let Some(last) = merged.last_mut()
+                && a <= last.1
+            {
+                last.1 = last.1.max(b);
+            } else {
+                merged.push((a, b));
+            }
+        }
+        merged
+    }
+
+    fn effective_settled_at(&self, now: i64) -> i64 {
+        if self.replay { self.replay_at.unwrap_or(now) } else { now }
+    }
+
+    fn fixed_profile_bounds(&self, shape: &DrawingShape) -> (i64, i64) {
+        let a = shape.points[0].time as i64;
+        let b = shape.points[1].time as i64;
+        (a.min(b), a.max(b) + bar_span(self.timeframe))
+    }
+
+    fn session_windows_for(&self, study: &ComputedStudy, now: i64) -> Vec<SessionWindow> {
+        let preset = match study.params.first().copied().unwrap_or(0.0) as u32 {
+            1 => SessionPreset::London,
+            2 => SessionPreset::Asia,
+            3 => SessionPreset::Custom,
+            4 => SessionPreset::DailyUtc,
+            _ => SessionPreset::NewYork,
+        };
+        let span = 16 * DAY;
+        let custom: Vec<_> = self.tpo_settings.sessions.iter().map(|s| CustomSession { start: s.start, end: s.end }).collect();
+        let mut windows = session_windows(preset, &custom, now - span, now);
+        if study.params.get(1).copied().unwrap_or(0.0) < 0.5 {
+            if let Some(last) = windows.pop() { vec![last] } else { Vec::new() }
+        } else {
+            windows
+        }
+    }
+
+    fn profile_for_window(&self, start: i64, end: i64, rows: u32, by_ticks: bool, va: f64) -> VolumeDeltaProfile {
+        let settled_at = self.effective_settled_at(self.last_now.get());
+        let tick = 10f64.powi(-(self.precision() as i32));
+        let key = ProfileCacheKey {
+            start, end, cutoff_bucket: settled_at.div_euclid(MINUTE), by_ticks, rows,
+            va_bps: (va.clamp(0.0, 1.0) * 10_000.0).round() as u32,
+            source_grid_bits: self.profile_grid.to_bits(), tick_bits: tick.to_bits(), data_gen: self.profile_data_gen,
+        };
+        if let Some((_, profile)) = self.profile_cache.borrow().iter().find(|(held, _)| *held == key) {
+            return profile.clone();
+        }
+        let loading = self.profile_loading.iter().any(|(a, b)| *a < end && *b > start);
+        let profile = build_volume_delta_profile(&ProfileWindowInput {
+            start, end, settled_at, loading, source_grid: self.profile_grid,
+            tick, by_ticks, rows,
+            value_area_pct: va, minutes: &self.profile_minutes,
+            minute_candles: &self.profile_candles, chart_candles: &self.candles,
+            chart_bar_ms: bar_span(self.timeframe),
+        });
+        let mut cache = self.profile_cache.borrow_mut();
+        if cache.len() >= 64 { cache.remove(0); }
+        cache.push((key, profile.clone()));
+        profile
+    }
+
+    fn paint_session_profile(&self, f: &mut Frame, pane: &PaneView, study: &ComputedStudy, now: i64) {
+        let windows = self.session_windows_for(study, now);
+        let range = study.params.get(1).copied().unwrap_or(0.0) < 0.5;
+        for w in windows {
+            let p = self.profile_for_window(w.start, w.end,
+                study.params.get(2).copied().unwrap_or(0.0) as u32,
+                study.params.get(2).copied().unwrap_or(0.0) > 0.0,
+                study.params.get(3).copied().unwrap_or(70.0) / 100.0);
+            self.session_profile_levels.set(Some([Some(p.poc_price), Some(p.vah), Some(p.val)]));
+            if p.rows.is_empty() { continue; }
+            let start = self.time.x(time_to_logical(&self.times, w.start as f64).unwrap_or(0.0)) as f32;
+            let end = self.time.x(time_to_logical(&self.times, w.end.min(self.effective_settled_at(now)) as f64).unwrap_or(self.total_bars().saturating_sub(1) as f64)) as f32;
+            let rows: Vec<_> = p.rows.iter().map(|r| (pane.scale.y(r.high) as f32, pane.scale.y(r.low) as f32, r.buy, r.sell)).collect();
+            let top = rows.iter().map(|r| r.0.min(r.1)).fold(f32::INFINITY, f32::min);
+            let bottom = rows.iter().map(|r| r.0.max(r.1)).fold(f32::NEG_INFINITY, f32::max);
+            let theme = &self.theme;
+            let volume = self.styles.color(&study.id, "volume", Color::rgba(0x7fb2ff99));
+            let lines = [
+                (drawings::LineSpec::parse("1,#e6f5d3,1,solid"), pane.scale.y(p.poc_price) as f32, theme.study_up),
+                (drawings::LineSpec::parse("1,#7c847d,1,dashed"), pane.scale.y(p.vah) as f32, theme.text),
+                (drawings::LineSpec::parse("1,#7c847d,1,dashed"), pane.scale.y(p.val) as f32, theme.text),
+            ];
+            drawings::paint_volume_delta_profile(f, pane.plot, theme, self.char_width, &drawings::VolumeDeltaPaint {
+                x0: start, x1: end, line_end: end, top, bottom, rows: &rows,
+                va: p.va, show_delta: p.show_delta, coverage: p.coverage,
+                bars: true, width_share: study.params.get(4).copied().unwrap_or(30.0) as f32 / 100.0,
+                values: false, values_color: None, box_color: theme.background.with_alpha(0),
+                border_color: None, dashed_border: false, vol_color: volume.faded(128),
+                va_vol_color: volume, delta_up: theme.study_up.with_alpha(120),
+                delta_down: theme.study_down.with_alpha(120), va_delta_up: theme.study_up.with_alpha(205),
+                va_delta_down: theme.study_down.with_alpha(205), lines, header: Some(w.name),
+            });
+            if range { break; }
         }
     }
 
@@ -1828,6 +2079,18 @@ impl Chart {
     pub fn set_replay(&mut self, on: bool) {
         if self.replay != on {
             self.replay = on;
+            if !on {
+                self.replay_at = None;
+            }
+            self.profile_cache.borrow_mut().clear();
+            self.touch();
+        }
+    }
+
+    pub fn set_replay_at(&mut self, at: Option<i64>) {
+        if self.replay_at != at {
+            self.replay_at = at;
+            self.profile_cache.borrow_mut().clear();
             self.touch();
         }
     }
@@ -2772,6 +3035,8 @@ impl Chart {
     }
 
     fn paint(&self, f: &mut Frame, now: i64) {
+        self.last_now.set(now);
+        self.session_profile_levels.set(None);
         let t = &self.theme;
         let n = self.total_bars();
         let (i0, i1) = self.visible_indices(1.0);
@@ -3000,6 +3265,9 @@ impl Chart {
             self.paint_boxes(f, &pane, study);
             if study.kind == StudyKind::VisibleProfile {
                 self.paint_visible_profile(f, &pane, study);
+            }
+            if study.kind == StudyKind::SessionProfile {
+                self.paint_session_profile(f, &pane, study, now);
             }
             if study.kind == StudyKind::LiqLevels {
                 self.paint_liq_levels(f, &pane, study);
@@ -3989,6 +4257,26 @@ impl Chart {
     /// closed in its range where the exchange gives none. With the POC and value
     /// area of the whole, and as they stood at each bar when those are drawn.
     fn volume_profile(&self, shape: &DrawingShape, scale: &PriceScale) -> Option<Profile> {
+        if shape.kind == DrawingKind::VolumeProfile && shape.style.profile.volume == drawings::ProfileVolume::VolumeDelta {
+            let (start, end) = self.fixed_profile_bounds(shape);
+            let p = self.profile_for_window(start, end, shape.style.profile.rows, shape.style.profile.by_ticks, shape.style.profile.value_area);
+            let bars = self.candles.iter().filter(|c| c.open_time < end && c.open_time + bar_span(self.timeframe) > start);
+            let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
+            for c in bars { low = low.min(c.low); high = high.max(c.high); }
+            if !low.is_finite() || !high.is_finite() {
+                low = p.low;
+                high = p.low + p.step * p.rows.len() as f64;
+            }
+            let a = time_to_logical(&self.times, start as f64).unwrap_or(0.0);
+            let b = time_to_logical(&self.times, end as f64).unwrap_or(a + 1.0);
+            return Some(Profile {
+                rows: p.rows.iter().map(|r| (scale.y(r.high) as f32, scale.y(r.low) as f32, r.buy, r.sell)).collect(),
+                poc: p.poc, va: p.va, x0: self.time.x(a) as f32, x1: self.time.x(b) as f32,
+                box_top: scale.y(high) as f32, box_bottom: scale.y(low) as f32,
+                developing: Vec::new(), levels: [p.poc_price, p.vah, p.val], coverage: p.coverage,
+                show_delta: p.show_delta, low_price: p.low, step: p.step,
+            });
+        }
         const MOST_ROWS: usize = 1000;
         let style = &shape.style.profile;
         let last = self.total_bars().checked_sub(1)?;
@@ -4054,6 +4342,12 @@ impl Chart {
             x1: x0.max(x1),
             developing: path,
             levels: [lo + step * (poc as f64 + 0.5), lo + step * (va.1 + 1) as f64, lo + step * va.0 as f64],
+            box_top: scale.y(hi) as f32,
+            box_bottom: scale.y(lo) as f32,
+            coverage: ProfileCoverage::EstimatedVolume,
+            show_delta: true,
+            low_price: lo,
+            step,
         })
     }
 
@@ -4088,6 +4382,76 @@ impl Chart {
         Some([pt(xa, la, 0.0), pt(xb, lb, 0.0), pt(xa, la, dev), pt(xb, lb, dev), pt(xa, la, -dev), pt(xb, lb, -dev)])
     }
 
+    fn profile_cell_in_rows(
+        &self,
+        x: f32,
+        y: f32,
+        anchor: f32,
+        span: f32,
+        width_share: f32,
+        rows: &[(f32, f32, f64, f64)],
+        low_price: f64,
+        step: f64,
+        show_delta: bool,
+        coverage: ProfileCoverage,
+    ) -> Option<ProfileCell> {
+        let pane = self.panes.first()?;
+        let (left, right) = drawings::volume_delta_reach(span, pane.plot.w, width_share);
+        if x < anchor - left || x > anchor + right {
+            return None;
+        }
+        rows.iter().enumerate().find_map(|(i, &(top, bottom, buy, sell))| {
+            let (lo, hi) = (top.min(bottom), top.max(bottom));
+            (y >= lo && y <= hi).then_some(ProfileCell {
+                price_low: low_price + step * i as f64,
+                price_high: low_price + step * (i + 1) as f64,
+                buy,
+                sell,
+                show_delta,
+                coverage: drawings::coverage_label(coverage),
+                x: self.page_x(anchor),
+                y: (lo + hi) / 2.0,
+            })
+        })
+    }
+
+    fn profile_cell_at(&self, x: f32, y: f32) -> Option<ProfileCell> {
+        if self.tool.is_some() || !matches!(self.drag, Drag::None) {
+            return None;
+        }
+        for shape in self.drawings.iter().rev().filter(|s| s.kind == DrawingKind::VolumeProfile && s.style.profile.volume == drawings::ProfileVolume::VolumeDelta) {
+            let Some(profile) = self.place(shape, false).and_then(|placed| placed.profile) else { continue };
+            if let Some(cell) = self.profile_cell_in_rows(
+                x, y, profile.x0, profile.x1 - profile.x0, shape.style.profile.width,
+                &profile.rows, profile.low_price, profile.step, profile.show_delta, profile.coverage,
+            ) {
+                return Some(cell);
+            }
+        }
+        let pane = self.panes.first()?;
+        let now = self.last_now.get();
+        for (_, study) in self.visible_studies().filter(|(_, s)| s.kind == StudyKind::SessionProfile) {
+            let rows = study.params.get(2).copied().unwrap_or(0.0) as u32;
+            let by_ticks = study.params.get(2).copied().unwrap_or(0.0) > 0.0;
+            let value_area = study.params.get(3).copied().unwrap_or(70.0) / 100.0;
+            let width = study.params.get(4).copied().unwrap_or(30.0) as f32 / 100.0;
+            for window in self.session_windows_for(study, now).into_iter().rev() {
+                let profile = self.profile_for_window(window.start, window.end, rows, by_ticks, value_area);
+                if profile.rows.is_empty() {
+                    continue;
+                }
+                let end = window.end.min(self.effective_settled_at(now));
+                let x0 = self.time.x(time_to_logical(&self.times, window.start as f64).unwrap_or(0.0)) as f32;
+                let x1 = self.time.x(time_to_logical(&self.times, end as f64).unwrap_or(self.total_bars().saturating_sub(1) as f64)) as f32;
+                let on_screen: Vec<_> = profile.rows.iter().map(|r| (pane.scale.y(r.high) as f32, pane.scale.y(r.low) as f32, r.buy, r.sell)).collect();
+                if let Some(cell) = self.profile_cell_in_rows(x, y, x0, x1 - x0, width, &on_screen, profile.low, profile.step, profile.show_delta, profile.coverage) {
+                    return Some(cell);
+                }
+            }
+        }
+        None
+    }
+
     // ------------------------------------------------------------------ legend
 
     pub fn legend(&self) -> Legend {
@@ -4108,7 +4472,11 @@ impl Chart {
         let values = self
             .visible_studies()
             .flat_map(|(_, s)| {
-                let levels = if s.kind == StudyKind::VisibleProfile { self.profile_levels.get() } else { None };
+                let levels = match s.kind {
+                    StudyKind::VisibleProfile => self.profile_levels.get(),
+                    StudyKind::SessionProfile => self.session_profile_levels.get(),
+                    _ => None,
+                };
                 s.lines.iter().map(move |l| {
                     // A series that runs into the forming bar is read there.
                     let i = if l.values.len() > self.candles.len() { index } else { at };
@@ -4135,6 +4503,7 @@ impl Chart {
             live: self.crosshair.filter(|_| self.tool.is_none() && matches!(self.drag, Drag::None)).and_then(|(x, y)| self.live_at(x, y)),
             flow: self.crosshair.filter(|_| self.tool.is_none() && matches!(self.drag, Drag::None)).and_then(|(x, y)| self.flow_at(x, y)).map(|(i, x, y)| (i, self.page_x(x), y)),
             footprint: self.crosshair.filter(|_| self.tool.is_none() && matches!(self.drag, Drag::None)).and_then(|(x, y)| self.footprint_at(x, y)).map(|c| FootprintCell { x: self.page_x(c.x), ..c }),
+            profile_cell: self.crosshair.filter(|_| matches!(self.drag, Drag::None)).and_then(|(x, y)| self.profile_cell_at(x, y)),
             tpo: self
                 .tpo_hovered()
                 .filter(|_| self.tool.is_none())
@@ -7186,6 +7555,69 @@ mod tests {
         let tags = drawings::profile_tags(&c.place(&c.drawings[0], false).unwrap(), &theme);
         assert_eq!(tags.len(), 1, "its POC on the price scale");
         assert_eq!(c.drawing_at(right - 3.0, anchored.mid(anchored.poc)), Some(4), "its rows stand against the price scale");
+    }
+
+    #[test]
+    fn hovering_a_volume_delta_profile_row_returns_its_values_and_coverage() {
+        let mut c = chart();
+        let (a, b) = (c.anchor_at(150.0, 300.0).unwrap(), c.anchor_at(450.0, 300.0).unwrap());
+        let mut profile = DrawingShape::new(Some(3), DrawingKind::VolumeProfile, vec![a, b]);
+        profile.style = DrawingStyle::from_pairs([("rows", "24"), ("volume", "vd")]);
+        c.set_drawings(vec![profile]);
+        let placed = c.place(&c.drawings[0], false).unwrap();
+        let row = placed.profile.as_ref().unwrap().rows.iter().find(|r| r.2 + r.3 > 0.0).unwrap();
+        let cell = c.profile_cell_at(placed.profile.as_ref().unwrap().x0, (row.0 + row.1) / 2.0).expect("profile row under pointer");
+        assert_eq!((cell.buy, cell.sell), (row.2, row.3));
+        assert!(cell.price_high > cell.price_low);
+        assert_eq!(cell.coverage, "Estimated volume");
+    }
+
+    #[test]
+    fn hovering_a_session_volume_delta_profile_row_returns_its_values_and_coverage() {
+        let mut c = chart();
+        c.set_studies("sessionprofile");
+        let now = candles(500).last().unwrap().open_time + HOUR;
+        c.render(now);
+        let study = c.visible_studies().find(|(_, s)| s.kind == StudyKind::SessionProfile).unwrap().1.clone();
+        let window = c.session_windows_for(&study, now).pop().expect("a recent New York session");
+        let profile = c.profile_for_window(window.start, window.end, 0, false, 0.70);
+        let row = profile.rows.iter().find(|r| r.buy + r.sell > 0.0).expect("session trades");
+        let x = c.time.x(time_to_logical(&c.times, window.start as f64).unwrap()) as f32;
+        let end = window.end.min(c.effective_settled_at(now));
+        let end_x = c.time.x(time_to_logical(&c.times, end as f64).unwrap_or(c.total_bars().saturating_sub(1) as f64)) as f32;
+        let pane = c.panes.first().unwrap();
+        let y = (pane.scale.y(row.high) as f32 + pane.scale.y(row.low) as f32) / 2.0;
+        let cell = c.profile_cell_at(x, y).expect("session profile row under pointer");
+        assert_eq!((cell.buy, cell.sell), (row.buy, row.sell));
+        assert!(cell.price_high > cell.price_low);
+        assert!(end_x >= x, "the session window maps onto the chart");
+        assert!(!cell.coverage.is_empty());
+    }
+
+    #[test]
+    fn session_profile_uses_the_total_volume_swatch() {
+        let mut c = chart();
+        c.set_studies("sessionprofile");
+        let now = candles(500).last().unwrap().open_time + HOUR;
+        assert!(painted(c.render(now), Color::rgba(0x7fb2ff99)) > 0);
+        c.set_styles("sessionprofile:0:0:0:70:30/volume=#9b47ce80,,");
+        let frame = c.render(now);
+        assert!(painted(frame, Color::rgba(0x9b47ce80)) > 0);
+        assert!(painted(frame, Color::rgba(0x9b47ce40)) > 0);
+    }
+
+    #[test]
+    fn daily_session_profile_rolls_at_utc_midnight() {
+        use tradoor_core::time::parse_iso;
+        let mut c = chart();
+        c.set_studies("sessionprofile:4:0:0:70:30");
+        let study = c.studies.first().unwrap().clone();
+        assert_eq!(study.label, "Session V+D · Daily (UTC)");
+        let midnight = parse_iso("2026-03-08").unwrap();
+        let before = c.session_windows_for(&study, midnight - 1);
+        assert_eq!((before.last().unwrap().start, before.last().unwrap().end), (midnight - DAY, midnight));
+        let after = c.session_windows_for(&study, midnight);
+        assert_eq!((after.last().unwrap().start, after.last().unwrap().end, after.last().unwrap().name), (midnight, midnight + DAY, "Daily (UTC)"));
     }
 
     #[test]

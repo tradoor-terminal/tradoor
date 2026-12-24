@@ -20,7 +20,7 @@
     {
       "name": "engine worker js",
       "path": "dist/assets/worker-*.js",
-      "limit": "31.1 kB"
+      "limit": "31.3 kB"
     },
     {
       "name": "history worker js",
@@ -41,7 +41,7 @@
     {
       "name": "engine wasm",
       "path": "dist/assets/tradoor_wasm_bg-*.wasm",
-      "limit": "185 kB",
+      "limit": "208 kB",
       "gzip": true
     },
     {

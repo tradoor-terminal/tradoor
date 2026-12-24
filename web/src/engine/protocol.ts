@@ -30,6 +30,8 @@ export interface Legend {
   /** The footprint row under the pointer, as the screen groups it: its bar, the
    *  prices it covers, what was bought and sold there, and where it sits. */
   footprint: { time: number; price: number; step: number; buy: number; sell: number; x: number; y: number } | null;
+  /** A Volume + Delta profile row under the pointer, with its completeness status. */
+  profileCell: { priceLow: number; priceHigh: number; buy: number; sell: number; showDelta: boolean; coverage: string; x: number; y: number } | null;
   /** The TPO profile under the pointer, for the menu on it. */
   tpo: TpoHover | null;
   /** Where the page draws the tradoor mark over the price pane, and in what inks; null where it has no room. */

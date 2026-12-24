@@ -182,6 +182,76 @@ pub fn new_york(day: i64) -> (i64, i64) {
     (9 * 60 + 30 + behind, 16 * 60 + behind)
 }
 
+/// Session preset used by TPO and Volume + Delta session profiles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionPreset {
+    Asia,
+    London,
+    NewYork,
+    Intraday,
+    Custom,
+    DailyUtc,
+}
+
+/// A custom session in minutes past midnight UTC; `end <= start` crosses midnight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CustomSession {
+    pub start: i64,
+    pub end: i64,
+}
+
+/// A resolved half-open session window `[start, end)` in UTC milliseconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SessionWindow {
+    pub start: i64,
+    pub end: i64,
+    pub name: &'static str,
+    pub slot: usize,
+}
+
+/// Every session window overlapping `[from, to]`, sorted and trimmed for overlaps
+/// so an earlier-opening session keeps its bars.
+pub fn session_windows(preset: SessionPreset, custom: &[CustomSession], from: i64, to: i64) -> Vec<SessionWindow> {
+    let mut out = Vec::new();
+    if to < from {
+        return out;
+    }
+    let mut day = from.div_euclid(DAY) * DAY - DAY;
+    while day <= to {
+        let mut push = |a: i64, b: i64, name: &'static str, slot: usize| {
+            if b > a {
+                out.push(SessionWindow { start: day + a * MINUTE, end: day + b * MINUTE, name, slot });
+            }
+        };
+        let (lo, lc) = london(day);
+        let (no, nc) = new_york(day);
+        match preset {
+            SessionPreset::Asia => push(0, 8 * 60, "Asia", 0),
+            SessionPreset::London => push(lo, lc, "London", 1),
+            SessionPreset::NewYork => push(no, nc, "New York", 2),
+            SessionPreset::Intraday => {
+                push(0, lo, "Asia", 0);
+                push(lo, no, "London", 1);
+                push(no, 24 * 60, "New York", 2);
+            }
+            SessionPreset::Custom => {
+                for (slot, s) in custom.iter().enumerate() {
+                    let end = if s.end <= s.start { s.end + 24 * 60 } else { s.end };
+                    push(s.start, end, "Custom", slot);
+                }
+            }
+            SessionPreset::DailyUtc => push(0, 24 * 60, "Daily (UTC)", 0),
+        }
+        day += DAY;
+    }
+    crate::sort::insertion_sort_by(&mut out, |a, b| a.start < b.start);
+    for i in 1..out.len() {
+        out[i].start = out[i].start.max(out[i - 1].end.min(out[i].end));
+    }
+    out.retain(|w| w.end > w.start && w.end > from && w.start <= to);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,5 +288,29 @@ mod tests {
     #[test]
     fn formats_minutes() {
         assert_eq!(iso_minute(parse_iso("2026-09-14T13:05:59Z").unwrap()), "2026-09-14 13:05");
+    }
+
+    #[test]
+    fn ny_session_follows_dst_and_custom_crosses_midnight() {
+        // Winter (Jan 15, EST = UTC-5): 09:30–16:00 NY = 14:30–21:00 UTC.
+        let winter = parse_iso("2026-01-15T16:00:00Z").unwrap();
+        let w_wins = session_windows(SessionPreset::NewYork, &[], winter - HOUR, winter + HOUR);
+        assert_eq!(w_wins.len(), 1);
+        assert_eq!(w_wins[0].start, parse_iso("2026-01-15T14:30:00Z").unwrap());
+        assert_eq!(w_wins[0].end, parse_iso("2026-01-15T21:00:00Z").unwrap());
+
+        // Summer (Jul 15, EDT = UTC-4): 09:30–16:00 NY = 13:30–20:00 UTC.
+        let summer = parse_iso("2026-07-15T16:00:00Z").unwrap();
+        let s_wins = session_windows(SessionPreset::NewYork, &[], summer - HOUR, summer + HOUR);
+        assert_eq!(s_wins.len(), 1);
+        assert_eq!(s_wins[0].start, parse_iso("2026-07-15T13:30:00Z").unwrap());
+        assert_eq!(s_wins[0].end, parse_iso("2026-07-15T20:00:00Z").unwrap());
+
+        // Custom session crossing midnight: 22:00–02:00 UTC.
+        let at = parse_iso("2026-07-15T23:00:00Z").unwrap();
+        let c_wins = session_windows(SessionPreset::Custom, &[CustomSession { start: 22 * 60, end: 2 * 60 }], at, at + 4 * HOUR);
+        assert_eq!(c_wins.len(), 1);
+        assert_eq!(c_wins[0].start, parse_iso("2026-07-15T22:00:00Z").unwrap());
+        assert_eq!(c_wins[0].end, parse_iso("2026-07-16T02:00:00Z").unwrap());
     }
 }

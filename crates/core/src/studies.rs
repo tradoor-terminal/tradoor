@@ -27,6 +27,8 @@ pub enum StudyKind {
     /// Cumulative volume delta: a running sum of each bar's, started again as its anchor turns over.
     Cvd,
     VisibleProfile,
+    /// Session Volume + Delta profile drawn on the candle pane from 1-minute footprint data.
+    SessionProfile,
     /// The server's estimated liquidations by price, against an edge of the price pane.
     LiqLevels,
     KeyLevels,
@@ -58,6 +60,7 @@ impl StudyKind {
             Self::VolumeDelta => "volumedelta",
             Self::Cvd => "cvd",
             Self::VisibleProfile => "vpvr",
+            Self::SessionProfile => "sessionprofile",
             Self::LiqLevels => "liqmap",
             Self::KeyLevels => "keylevels",
             Self::Avwap => "avwap",
@@ -166,7 +169,7 @@ pub const FORMULA_COLORS: [(&str, &str, &str); 12] = [
     ("gray", "#787b86", "#787b8626"),
 ];
 
-pub static STUDIES: [StudyDefinition; 23] = [
+pub static STUDIES: [StudyDefinition; 24] = [
     StudyDefinition { kind: StudyKind::Ema, short: "EMA", group: Group::Price, params: &[p("length", 50, 2, 1000)] },
     StudyDefinition { kind: StudyKind::Sma, short: "SMA", group: Group::Price, params: &[p("length", 50, 2, 1000)] },
     StudyDefinition { kind: StudyKind::Bb, short: "BB", group: Group::Price, params: &[p("length", 20, 2, 1000), x("mult", 2.0, 0.1)] },
@@ -200,6 +203,9 @@ pub static STUDIES: [StudyDefinition; 23] = [
     StudyDefinition { kind: StudyKind::Cvd, short: "CVD", group: Group::Cvd, params: &[p("reset", 0, 0, 5), p("view", 0, 0, 1), p("smooth", 0, 0, 1000)] },
     // `side` 0 against the right edge, 1 the left.
     StudyDefinition { kind: StudyKind::VisibleProfile, short: "VPVR", group: Group::Price, params: &[p("rows", 24, 5, 200), p("va", 70, 1, 100), p("width", 30, 5, 90), p("side", 0, 0, 1)] },
+    // `session` 0 New York, 1 London, 2 Asia, 3 Custom; `range` 0 Latest session, 1 Recent sessions;
+    // `ticks` 0 auto, >0 ticks per row; `va` value area %; `width` max histogram width % of session/plot.
+    StudyDefinition { kind: StudyKind::SessionProfile, short: "Session V+D", group: Group::Price, params: &[p("session", 0, 0, 4), p("range", 0, 0, 1), p("ticks", 0, 0, 10000), p("va", 70, 1, 100), p("width", 30, 5, 90)] },
     // `window` a place in 12h, 1d, 3d, 7d, 14d, 30d; `lev` 0 every assumed leverage, 1 5–10×, 2 20–25×, 3 50–100×; `side` 0 the right edge, 1 the left.
     StudyDefinition { kind: StudyKind::LiqLevels, short: "Liq Levels", group: Group::Price, params: &[p("window", 1, 0, 5), p("width", 25, 5, 90), p("side", 0, 0, 1), p("lev", 0, 0, 3)] },
     StudyDefinition { kind: StudyKind::Atr, short: "ATR", group: Group::Atr, params: &[p("length", 14, 2, 1000)] },
@@ -283,6 +289,10 @@ impl StudySpec {
         }
         if self.kind == StudyKind::VisibleProfile {
             return format!("{short} {}", self.param(0));
+        }
+        if self.kind == StudyKind::SessionProfile {
+            const NAMES: [&str; 5] = ["NY", "London", "Asia", "Custom", "Daily (UTC)"];
+            return format!("{short} · {}", NAMES[self.param(0).min(4)]);
         }
         if self.kind == StudyKind::LiqLevels {
             return format!("{short} {}", LIQ_WINDOWS[self.param(0).min(5)]);
@@ -690,7 +700,7 @@ pub fn compute_study_with(spec: &StudySpec, candles: &[Candle], inputs: &StudyIn
         // draws them, and these only carry the levels for the legend.
         // The levels come from the server and are the chart's to draw.
         StudyKind::LiqLevels => {}
-        StudyKind::VisibleProfile => {
+        StudyKind::VisibleProfile | StudyKind::SessionProfile => {
             let level = |key, label, color| StudyLine { style: LineStyle::None, color: Some(color), badge: false, ..StudyLine::line(key, label, Vec::new()) };
             study.lines = vec![level("poc", "POC", "#e6f5d3"), level("vah", "VAH", "#7c847d"), level("val", "VAL", "#7c847d")];
         }
