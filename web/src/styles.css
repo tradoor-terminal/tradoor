@@ -102,6 +102,8 @@ kbd { border: 1px solid var(--border); background: var(--surface-2); padding: 0 
 .topbar button.item.on { color: var(--bg); background: var(--primary); }
 /* A button that is only an icon, or the help's question mark: square to the bar, its mark in the middle. */
 .topbar .item.icon { justify-content: center; min-width: 34px; padding: 0 8px; }
+/* As wide as a dock on the right (dock.css), whose edge goes on from its line. */
+.topbar > .item.icon:last-child { min-width: 37px; }
 /* A tablet held upright, a narrow window: the bar's buttons are their icons (their words kept for screen readers,
    out of sight), the clock without its zone; at full width the bar is ~950 px and Settings fell off its end. */
 @media (max-width: 1060px) {
