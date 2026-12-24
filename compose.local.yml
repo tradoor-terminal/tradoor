@@ -17,6 +17,7 @@ x-app: &app
       # tradoor's partner codes: the same in every build.
       VITE_BITGET_API_CODE: b59zu
       VITE_GATE_CHANNEL_ID: tradoortradoor
+      VITE_BYBIT_REFERER: Mm001358
   image: tradoor-local:latest
   restart: unless-stopped
   depends_on:

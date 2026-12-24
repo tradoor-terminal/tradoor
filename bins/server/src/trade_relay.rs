@@ -41,6 +41,8 @@ use crate::limits::Rate;
 pub const BITGET_API_CODE: &str = "b59zu";
 /// tradoor's Gate partner id (`X-Gate-Channel-Id`).
 pub const GATE_CHANNEL_ID: &str = "tradoortradoor";
+/// tradoor's Bybit partner code (`X-Referer`).
+pub const BYBIT_REFERER: &str = "Mm001358";
 
 const NOT_OPEN: &str = "the order system on this exchange is not open to this account";
 
@@ -243,8 +245,8 @@ pub static EXCHANGES: [Exchange; 7] = [
         auth: &["X-BAPI-API-KEY", "X-BAPI-TIMESTAMP", "X-BAPI-SIGN", "X-BAPI-RECV-WINDOW"],
         fixed: &[],
         demo_header: None,
-        // None yet. Bybit's is an `X-Referer` header, on the orders' POSTs.
-        partner: None,
+        // On every POST: a position's take profit and stop are orders too.
+        partner: Some(("X-Referer", BYBIT_REFERER, |method, _| method == "POST")),
         by_address: false,
         in_query: false,
         // 600 in five seconds for an address, the public reads here with it.
@@ -877,7 +879,15 @@ mod tests {
         assert!(code == GATE_CHANNEL_ID && on("GET", "/api/v4/futures/usdt/accounts"));
         let (_, code, on) = ex("bitget").partner.unwrap();
         assert!(code == BITGET_API_CODE && on("POST", "/api/v3/trade/place-order") && !on("GET", "/api/v3/trade/fills"));
+        let (header, code, on) = ex("bybit").partner.unwrap();
+        assert_eq!((header, code), ("X-Referer", "Mm001358"));
+        assert!(on("POST", "/v5/order/create") && on("POST", "/v5/position/trading-stop") && !on("GET", "/v5/position/list"));
+        // The page's own is not taken: tradoor's is added here.
+        let mut s = signed(ex("bybit"), "POST", "/v5/order/create");
+        assert_eq!(refuse(ex("bybit"), &s), None);
+        s.headers.insert("X-Referer".into(), "someone".into());
+        assert!(refuse(ex("bybit"), &s).is_some(), "no one else's partner code");
         // No partnership on these yet: nothing is added.
-        assert!(["binance", "bybit", "okx", "bingx", "bitunix"].iter().all(|x| ex(x).partner.is_none()));
+        assert!(["binance", "okx", "bingx", "bitunix"].iter().all(|x| ex(x).partner.is_none()));
     }
 }

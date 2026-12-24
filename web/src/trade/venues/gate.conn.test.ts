@@ -286,6 +286,20 @@ test("an algo asks what became of an order nothing was heard of: by its text, th
   assertEquals([c.childState(kid).open, c.childState(kid).filled, c.childState(kid).avg, c.childState(kid).sure], [false, 0.0015, 43_990, true]);
 });
 
+test("an algo's order moved or cancelled before its push came: by the id its placing was answered with, or asked for", async () => {
+  const kid = { id: 't-a', coin: 'BTC', buy: true, size: 0.002, price: 44_000, tif: 'Gtc' as const, reduceOnly: false };
+  for (const told of [true, false]) {
+    const { c, sent } = conn({ answer: (m) => ({ request_id: m.payload.req_id, header: { status: '200', channel: m.channel }, data: { result: told && m.channel === 'futures.order_place' ? { ...ORDER, id_string: '901', text: 't-a' } : {} } }) });
+    const asked: string[] = [];
+    c.rest = async (_m: string, path: string) => (asked.push(path), { error: null, data: { ...ORDER, id_string: '901', text: 't-a', size: 20, left: 20, status: 'open' } });
+    await c.childPlace([kid], null);
+    assertEquals(await c.childMove({ ...kid, price: 44_050 }, null), null);
+    assertEquals(await c.childCancel([kid], null), null);
+    assertEquals(sent.slice(1).map((m) => [m.channel, m.payload.req_param.order_id]), [['futures.order_amend', '901'], ['futures.order_cancel', '901']]);
+    assertEquals(asked, told ? [] : ['/orders/t-a']);
+  }
+});
+
 test("an algo's order Gate's id is not known of yet is asked for before it is cancelled", async () => {
   const { c, sent } = conn();
   const kid = { id: 't-a', coin: 'BTC', buy: true, size: 0.002, price: 44_000, tif: 'Gtc' as const, reduceOnly: false };
@@ -335,6 +349,35 @@ test('a list of open orders that Gate made before a push came, landing after it,
   answer({ error: null, data: [ORDER] });
   await read;
   assertEquals(state().orders.map((o) => o.cloid), ['t-new']);
+});
+
+/** Gate's own answers over REST, through tradoor's server: a DELETE is told `label`. */
+async function refused(c: any, label: string, run: () => Promise<unknown>) {
+  delete c.rest;
+  const was = globalThis.fetch;
+  globalThis.fetch = (async (_url: string, init: { body: string }) => {
+    const { method, path } = JSON.parse(init.body);
+    if (method === 'DELETE') return new Response(JSON.stringify({ label, message: label === 'SERVER_ERROR' ? 'Server busy' : 'Order not found' }), { status: 400 });
+    return new Response(JSON.stringify(method === 'POST' ? { id: 78 } : path.endsWith('/accounts') ? ACCOUNT : path.endsWith('/positions') ? [POSITION] : []));
+  }) as typeof fetch;
+  try {
+    return await run();
+  } finally {
+    globalThis.fetch = was;
+  }
+}
+const STOP = { id: 77, status: 'open', order_type: 'close-long-position', create_time: 1, initial: { contract: 'BTC_USDT', size: 0, price: '0', tif: 'ioc', close: true, reduce_only: true, text: 't-old' }, trigger: { strategy_type: 0, price_type: 0, price: '44000', rule: 2 } };
+
+test('a TP / SL gone before tradoor takes it off is no refusal: not of a close, not of one moved or replaced', async () => {
+  for (const label of ['ORDER_NOT_FOUND', 'ORDER_FINISHED']) {
+    for (const what of ['close', 'move', 'replace', 'busy']) {
+      const { c } = conn({ lists: { '/accounts': ACCOUNT, '/positions': [POSITION] } });
+      await c.readAccount();
+      c.readTriggers([STOP]);
+      const run = () => (what === 'move' ? c.move(c.state.orders[0], 44_100) : what === 'replace' ? c.exits('BTC', null, 44_200) : c.flatten('BTC', DEFAULT_GUARDS));
+      assertEquals(await refused(c, what === 'busy' ? 'SERVER_ERROR' : label, run), what === 'busy' ? 'Closed, but its TP / SL could not be taken off: Server busy (SERVER_ERROR)' : null, `${label} ${what}`);
+    }
+  }
 });
 
 test('a TP / SL replaced, the old one refused its cancel: said, not two left firing unsaid', async () => {

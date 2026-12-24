@@ -6,7 +6,7 @@
  * costs one round trip and no new connection.
  */
 import { actions, API, assetsOf, isMarketCloid, isPerp, newCloid, Nonces, orderWire, refusal, roundPrice, roundSize, signAction, type Asset, type ExchangeReply, type OrderWire, type Signed } from '../hyperliquid';
-import { isExit, type AccountRef, type Fill, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position, type FundingPay } from '../protocol';
+import { isExit, LEFT, type AccountRef, type Fill, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position, type FundingPay } from '../protocol';
 import type { Signer } from '../signer';
 import { emptyState, Follows, guard, isPartial, num, partialSize, throttle, tpslOf, triggerLimit, type Candle, type Child, type Conn, type Env, type Hub } from './common';
 
@@ -383,12 +383,12 @@ export class HlConn implements Conn {
   }
 
   /** Signs with the account's trading key and sends; the refusal in words, or null. */
-  private async send(action: Signed['action'], what: string | null): Promise<string | null> {
-    return (await this.sendRaw(action, what)).error;
+  private async send(action: Signed['action'], what: string | null, off = false): Promise<string | null> {
+    return (await this.sendRaw(action, what, off)).error;
   }
 
   /** As `send`, with the exchange's reply. A `what` of null leaves no line in the activity: an algo's own repricing. */
-  private async sendRaw(action: Signed['action'], what: string | null): Promise<{ error: string | null; reply?: ExchangeReply }> {
+  private async sendRaw(action: Signed['action'], what: string | null, off = false): Promise<{ error: string | null; reply?: ExchangeReply }> {
     if (this.ref.mode !== 'trade') return { error: 'Watching only: this account has no trading key' };
     const note = what ? this.hub.env.activity(this.ref.id, what) : () => {};
     let key: Uint8Array | null;
@@ -408,7 +408,7 @@ export class HlConn implements Conn {
     note('sent', '');
     try {
       const reply = (await this.hub.request('action', signed)) as ExchangeReply;
-      const no = refusal(reply);
+      const no = refusal(reply, off);
       note(no ? 'refused' : 'ok', no ?? statusText(reply));
       void this.refresh();
       return { error: no, reply };
@@ -528,10 +528,11 @@ export class HlConn implements Conn {
     return this.send(actions.order([wire]), what);
   }
 
-  async cancel(orders: { coin: string; oid: number }[]): Promise<string | null> {
+  /** `off`: as a position is closed, one that is gone already is no refusal. */
+  async cancel(orders: { coin: string; oid: number }[], off = false): Promise<string | null> {
     const cancels = orders.flatMap((o) => (this.asset(o.coin) ? [{ asset: this.asset(o.coin)!.asset, oid: o.oid }] : []));
     if (!cancels.length) return null;
-    return this.send(actions.cancel(cancels), cancels.length === 1 ? `Cancel ${orders[0]!.coin} order` : `Cancel ${cancels.length} orders`);
+    return this.send(actions.cancel(cancels), cancels.length === 1 ? `Cancel ${orders[0]!.coin} order` : `Cancel ${cancels.length} orders`, off);
   }
 
   /** An order moved to another price: changed in place, keeping its id, size and kind. */
@@ -588,7 +589,7 @@ export class HlConn implements Conn {
     // The whole position's: it replaces the whole one there; the partial ones stay.
     const old = this.state.orders.filter((o) => o.coin === coin && isExit(o) && !isPartial(o, p.size) && ((tp !== null && /take profit/i.test(o.kind)) || (sl !== null && /stop/i.test(o.kind))));
     if (old.length) {
-      const no = await this.send(actions.cancel(old.map((o) => ({ asset: asset.asset, oid: o.oid }))), `Cancel ${coin}'s exits`);
+      const no = await this.send(actions.cancel(old.map((o) => ({ asset: asset.asset, oid: o.oid }))), `Cancel ${coin}'s exits`, true);
       if (no) return no;
     }
     const wires = [
@@ -610,7 +611,7 @@ export class HlConn implements Conn {
     const entries = coin === null ? mine.filter((o) => !isExit(o)) : [];
     const exits = mine.filter((o) => isExit(o) || (o.reduceOnly && coin !== null));
     if (entries.length) {
-      const no = await this.cancel(entries);
+      const no = await this.cancel(entries, true);
       if (no) return no;
     }
     const wires: OrderWire[] = [];
@@ -625,7 +626,9 @@ export class HlConn implements Conn {
       const no = await this.send(actions.order(wires), coin ? `Close ${coin} at market` : `Close ${wires.length} position${wires.length > 1 ? 's' : ''} at market`);
       if (no) return exits.length ? `${no} (its TP / SL are kept)` : no;
     }
-    return exits.length ? this.cancel(exits) : null;
+    // Hyperliquid takes them off with the position, maybe before it is asked to.
+    const no = exits.length ? await this.cancel(exits, true) : null;
+    return no && coin !== null ? `${LEFT}: ${no}` : no;
   }
 
   /** The latest 2,000 orders that are done: filled, cancelled, rejected, triggered. */

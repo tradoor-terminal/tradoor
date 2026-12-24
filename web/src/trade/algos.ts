@@ -23,7 +23,7 @@
  * They run while tradoor is open; a reload ends them, and their resting
  * orders stay on the exchange.
  */
-import { baseOf, isSpot, SPOT_QUOTE, type AlgoSpec, type AlgoState, type Books, type Condition, type FromWorker, type Guards, type MarketInfo } from './protocol';
+import { baseOf, isSpot, LEFT, SPOT_QUOTE, type AlgoSpec, type AlgoState, type Books, type Condition, type FromWorker, type Guards, type MarketInfo } from './protocol';
 import { guard, SPOT_REDUCE, TF_MS, throttle, unanswered, type Candle, type Child, type ChildNow, type Conn } from './venues/common';
 
 /** A size summed from fills, in words: 0.018, not 0.018000000000000002. */
@@ -531,6 +531,7 @@ class Twap extends Algo {
           // Held both ways (hedge mode): the side it trades alone.
           const both = c.state.positions.filter((p) => p.coin === s.coin && p.size !== 0).length > 1;
           const no = await c.flatten(s.coin, this.guards, both ? s.buy !== s.reduceOnly : undefined);
+          if (no?.startsWith(LEFT)) return this.finish('stopped', `The price left its bounds. ${no}`);
           return no ? this.finish('failed', `The price left its bounds, but the position was not closed: ${no}`) : this.finish('stopped', 'The price left its bounds: the position was closed');
         }
         // finish: what is left, all at once.

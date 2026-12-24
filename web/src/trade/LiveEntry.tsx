@@ -13,6 +13,7 @@ import type { DrawingShape } from '../engine/protocol';
 import { toast } from '../lib/toasts';
 import { tl, tlf } from '../lib/i18n';
 import { cancel, closePrefs, flatten, trade } from './client';
+import { LEFT } from './protocol';
 
 type Shape = Pick<DrawingShape, 'points' | 'label' | 'style'>;
 
@@ -75,7 +76,7 @@ export default function LiveEntry(props: {
     }
     setAsking(false);
     const no = await flatten(String(s.account), String(s.coin), s.long === 1);
-    toast(no ? { tone: 'warn', title: tlf('{0} not closed', s.coin), body: no } : { tone: 'info', title: tlf('{0} closed', s.coin), body: tl('At the market') });
+    toast(no ? { tone: 'warn', title: no.startsWith(LEFT) ? tlf('{0} closed', s.coin) : tlf('{0} not closed', s.coin), body: no } : { tone: 'info', title: tlf('{0} closed', s.coin), body: tl('At the market') });
   };
   const st = () => props.shape?.style;
   const name = () => String(st()?.name ?? '');

@@ -7,6 +7,7 @@
 import { assert, assertEquals } from 'jsr:@std/assert';
 import { PARTNER } from '../partner.ts';
 import { DEFAULT_GUARDS, type AccountRef, type OrderRequest } from '../protocol.ts';
+import { tradesOf } from '../trips.ts';
 import { BitgetConn } from './bitget.ts';
 import { unanswered } from './common.ts';
 
@@ -483,6 +484,59 @@ test('an SL that cannot be placed again says so', async () => {
   assertEquals(/stop loss at 44000 .*set it again/.test(no ?? ''), true);
 });
 
+/** Bitget's own answers over REST, through tradoor's server: `says` a path's code and message. */
+function answering(c: any, says: (path: string) => [string, string]) {
+  delete c.rest;
+  const was = globalThis.fetch;
+  globalThis.fetch = (async (_url: string, init: { body: string }) => {
+    const [code, msg] = says(JSON.parse(init.body).path);
+    return new Response(JSON.stringify({ code, msg, data: { list: [] } }));
+  }) as typeof fetch;
+  return () => void (globalThis.fetch = was);
+}
+const GONE_TPSL: [string, string] = ['25575', 'Failed to stop the strategy because the corresponding strategy ID could not be found'];
+
+test('a position closed is closed: its TP and SL, which Bitget took off with it before tradoor asked, are no refusal', async () => {
+  const { c } = conn();
+  bothWays(c);
+  c.onMessage(push('strategy-order', [
+    { symbol: 'BTCUSDT', orderId: '970', posSide: 'long', status: 'live', tpslMode: 'full', takeProfit: '47000' },
+    { symbol: 'BTCUSDT', orderId: '971', posSide: 'long', status: 'live', tpslMode: 'partial', qty: '0.005', stopLoss: '44000' },
+  ]));
+  const noted: string[] = [];
+  c.hub.env.activity = (_: string, what: string) => (how: string) => how === 'refused' && noted.push(what);
+  const asked: string[] = [];
+  const back = answering(c, (path) => (asked.push(path), path.endsWith('cancel-strategy-order') ? GONE_TPSL : ['00000', 'success']));
+  try {
+    assertEquals(await c.flatten('BTC', { maxUsd: 0, band: 0, slippage: 0.01 }, true), null);
+    assertEquals([asked.filter((p) => p.endsWith('cancel-strategy-order')).length, noted], [2, []]);
+  } finally {
+    back();
+  }
+});
+
+test('closed, and its TP / SL could not be taken off for another reason: said as that, not as a close refused', async () => {
+  const { c } = conn();
+  bothWays(c);
+  c.onMessage(push('strategy-order', [{ symbol: 'BTCUSDT', orderId: '972', posSide: 'long', status: 'live', tpslMode: 'full', stopLoss: '44000' }]));
+  const back = answering(c, (path) => (path.endsWith('cancel-strategy-order') ? ['40010', 'Request timed out'] : ['00000', 'success']));
+  try {
+    assertEquals(await c.flatten('BTC', { maxUsd: 0, band: 0, slippage: 0.01 }, true), 'Closed, but its TP / SL could not be taken off: Request timed out (40010)');
+  } finally {
+    back();
+  }
+});
+
+test('a reduce-only order that ended with the position is no refusal of the close either, alone or among several', async () => {
+  for (const ids of [['1'], ['1', '2']]) {
+    const { c } = conn((m) => (m.topic === 'place-order' ? { event: 'trade', id: m.id, code: '0', args: [{ code: '0' }] } : ids.length === 1 ? { event: 'error', id: m.id, code: '25204', msg: 'Order does not exist' } : { event: 'trade', id: m.id, code: '0', args: m.args.map(() => ({ code: '25204', msg: 'Order does not exist' })) }));
+    bothWays(c);
+    c.onMessage(push('order', ids.map((orderId) => ({ symbol: 'BTCUSDT', orderId, side: 'sell', posSide: 'long', orderType: 'limit', price: '47000', qty: '0.002', cumExecQty: '0', orderStatus: 'live', reduceOnly: 'yes' }))));
+    assertEquals(c.state.orders.length, ids.length);
+    assertEquals(await c.flatten('BTC', { maxUsd: 0, band: 0, slippage: 0.01 }, true), null);
+  }
+});
+
 test('held both ways, closing one side leaves the other and its TP / SL', async () => {
   const { c, sent, rest } = conn();
   bothWays(c);
@@ -541,4 +595,38 @@ test("in hedge mode a resting close is read as one by its side and posSide, with
     { symbol: 'BTCUSDT', orderId: '991', side: 'sell', posSide: 'short', orderType: 'limit', price: '46000', qty: '0.01', orderStatus: 'live', reduceOnly: 'no' },
   ]));
   assertEquals(c.state.orders.map((o: any) => o.reduceOnly), [true, false]);
+});
+
+test('opened on the laptop and closed on the phone, each with a key of its own: the journal is told of one trade', async () => {
+  const at = 1_766_588_400_000;
+  // As each comes: pushed as it happens, or read back over REST, some ms later by Bitget's own time there.
+  const fill = (execId: string, side: string, price: string, t: number, rest = false) => ({ symbol: 'BTCUSDT', category: 'USDT-FUTURES', execId, orderId: `o${execId}`, side, execPrice: price, execQty: '0.01', tradeSide: side === 'buy' ? 'open' : 'close', feeDetail: [{ feeCoin: 'USDT', fee: '-0.1' }], ...(rest ? { createdTime: String(t + 7) } : { execTime: String(t) }) });
+  const held = (c: any, size: string) => c.onMessage(push('position', size === '0' ? [] : [{ symbol: 'BTCUSDT', posSide: 'long', holdMode: 'one_way_mode', size, avgPrice: '47000', markPrice: '46900', marginMode: 'crossed', leverage: '10' }], 'snapshot'));
+  const device = async (key: string, fills: unknown[]) => {
+    const { c } = conn();
+    c.ref = { ...c.ref, owner: key };
+    c.rest = async (_m: string, path: string, params: any) => ({ error: null, data: path.endsWith('/account/settings') ? { uid: '1234567890', holdMode: 'one_way_mode' } : path.endsWith('/trade/fills') && params.category === 'USDT-FUTURES' ? { list: fills } : { list: [] } });
+    await c.snapshot(false, true);
+    return { c, told: () => tradesOf(c.ref, c.state, () => 'bitget-perp:BTCUSDT') };
+  };
+  const laptop = await device('LaptopKey', []);
+  laptop.c.onMessage(push('fill', [fill('1', 'buy', '47000', at)]));
+  held(laptop.c, '0.01');
+  const phone = await device('PhoneKey', [fill('1', 'buy', '47000', at, true)]);
+  held(phone.c, '0.01');
+  phone.c.onMessage(push('strategy-order', [{ symbol: 'BTCUSDT', orderId: '980', posSide: 'long', status: 'live', tpslMode: 'full', stopLoss: '46000' }]));
+  assertEquals(phone.told().map((t) => [t.closedAt, t.stop]), [[undefined, 46_000]]);
+  // Closed on the phone, its stop gone before tradoor asked: what the close answers changes nothing of what filled.
+  const back = answering(phone.c, (path) => (path.endsWith('cancel-strategy-order') ? GONE_TPSL : ['00000', 'success']));
+  try {
+    assertEquals(await phone.c.flatten('BTC', { maxUsd: 0, band: 0, slippage: 0.01 }), null);
+  } finally {
+    back();
+  }
+  for (const { c } of [laptop, phone]) (c.onMessage(push('fill', [fill('2', 'sell', '46800', at + 60_000)])), held(c, '0'));
+  const [l, p] = [laptop.told(), phone.told()];
+  assertEquals([l.length, p.length], [1, 1]);
+  assertEquals([l[0]!.source, p[0]!.source], [`bitget:mainnet:1234567890:BTC:${at}`, `bitget:mainnet:1234567890:BTC:${at + 7}`].map((s) => s.replace('mainnet', laptop.c.ref.network)));
+  assertEquals([l[0]!.was, p[0]!.was], [`bitget:${laptop.c.ref.network}:laptopkey:BTC:${at}`, `bitget:${laptop.c.ref.network}:phonekey:BTC:${at + 7}`]);
+  for (const t of [l[0]!, p[0]!]) assertEquals([t.side, t.entry, t.exit, t.closedAt], ['long', 47_000, 46_800, at + 60_000]);
 });

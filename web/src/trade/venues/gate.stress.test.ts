@@ -9,7 +9,7 @@
  */
 import { assertEquals } from 'jsr:@std/assert';
 import { DEFAULT_GUARDS, type AccountRef } from '../protocol.ts';
-import { GateConn } from './gate.ts';
+import { GateConn, refusal } from './gate.ts';
 
 const test = (name: string, fn: () => Promise<void> | void) => Deno.test({ name, fn, sanitizeOps: false, sanitizeResources: false });
 
@@ -38,7 +38,7 @@ class Gate {
   refuse = 0;
   log: string[] = [];
   private n = 0;
-  constructor(private random: () => number) {}
+  constructor(readonly random: () => number) {}
   /** Nineteen digits, as Gate's are: past what a number holds exactly. */
   id = () => `58${String(++this.n).padStart(17, '0')}`;
   private no = () => this.refuse > 0 && this.random() < this.refuse;
@@ -154,20 +154,25 @@ class Gate {
   rest(method: string, path: string, _params: any, json: any): { error: string | null; data: any } {
     if (method === 'GET') {
       if (path === '/orders') return { error: null, data: [...this.orders.values()].map((o) => this.orderRow(o)) };
+      // One order, by Gate's id or by its text while it is open.
+      if (path.startsWith('/orders/')) {
+        const o = [...this.orders.values()].find((x) => [x.id, x.text].includes(path.slice(8)));
+        return o ? { error: null, data: this.orderRow(o) } : { error: refusal('ORDER_NOT_FOUND', 'Order not found'), data: null };
+      }
       if (path === '/price_orders') return { error: null, data: [...this.trigs.values()].map((t) => this.trigRow(t)) };
       if (path === '/accounts') return { error: null, data: { user: 1, total: '10000', unrealised_pnl: '0', position_margin: '0', order_margin: '0', available: '10000' } };
       if (path === '/positions') return { error: null, data: this.pos ? [{ contract: 'BTC_USDT', size: this.pos, leverage: '0', cross_leverage_limit: '10', value: String(Math.abs(coins(this.pos)) * this.mark), margin: '10', entry_price: String(this.avg), mark_price: String(this.mark), liq_price: '0', unrealised_pnl: '0', pnl_fund: '0' }] : [] };
       return { error: null, data: [] };
     }
     if (path.endsWith('/leverage')) return { error: null, data: {} };
-    const word = (no: { label: string; message: string } | null) => ({ error: no ? `${no.message} (${no.label})` : null, data: {} });
+    const word = (no: { label: string; message: string } | null) => ({ error: no ? refusal(no.label, no.message) : null, data: {} });
     if (path === '/orders' && method === 'POST') return word(this.place(json));
     if (path.startsWith('/orders/') && method === 'DELETE') return word(this.cancel(path.slice(8)));
     if (path.startsWith('/orders/') && method === 'PUT') return word(this.amend(path.slice(8), json));
     if (this.no()) return { error: 'refused, by chance (SERVER_ERROR)', data: null };
     if (path.startsWith('/price_orders/') && method === 'DELETE') {
       const t = this.trigs.get(path.slice(14));
-      if (!t) return { error: 'no such order (ORDER_NOT_FOUND)', data: null };
+      if (!t) return { error: refusal('ORDER_NOT_FOUND', 'Order not found'), data: null };
       this.trigs.delete(t.id);
       this.autoorders();
       this.log.push(`cancel trig ${t.orderType} ${t.trigger}`);
@@ -199,18 +204,20 @@ function connect(ex: Gate) {
     hub.books.BTC = { bid: ex.mark, ask: ex.mark };
     for (const m of ex.out.splice(0)) c.onMessage(m);
   };
+  // As Bitget's (`bitget.stress.test.ts`): with the answer, or some time after it.
+  const pushed = () => (ex.random() < 0.5 ? flush() : void setTimeout(flush, 0));
   c.ws = {
     readyState: WebSocket.OPEN,
     send(s: string) {
       const m = JSON.parse(s);
       const answer = ex.socket(m);
-      queueMicrotask(() => (c.onMessage({ request_id: m.payload.req_id, ack: true }), c.onMessage(answer), flush()));
+      queueMicrotask(() => (c.onMessage({ request_id: m.payload.req_id, ack: true }), c.onMessage(answer), pushed()));
     },
   };
   c.readyNow();
   c.rest = async (method: string, path: string, params: any = {}, json?: any) => {
     const r = ex.rest(method, path, params, json);
-    queueMicrotask(flush);
+    queueMicrotask(pushed);
     return r;
   };
   return { c, flush };

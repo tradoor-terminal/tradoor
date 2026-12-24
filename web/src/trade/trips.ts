@@ -2,10 +2,12 @@
  * A trading account's fills as round trips: a position from flat back to
  * flat, or still open. Pure, for the journal sync.
  */
-import type { Fill } from './protocol';
+import { isExit, type AccountRef, type AccountState, type Fill } from './protocol';
 
 export interface Trip {
   source: string;
+  /** What it went by before its account's own number was known: the API key, of which each device may have another. */
+  was?: string;
   market: string;
   side: 'long' | 'short';
   entry: number;
@@ -34,6 +36,32 @@ export interface TripFill {
 const MAX_FILLS = 100;
 
 const EPS = 1e-9;
+
+/**
+ * An account's trades for the journal, each named by the account, the coin and when it opened: the same on every
+ * device the account is on, so one opened on a laptop and closed on a phone is one trade.
+ */
+export function tradesOf(a: AccountRef, s: AccountState, marketOf: (coin: string) => string | null): Trip[] {
+  const coins = new Set([...s.fills.map((f) => f.coin), ...s.positions.filter((p) => p.size !== 0).map((p) => p.coin)]);
+  const name = (who: string, coin: string) => `${a.venue}:${a.network}:${who.toLowerCase()}${a.accountIndex ? `#${a.accountIndex}` : ''}:${coin}`;
+  const out: Trip[] = [];
+  for (const coin of coins) {
+    const market = marketOf(coin);
+    if (!market) continue;
+    const p = s.positions.find((x) => x.coin === coin);
+    const trips = tripsOf(s.fills.filter((f) => f.coin === coin), p?.size ?? 0, name(s.uid || a.owner, coin), market, p?.leverage || 1);
+    if (s.uid) for (const t of trips) t.was = `${name(a.owner, coin)}:${t.openedAt}`;
+    // The one still open carries the take profit and stop set on it now; the server keeps the last once it closes.
+    const live = trips.find((t) => t.closedAt === undefined);
+    if (live) {
+      const exits = s.orders.filter((o) => o.coin === coin && isExit(o) && o.trigger !== null);
+      live.target = exits.find((o) => /take profit/i.test(o.kind))?.trigger ?? undefined;
+      live.stop = exits.find((o) => /stop/i.test(o.kind))?.trigger ?? undefined;
+    }
+    out.push(...trips);
+  }
+  return out;
+}
 
 /**
  * One coin's fills as round trips. `now` is the position held now (signed):

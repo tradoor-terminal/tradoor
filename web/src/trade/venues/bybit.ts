@@ -61,8 +61,11 @@ const WORDS: Record<string, string> = {
   '110125': 'Bybit wants its terms for this market accepted first: do that on Bybit',
   '110132': 'Bybit does not offer this where the account is',
   '170131': 'Not enough free in your Bybit account',
+  '170139': 'Bybit has no such order open: it filled',
   '170140': "Below Bybit's smallest order",
+  '170142': 'Bybit has no such order open: it was cancelled',
   '170143': 'Bybit has no such order open: it filled, or was cancelled',
+  '170190': 'Bybit has no such order open: it was cancelled',
   '170193': "The price is above what Bybit takes for a buy now",
   '170194': "The price is below what Bybit takes for a sell now",
   '170213': 'Bybit has no such order open: it filled, or was cancelled',
@@ -259,7 +262,7 @@ export class BybitConn extends CexConn<BybitHub> {
     const query = method === 'GET' ? queryOf(params as Params) : '';
     const body = method === 'POST' ? JSON.stringify(params) : '';
     const headers = await signedHeaders(c, this.hub.reach.now(), query || body);
-    return this.answer(await this.hub.reach.signed(this.hub.env, this.hub.hosts.rest, { method, path, query, body, headers: PARTNER.bybit && method === 'POST' ? { ...headers, 'X-Referer': PARTNER.bybit } : headers }));
+    return this.answer(await this.hub.reach.signed(this.hub.env, this.hub.hosts.rest, { method, path, query, body, headers, ...(PARTNER.bybit && method === 'POST' ? { partner: { 'X-Referer': PARTNER.bybit } } : {}) }));
   }
 
   private answer(r: Carried): Answer {

@@ -211,6 +211,8 @@ export interface Fill {
 }
 
 export interface AccountState {
+  /** The exchange's own number of the account, where it says: the same whichever key opens it, on every device. */
+  uid?: string;
   value: number;
   marginUsed: number;
   notional: number;
@@ -252,6 +254,9 @@ export interface Guards {
   /** A market order's worst price, as a fraction past the best. */
   slippage: number;
 }
+
+/** How a close that went through begins when something of the position's TP / SL stays: anything else a close answers is why it did not. */
+export const LEFT = 'Closed, but its TP / SL could not be taken off';
 
 export const DEFAULT_GUARDS: Guards = { maxUsd: 25_000, band: 0.05, slippage: 0.01 };
 

@@ -12,7 +12,7 @@
  */
 import { loadLighterSigner } from '../lighter-signer';
 import { fromHex, toHex } from '../signer';
-import { isSpot, type AccountRef, type Fill, type FundingPay, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position } from '../protocol';
+import { isSpot, LEFT, type AccountRef, type Fill, type FundingPay, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position } from '../protocol';
 import { emptyState, Follows, guard, isPartial, num, partialSize, throttle, tpslOf, triggerLimit, type Candle, type Child, type Conn, type Env, type Hub } from './common';
 import { LIGHTER_TAG } from '../counted';
 
@@ -697,11 +697,12 @@ export class LighterConn implements Conn {
       if (no) return exits.length ? `${no} (its TP / SL are kept)` : no;
     }
     if (!exits.length || !m) return null;
-    return this.send(`Cancel ${coin}'s TP / SL`, async (sign) => {
+    const no = await this.send(`Cancel ${coin}'s TP / SL`, async (sign) => {
       const out = [];
       for (const o of exits) out.push(await sign({ op: 'cancel', market: m.id, index: o.oid }));
       return out;
     });
+    return no && `${LEFT}: ${no}`;
   }
 
   // ---- an algo's own orders, by client order index ----

@@ -188,11 +188,11 @@ export interface ExchangeReply {
   response?: string | { type: string; data?: { statuses?: (OrderStatus | { error: string })[] } };
 }
 
-/** The first refusal in a reply, in words; null when everything went through. */
-export function refusal(reply: ExchangeReply): string | null {
+/** The first refusal in a reply, in words; null when everything went through. `off`: orders that are to be gone, and one that is already is no refusal. */
+export function refusal(reply: ExchangeReply, off = false): string | null {
   if (reply.status !== 'ok') return typeof reply.response === 'string' ? inWords(reply.response) : 'Refused';
   const statuses = typeof reply.response === 'object' ? (reply.response.data?.statuses ?? []) : [];
-  for (const s of statuses) if (typeof s === 'object' && s && 'error' in s) return inWords(s.error);
+  for (const s of statuses) if (typeof s === 'object' && s && 'error' in s && !(off && /never placed, already cancell?ed, or filled/i.test(s.error))) return inWords(s.error);
   return null;
 }
 

@@ -28,7 +28,7 @@
 //! draws positions as before, and none is written down.
 
 use tradoor_limits::Limited;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hasher};
 use std::sync::Arc;
 use std::time::Duration;
@@ -894,12 +894,17 @@ pub async fn create(State(state): State<AppState>, headers: HeaderMap, Json(body
 /// Trades synced at most in one call: a trading account's history, in round trips.
 const MAX_SYNC: usize = 2_000;
 
-/// `POST /api/journal/sync` `{trades: [{source, market, side, entry, qty, openedAt, exit?, closedAt?, fees?, leverage?, fills?, stop?, target?}]}`:
+/// `POST /api/journal/sync` `{trades: [{source, was?, market, side, entry, qty, openedAt, exit?, closedAt?, fees?, leverage?, fills?, stop?, target?}]}`:
 /// a trading account's round trips, worked out in the browser from its fills,
 /// written once each by `source` and brought up to date on every call. Price
 /// does not decide them (`auto` off): what they made is what the exchange
-/// filled. An open one is open until a call closes it; its notes and strategy
-/// are the reader's, and left as they are.
+/// filled. An open one is open until a call closes it, and closed is closed:
+/// a laptop asleep since does not open again what the phone closed. Its notes
+/// and strategy are the reader's, and left as they are.
+///
+/// A trade opened on one device and closed on another is one (`Synced`): `was`
+/// is what its account went by before its own number was known, its API key,
+/// of which each device may have another.
 pub async fn sync(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     let owner = owner(&headers)?;
     // For the order system's accounts (`may_trade`); trades synced before stay deletable (`delete_synced`).
@@ -916,27 +921,89 @@ pub async fn sync(State(state): State<AppState>, headers: HeaderMap, Json(body):
     Ok(Json(json!({ "synced": written, "left": left })))
 }
 
+/// How far apart one trade's opening may be told by two devices: an exchange gives a fill read back a time of its
+/// own, some ms from the one it pushed as it happened.
+const SAME_MS: i64 = 1_000;
+
+/// A trade's `source` is its account and coin, then when it opened: `bitget:mainnet:1234567890:BTC:1766588400123`.
+fn source_parts(source: &str) -> Option<(&str, i64)> {
+    let (of, at) = source.rsplit_once(':')?;
+    Some((of, at.parse().ok()?))
+}
+
+/// The synced trades an account's journal holds, to know one of them told by another device or under another key.
+struct Synced {
+    /// By account and coin, then when each opened: its side.
+    held: HashMap<String, BTreeMap<i64, String>>,
+    /// Those the call names itself: each is a trade of its own, however close to another it opened.
+    named: HashSet<String>,
+}
+
+impl Synced {
+    fn of(rows: impl Iterator<Item = (String, String)>, named: HashSet<String>) -> Self {
+        let mut held: HashMap<String, BTreeMap<i64, String>> = HashMap::new();
+        for (source, side) in rows {
+            if let Some((of, at)) = source_parts(&source) {
+                held.entry(of.to_string()).or_default().insert(at, side);
+            }
+        }
+        Self { held, named }
+    }
+
+    /// The one held that is the trade `source` (which `was` another name before) and goes by neither; of `side`, unless it is not known.
+    fn twin(&self, source: &str, was: Option<&str>, side: Option<&str>) -> Option<String> {
+        let (of, at) = source_parts(source)?;
+        [Some(of), was.and_then(source_parts).map(|(of, _)| of)]
+            .into_iter()
+            .flatten()
+            .flat_map(|of| self.held.get(of).into_iter().flat_map(move |by| by.range(at.saturating_sub(SAME_MS)..=at.saturating_add(SAME_MS)).map(move |(t, s)| (format!("{of}:{t}"), (t - at).abs(), s))))
+            .filter(|(name, _, s)| side.is_none_or(|side| *s == side) && !self.named.contains(name))
+            .min_by_key(|(_, apart, _)| *apart)
+            .map(|(name, _, _)| name)
+    }
+
+    fn drop(&mut self, source: &str) {
+        if let Some((of, at)) = source_parts(source)
+            && let Some(by) = self.held.get_mut(of)
+        {
+            by.remove(&at);
+        }
+    }
+}
+
 /// The trades of a sync written down or brought up to date, and how many new
 /// ones there was no room for: an account keeps `most` at most, those taken out
 /// counted too, as each stays as a row that keeps it out.
 async fn keep_synced(client: &tokio_postgres::Client, owner: &str, list: &[Value], most: i64) -> ApiResult<(usize, usize)> {
     let now = now_ms();
     // The ones taken out of the journal stay out.
-    let skip: std::collections::HashSet<String> = client.query("SELECT source FROM journal_skip WHERE owner = $1", &[&owner]).await?.iter().map(|r| r.get(0)).collect();
+    let named: HashSet<String> = list.iter().filter_map(|t| Some(t.get("source")?.as_str()?.trim().to_string())).collect();
+    let skip: HashSet<String> = client.query("SELECT source FROM journal_skip WHERE owner = $1", &[&owner]).await?.iter().map(|r| r.get(0)).collect();
+    let skipped = Synced::of(skip.iter().map(|s| (s.clone(), String::new())), named.clone());
     let held = client.query_one("SELECT count(*), COALESCE(sum(pg_column_size(fills)), 0)::bigint FROM journal_trade WHERE owner = $1", &[&owner]).await?;
     if held.get::<_, i64>(1) >= MAX_FILL_BYTES {
         return Err(ApiError::bad_request("this journal holds as many fills as it may"));
     }
     let mut room = most - held.get::<_, i64>(0) - skip.len() as i64;
-    let sources: Vec<&str> = list.iter().filter_map(|t| t.get("source")?.as_str()).map(str::trim).collect();
-    let mut known: std::collections::HashSet<String> =
-        client.query("SELECT source FROM journal_trade WHERE owner = $1 AND source = ANY($2)", &[&owner, &sources]).await?.iter().map(|r| r.get(0)).collect();
+    let rows: Vec<(String, String)> = client.query("SELECT source, side FROM journal_trade WHERE owner = $1 AND source IS NOT NULL", &[&owner]).await?.iter().map(|r| (r.get(0), r.get(1))).collect();
+    let mut known: HashSet<String> = rows.iter().map(|(s, _)| s.clone()).collect();
+    let mut kept = Synced::of(rows.into_iter(), named);
     let (mut written, mut left) = (0, 0);
     for t in list {
         let b = t.as_object().ok_or_else(|| ApiError::bad_request("each trade must be a JSON object"))?;
         let source = short_text(b, "source")?.filter(|s| !s.is_empty() && s.len() <= 200).ok_or_else(|| ApiError::bad_request("source is required"))?;
-        if skip.contains(&source) {
+        let was = short_text(b, "was")?;
+        // Under another name it stays out as well, unless it is here by this one: a double of it was what was taken out.
+        if skip.contains(&source) || (!known.contains(&source) && skipped.twin(&source, was.as_deref(), None).is_some()) {
             continue;
+        }
+        // Told by another device, or under the key it went by before: the same trade, from now on by this name.
+        if !known.contains(&source)
+            && let Some(old) = kept.twin(&source, was.as_deref(), b.get("side").and_then(Value::as_str))
+        {
+            client.execute("UPDATE journal_trade SET source = $3 WHERE owner = $1 AND source = $2", &[&owner, &old, &source]).await?;
+            kept.drop(&old);
+            known.insert(source.clone());
         }
         let fresh = !known.contains(&source);
         if fresh && room <= 0 {
@@ -980,9 +1047,10 @@ async fn keep_synced(client: &tokio_postgres::Client, owner: &str, list: &[Value
                    target = CASE WHEN EXCLUDED.status = 'open' THEN EXCLUDED.target ELSE COALESCE(NULLIF(journal_trade.target, journal_trade.entry), EXCLUDED.entry) END,
                    qty = EXCLUDED.qty, status = EXCLUDED.status, closed_at = EXCLUDED.closed_at, exit = EXCLUDED.exit, fees = EXCLUDED.fees,
                    leverage = EXCLUDED.leverage, fills = EXCLUDED.fills, updated_at = EXCLUDED.updated_at
-                 WHERE (journal_trade.status, journal_trade.qty, journal_trade.entry, journal_trade.exit, journal_trade.fees, journal_trade.fills)
+                 WHERE (journal_trade.status = 'open' OR EXCLUDED.status <> 'open')
+                   AND ((journal_trade.status, journal_trade.qty, journal_trade.entry, journal_trade.exit, journal_trade.fees, journal_trade.fills)
                        IS DISTINCT FROM (EXCLUDED.status, EXCLUDED.qty, EXCLUDED.entry, EXCLUDED.exit, EXCLUDED.fees, EXCLUDED.fills)
-                    OR (EXCLUDED.status = 'open' AND (journal_trade.stop, journal_trade.target) IS DISTINCT FROM (EXCLUDED.stop, EXCLUDED.target))",
+                    OR (EXCLUDED.status = 'open' AND (journal_trade.stop, journal_trade.target) IS DISTINCT FROM (EXCLUDED.stop, EXCLUDED.target)))",
                 &[&owner, &source, &market, &side.id(), &opened_at, &entry, &qty, &status, &closed_at.filter(|_| done), &exit.filter(|_| done), &fees, &now, &leverage, &stop, &target, &fills],
             )
             .await?;
@@ -1271,7 +1339,8 @@ mod tests {
         let Some(pool) = crate::training::scenarios::database().await else { return };
         let owner = format!("journal-test-{}", now_ms());
         let client = pool.get().await.unwrap();
-        let trades = |n: std::ops::Range<i64>, qty: f64| n.map(|i| json!({ "source": format!("gate:{i}"), "market": "binance-perp:BTCUSDT", "side": "long", "entry": 100, "qty": qty, "openedAt": i })).collect::<Vec<_>>();
+        // A minute apart: a moment apart, one told by two devices is what they would be.
+        let trades = |n: std::ops::Range<i64>, qty: f64| n.map(|i| json!({ "source": format!("gate:{}", i * 60_000), "market": "binance-perp:BTCUSDT", "side": "long", "entry": 100, "qty": qty, "openedAt": i * 60_000 })).collect::<Vec<_>>();
         assert_eq!(keep_synced(&client, &owner, &trades(0..5, 1.0), 3).await.unwrap(), (3, 2), "as many as there is room for");
         assert_eq!(keep_synced(&client, &owner, &trades(0..5, 2.0), 3).await.unwrap(), (3, 2), "those held are still brought up to date");
         let sizes: Vec<f64> = client.query("SELECT qty FROM journal_trade WHERE owner = $1", &[&owner]).await.unwrap().iter().map(|r| r.get(0)).collect();
@@ -1292,6 +1361,52 @@ mod tests {
         let saved: Vec<i64> = client.query("SELECT saved_at FROM journal_review WHERE owner = $1 ORDER BY week", &[&owner]).await.unwrap().iter().map(|r| r.get(0)).collect();
         assert_eq!(saved, [1, 9]);
         for table in ["journal_trade", "journal_skip", "journal_review"] {
+            client.execute(&format!("DELETE FROM {table} WHERE owner = $1"), &[&owner]).await.unwrap();
+        }
+    }
+
+    /// Opened on the laptop, closed on the phone: one trade, whichever tells it, and closed once it is.
+    #[tokio::test]
+    async fn a_trade_told_by_two_devices_is_one_and_stays_closed() {
+        let Some(pool) = crate::training::scenarios::database().await else { return };
+        let owner = format!("journal-devices-{}", now_ms());
+        let client = pool.get().await.unwrap();
+        let at = 1_766_588_400_000_i64;
+        let name = |who: &str, at: i64| format!("bitget:mainnet:{who}:BTC:{at}");
+        let trade = |source: String, was: Option<String>, opened: i64, closed: bool| {
+            let mut t = json!({ "source": source, "was": was, "market": "bitget-perp:BTCUSDT", "side": "long", "entry": 47_000, "qty": 0.01, "openedAt": opened, "stop": 46_000 });
+            if closed {
+                t["exit"] = json!(46_800);
+                t["closedAt"] = json!(at + 60_000);
+            }
+            t
+        };
+        let rows = async || -> Vec<(String, String)> { client.query("SELECT source, status FROM journal_trade WHERE owner = $1 ORDER BY opened_at, id", &[&owner]).await.unwrap().iter().map(|r| (r.get(0), r.get(1))).collect() };
+        // The laptop, as it went by its key; then the phone, by a key of its own, which read the fill back 7 ms later.
+        keep_synced(&client, &owner, &[trade(name("laptopkey", at), None, at, false)], 9).await.unwrap();
+        keep_synced(&client, &owner, &[trade(name("77", at), Some(name("laptopkey", at)), at, false)], 9).await.unwrap();
+        assert_eq!(rows().await, [(name("77", at), "open".to_string())], "by the account's number from now on");
+        keep_synced(&client, &owner, &[trade(name("77", at + 7), Some(name("phonekey", at + 7)), at + 7, true)], 9).await.unwrap();
+        assert_eq!(rows().await, [(name("77", at + 7), "loss".to_string())], "closed by the phone, and still one trade");
+        // The laptop wakes with what it knew when it slept.
+        keep_synced(&client, &owner, &[trade(name("77", at), Some(name("laptopkey", at)), at, false)], 9).await.unwrap();
+        assert_eq!(rows().await, [(name("77", at), "loss".to_string())], "closed is closed");
+        // Two of one device within the second are two; another account's at the same moment is another.
+        keep_synced(&client, &owner, &[trade(name("77", at), None, at, true), trade(name("77", at + 500), None, at + 500, true)], 9).await.unwrap();
+        keep_synced(&client, &owner, &[trade(name("88", at), None, at, true)], 9).await.unwrap();
+        assert_eq!(rows().await.len(), 3);
+        // Taken out of the journal, it stays out under its other names as well.
+        client.execute("DELETE FROM journal_trade WHERE owner = $1", &[&owner]).await.unwrap();
+        client.execute("INSERT INTO journal_skip (owner, source, at) VALUES ($1, $2, 0)", &[&owner, &name("laptopkey", at)]).await.unwrap();
+        keep_synced(&client, &owner, &[trade(name("77", at + 7), Some(name("laptopkey", at + 7)), at + 7, true)], 9).await.unwrap();
+        assert_eq!(rows().await, []);
+        // One held twice from before, under each device's key: the one taken out, the other goes on.
+        client.execute("DELETE FROM journal_skip WHERE owner = $1", &[&owner]).await.unwrap();
+        keep_synced(&client, &owner, &[trade(name("77", at), None, at, false)], 9).await.unwrap();
+        client.execute("INSERT INTO journal_skip (owner, source, at) VALUES ($1, $2, 0)", &[&owner, &name("phonekey", at)]).await.unwrap();
+        keep_synced(&client, &owner, &[trade(name("77", at), Some(name("phonekey", at)), at, true)], 9).await.unwrap();
+        assert_eq!(rows().await, [(name("77", at), "loss".to_string())]);
+        for table in ["journal_trade", "journal_skip"] {
             client.execute(&format!("DELETE FROM {table} WHERE owner = $1"), &[&owner]).await.unwrap();
         }
     }

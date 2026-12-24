@@ -22,9 +22,9 @@
  * (`BTC/USDT`) goes there, and its orders, fills and coins join the account's.
  */
 import { PARTNER } from '../partner';
-import { baseOf, isSpot, type AccountRef, type Fill, type FundingPay, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position } from '../protocol';
+import { baseOf, isSpot, LEFT, type AccountRef, type Fill, type FundingPay, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position } from '../protocol';
 import { midOf, reprice } from '../reprice';
-import { emptyState, ENDED, Follows, guard, isPartial, notNow, num, partialSize, SPOT_UNREAD, throttle, TF_MS, tpslOf, type Candle, type Child, type ChildNow, type Conn, type Env, type Hub, type Look } from './common';
+import { emptyState, ENDED, Follows, guard, isPartial, NO_SUCH, notNow, num, partialSize, SPOT_UNREAD, throttle, TF_MS, tpslOf, type Candle, type Child, type ChildNow, type Conn, type Env, type Hub, type Look } from './common';
 import { became, GateSpot, GateSpotHub, spotWords } from './gate-spot';
 import { Kids, OrderLists, Turns, type Asked } from './lists';
 import { carry, hmac512hex, queryOf, sha512hex } from './rest';
@@ -74,6 +74,7 @@ const WORDS: Record<string, string> = {
   INSUFFICIENT_AVAILABLE: 'Not enough balance for it',
   BALANCE_NOT_ENOUGH: 'Not enough balance for it',
   ORDER_NOT_FOUND: 'Gate has no such order',
+  ORDER_FINISHED: 'Gate has no such order open: it filled, or was cancelled',
   ORDER_FOK: 'Fill or kill, and it could not fill at once',
   ORDER_POC_IMMEDIATE: 'Post only, and it would have crossed the book',
   REDUCE_ONLY_FAIL: 'Reduce only, and there is no position for it to reduce',
@@ -84,7 +85,7 @@ const WORDS: Record<string, string> = {
   POSITION_EMPTY: 'There is no position',
   USER_NOT_FOUND: 'This account has no futures account on Gate yet: open one there first',
 };
-const refusal = (label: unknown, message: unknown) => WORDS[String(label)] ?? (message ? `${message}${label ? ` (${label})` : ''}` : `Refused (${label})`);
+export const refusal = (label: unknown, message: unknown) => WORDS[String(label)] ?? (message ? `${message}${label ? ` (${label})` : ''}` : `Refused (${label})`);
 
 /** A Gate WebSocket API request's signature: event, channel, the request as JSON and the time, a line each. */
 export const apiSignText = (channel: string, param: unknown, time: number) => `api\n${channel}\n${JSON.stringify(param)}\n${time}`;
@@ -559,6 +560,7 @@ export class GateConn implements Conn {
     // The user id names the account's channels: the login's, else the account's own.
     await this.readAccount();
     this.uid ||= got.uid;
+    if (this.uid) this.state.uid = this.uid;
     await this.listen(sock);
     clearInterval(this.ping);
     let n = 0;
@@ -619,6 +621,7 @@ export class GateConn implements Conn {
     const [a, p] = await Promise.all([this.rest('GET', '/accounts'), this.rest('GET', '/positions', { holding: 'true' })]);
     if (!a.error && a.data && this.turns.account.takes(n.account)) {
       this.uid ||= String(a.data.user ?? '');
+      if (this.uid) this.state.uid = this.uid;
       this.state.twoSided = this.dual = a.data.position_mode ? a.data.position_mode === 'dual' : !!a.data.in_dual_mode;
       this.state.value = num(a.data.total) + num(a.data.unrealised_pnl);
       this.state.marginUsed = num(a.data.position_margin) + num(a.data.order_margin);
@@ -916,13 +919,23 @@ export class GateConn implements Conn {
     const payload = { req_id: id, timestamp: String(time), api_key: c.k, signature, req_param: param, ...(channel === 'futures.order_place' ? { req_header: { 'X-Gate-Channel-Id': PARTNER.gate } } : {}) };
     this.ws.send(JSON.stringify({ time, channel, event: 'api', payload }));
     const m = await reply;
-    if (String(m.header?.status) === '200') return null;
+    if (String(m.header?.status) === '200') return this.learn(m.data?.result), null;
     return refusal(m.data?.errs?.label, m.data?.errs?.message);
+  }
+
+  /** An algo's order as the answer to placing it has it: Gate's id of it, known before its push comes. */
+  private learn(o: any) {
+    const id = o?.id_string ?? o?.id;
+    if (o?.text && id) this.kids.told(String(o.text), String(id));
   }
 
   private async overRest(channel: string, param: Record<string, unknown>): Promise<string | null> {
     const { order_id, ...rest } = param as { order_id?: string } & Record<string, unknown>;
-    if (channel === 'futures.order_place') return (await this.rest('POST', '/orders', {}, param)).error;
+    if (channel === 'futures.order_place') {
+      const r = await this.rest('POST', '/orders', {}, param);
+      if (!r.error) this.learn(r.data);
+      return r.error;
+    }
     if (channel === 'futures.order_cancel') return (await this.rest('DELETE', `/orders/${order_id}`)).error;
     if (channel === 'futures.order_amend') return (await this.rest('PUT', `/orders/${order_id}`, {}, rest)).error;
     return `No REST route for ${channel}`;
@@ -1016,7 +1029,7 @@ export class GateConn implements Conn {
     if (placed.error) return placed.error;
     const gone = await this.rest('DELETE', `/price_orders/${id.slice(1)}`);
     void this.snapshot();
-    return gone.error ? `Placed at ${price}, but the old one stays: ${gone.error}` : null;
+    return gone.error && !NO_SUCH.test(gone.error) ? `Placed at ${price}, but the old one stays: ${gone.error}` : null;
   }
 
   async leverage(coin: string, lev: number, cross: boolean): Promise<string | null> {
@@ -1077,7 +1090,7 @@ export class GateConn implements Conn {
         for (const o of old) {
           // The old one left in place would fire beside the new: said, so it can be cancelled by hand.
           const gone = await this.rest('DELETE', `/price_orders/${this.orderIds.get(o.oid)!.slice(1)}`);
-          if (gone.error && !/ORDER_NOT_FOUND/.test(gone.error)) first ??= `${isTp ? 'TP' : 'SL'} set at ${at}, but the old one at ${o.trigger} stays: ${gone.error}`;
+          if (gone.error && !NO_SUCH.test(gone.error)) first ??= `${isTp ? 'TP' : 'SL'} set at ${at}, but the old one at ${o.trigger} stays: ${gone.error}`;
         }
       }
     }
@@ -1090,7 +1103,7 @@ export class GateConn implements Conn {
     const off = (list: OpenOrder[]) =>
       pooled(list, FLATTEN_AT_ONCE, async (o) => {
         const no = await this.cancel([o]);
-        if (no && !/no such order/i.test(no)) errors.push(no);
+        if (no && !NO_SUCH.test(no)) errors.push(no);
       });
     if (coin === null) this.spot.halt();
     // The kill switch takes the entries off first, as Training and Hyperliquid do: one resting while the positions
@@ -1101,9 +1114,10 @@ export class GateConn implements Conn {
       const no = await this.place({ coin: p.coin, buy: p.size < 0, size: Math.abs(p.size), kind: 'market', reduceOnly: true, guards: { ...g, maxUsd: 0, slippage: Math.max(g.slippage, 0.02) } });
       if (no) errors.push(`${p.coin}: ${no}`);
     });
+    const closed = coin !== null && !errors.length;
     // Then the exits, once the closes are through: the rest of the orders, or one coin's reduce-only ones and TP / SL.
     await off(this.state.orders.filter((x) => (coin === null ? x.reduceOnly : x.coin === coin && x.reduceOnly && (long === undefined || x.buy !== long))));
-    return errors.length ? errors.join('; ') : null;
+    return errors.length ? `${closed ? `${LEFT}: ` : ''}${errors.join('; ')}` : null;
   }
 
   async history(): Promise<PastOrder[]> {
@@ -1152,8 +1166,10 @@ export class GateConn implements Conn {
   async childMove(c: Child, what: string | null): Promise<string | null> {
     if (isSpot(c.coin)) return this.spot.childMove(c, what);
     const m = this.hub.byCoin.get(c.coin);
-    const id = this.kids.idOf(c.id);
     if (!m) return 'Not traded on Gate';
+    // Moved the moment it was placed, Gate's id of it may not have come yet: asked for.
+    if (!this.kids.idOf(c.id)) await this.childLook(c);
+    const id = this.kids.idOf(c.id);
     if (!id) return 'That order is no longer open';
     // The price alone: the order keeps its size. `c.size` is what is left, and Gate counts a size with what has filled:
     // sent, it cut an order that had filled in part, or ended it.
@@ -1175,7 +1191,9 @@ export class GateConn implements Conn {
     // Gate's id not told yet (its answer was lost, or the line is down): asked for first.
     if (!this.kids.idOf(c.id)) await this.childLook(c);
     const id = this.kids.idOf(c.id);
-    if (!id || !this.childState(c).open) return null;
+    const st = this.childState(c);
+    // Not shown is not over: its push may be on its way yet.
+    if (!id || (!st.open && st.sure)) return null;
     const no = await this.request('futures.order_cancel', { order_id: id }, what ?? '', what === null);
     // Over, and still shown open: its end was told while the line was down.
     if (no && ENDED.test(no) && this.childState(c).open) void this.childLook(c);

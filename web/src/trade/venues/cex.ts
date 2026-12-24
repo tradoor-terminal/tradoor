@@ -10,7 +10,7 @@
  * inside the exchange's own band: so the guard holds on all of them, and both
  * sides of a spot order take coins.
  */
-import { baseOf, isSpot, spotPair, SPOT_QUOTE, VENUE_INFO, type AccountRef, type Fill, type FundingPay, type Guards, type Holding, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position, type Tif, type Venue } from '../protocol';
+import { baseOf, isSpot, LEFT, spotPair, SPOT_QUOTE, VENUE_INFO, type AccountRef, type Fill, type FundingPay, type Guards, type Holding, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position, type Tif, type Venue } from '../protocol';
 import { positionFills } from '../position-fills';
 import { midOf, reprice } from '../reprice';
 import { childOf, emptyState, Follows, guard, isPartial, marketBound, NO_SUCH, notNow, num, partialSize, SPOT_REDUCE, SPOT_UNREAD, spotRefusal, throttle, tpslOf, unanswered, type Candle, type Child, type ChildNow, type Conn, type Env, type Hub, type Look } from './common';
@@ -1126,9 +1126,10 @@ export abstract class CexConn<H extends CexHub = CexHub> implements Conn {
       const no = await this.place({ coin: p.coin, buy: p.size < 0, size: Math.abs(p.size), kind: 'market', reduceOnly: true, guards: { ...g, maxUsd: 0, slippage: Math.max(g.slippage, 0.02) } });
       if (no) errors.push(`${p.coin}: ${no}`);
     });
+    const closed = coin !== null && !errors.length;
     // Then the exits, once the closes are through: a long's sells, a short's buys.
     await off((o) => o.reduceOnly && (coin === null || (o.coin === coin && (long === undefined || o.buy !== long))), coin === null ? 'Cancel every TP / SL' : `Cancel ${coin}'s TP / SL`);
-    return errors.length ? errors.join('; ') : null;
+    return errors.length ? `${closed ? `${LEFT}: ` : ''}${errors.join('; ')}` : null;
   }
 
   async history(): Promise<PastOrder[]> {

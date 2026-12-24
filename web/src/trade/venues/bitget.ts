@@ -23,10 +23,10 @@
  * `../partner.ts`), `X-CHANNEL-API-CODE` added by the server on REST.
  */
 import { PARTNER } from '../partner';
-import { baseOf, isSpot, spotPair, type AccountRef, type Fill, type FundingPay, type Guards, type Holding, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position } from '../protocol';
+import { baseOf, isSpot, LEFT, spotPair, type AccountRef, type Fill, type FundingPay, type Guards, type Holding, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position } from '../protocol';
 import { midOf, reprice } from '../reprice';
 import { carry, hmac256b64, queryOf } from './rest';
-import { emptyState, ENDED, Follows, guard, isPartial, marketBound, notNow, num, ownFault, partialSize, SPOT_REDUCE, SPOT_UNREAD, spotRefusal, throttle, TF_MS, type Candle, type Child, type ChildNow, type Conn, type Env, type Hub, type Look } from './common';
+import { emptyState, ENDED, Follows, guard, isPartial, marketBound, NO_SUCH, notNow, num, ownFault, partialSize, SPOT_REDUCE, SPOT_UNREAD, spotRefusal, throttle, TF_MS, type Candle, type Child, type ChildNow, type Conn, type Env, type Hub, type Look } from './common';
 import { Kids, noneOr, OrderLists, Turns, type Asked } from './lists';
 
 export const BITGET: Record<Network, { ws: string; app: string }> = {
@@ -177,6 +177,7 @@ const parse = (d: unknown): any => {
 
 const loginWords = (m: any) => (String(m.code) === '30011' ? 'Bitget does not know this API key (a demo key works on Demo only, a real one on the real exchange)' : String(m.code) === '30012' || /passphrase/i.test(m.msg) ? 'Wrong passphrase for this API key' : String(m.code) === '30013' || /sign/i.test(m.msg) ? 'Wrong secret for this API key' : `Bitget refused the login: ${m.msg ?? m.code}`);
 
+const NO_EXIT = 'Bitget has no such order: this TP or SL fired, or is off already';
 /** Bitget's refusals in words, where its own are terse. */
 const WORDS: Record<string, string> = {
   '12001': 'Not enough balance for it',
@@ -194,12 +195,19 @@ const WORDS: Record<string, string> = {
   '40815': 'A buy above the best bid is refused here',
   '40816': 'A sell under the best ask is refused here',
   '45118': 'Too many open orders on this market',
+  '22001': 'Bitget has no such order',
   '25204': 'Bitget has no such order',
+  // A TP / SL: it fired, was cancelled, or went with its position.
+  '25575': NO_EXIT,
+  '25576': NO_EXIT,
+  '25577': NO_EXIT,
+  '25578': NO_EXIT,
+  '25597': NO_EXIT,
   '30004': 'Not logged in yet: try again',
   '40037': 'Bitget no longer knows this API key: it was deleted or has expired. Make a new key on Bitget, then remove this account and add it again',
   '40006': 'Bitget no longer knows this API key: it was deleted or has expired. Make a new key on Bitget, then remove this account and add it again',
 };
-const refusal = (code: unknown, msg: unknown) => WORDS[String(code)] ?? (msg ? `${msg} (${code})` : `Refused (${code})`);
+export const refusal = (code: unknown, msg: unknown) => WORDS[String(code)] ?? (msg ? `${msg} (${code})` : `Refused (${code})`);
 
 /**
  * A signed request to Bitget's private REST API, carried by tradoor's server.
@@ -678,6 +686,7 @@ export class BitgetConn implements Conn {
     const mode = settings && !settings.error ? (settings.data?.holdMode ?? settings.data?.posMode) : undefined;
     if (typeof mode === 'string') this.state.twoSided = this.hedge = /hedge/i.test(mode);
     // The leverage each market is set to: shown and used for its sizes with no position open, not a 10× guess.
+    if (settings?.data?.uid) this.state.uid = String(settings.data.uid);
     const configs = settings && !settings.error ? settings.data?.symbolConfigList : null;
     if (Array.isArray(configs)) {
       for (const c of configs) {
@@ -723,7 +732,7 @@ export class BitgetConn implements Conn {
   }
 
   /** A REST request noted in the activity: sent, then how it went. */
-  private async rested(what: string, path: string, params: Record<string, string | number | undefined>): Promise<{ error: string | null; data: any }> {
+  private async rested(what: string, path: string, params: Record<string, string | number | undefined>, off = false): Promise<{ error: string | null; data: any }> {
     if (this.ref.mode !== 'trade') return { error: 'Watching only: this account has no API key', data: null };
     const note = this.hub.env.activity(this.ref.id, what);
     note('sent', '');
@@ -733,6 +742,7 @@ export class BitgetConn implements Conn {
     } catch (e) {
       r = { error: e instanceof Error ? e.message : String(e), data: null };
     }
+    if (off && r.error && NO_SUCH.test(r.error)) r = { error: null, data: null };
     note(r.error ? 'refused' : 'ok', r.error ?? 'accepted');
     return r;
   }
@@ -1045,10 +1055,11 @@ export class BitgetConn implements Conn {
 
   /** A request noted in the activity: sent, then how it went. */
   /** `coin`: whose market it is for, a perpetual's or spot's; a perpetual's when it is not said. */
-  private async run(what: string, topic: string, args: object[], partner: boolean, quiet = false, coin = ''): Promise<string | null> {
+  private async run(what: string, topic: string, args: object[], partner: boolean, quiet = false, coin = '', off = false): Promise<string | null> {
     const note = quiet ? () => {} : this.hub.env.activity(this.ref.id, what);
     note('sent', '');
     const r = await this.request(topic, args, partner, coin);
+    if (off) r.error = (r.each ?? [r.error]).find((no) => no && !NO_SUCH.test(no)) ?? null;
     note(r.error ? 'refused' : 'ok', r.error ?? 'accepted');
     if (topic.includes('place')) (args as { clientOid: string }[]).forEach((o, i) => this.kids.answered(o.clientOid, r.each ? r.each[i] : r.error));
     return r.error;
@@ -1177,11 +1188,12 @@ export class BitgetConn implements Conn {
   }
 
   /** Cancels twenty to a batch, as many batches as it takes: one refused stops none of the others. */
-  private async cancelIds(list: ({ orderId: string } | { clientOid: string })[], what: string, quiet = false, coin = ''): Promise<string | null> {
-    if (list.length === 1) return this.run(what, 'cancel-order', list, false, quiet, coin);
+  /** `off`: they are to be gone, and one that is already is no refusal. */
+  private async cancelIds(list: ({ orderId: string } | { clientOid: string })[], what: string, quiet = false, coin = '', off = false): Promise<string | null> {
+    if (list.length === 1) return this.run(what, 'cancel-order', list, false, quiet, coin, off);
     let first: string | null = null;
     for (let i = 0; i < list.length; i += 20) {
-      const no = await this.run(what, 'batch-cancel', list.slice(i, i + 20), false, quiet, coin);
+      const no = await this.run(what, 'batch-cancel', list.slice(i, i + 20), false, quiet, coin, off);
       first ??= no;
     }
     return first;
@@ -1269,7 +1281,7 @@ export class BitgetConn implements Conn {
     for (const spot of [false, true]) {
       const entries = coin === null ? [...this.open.entries()].filter(([, o]) => !o.reduceOnly && isSpot(o.coin) === spot) : [];
       if (!entries.length) continue;
-      const no = await this.cancelIds(entries.map(([orderId]) => ({ orderId })), spot ? 'Cancel every spot order' : 'Cancel every order', false, entries[0]![1].coin);
+      const no = await this.cancelIds(entries.map(([orderId]) => ({ orderId })), spot ? 'Cancel every spot order' : 'Cancel every order', false, entries[0]![1].coin, true);
       if (no) errors.push(no);
     }
     await Promise.all(
@@ -1278,20 +1290,22 @@ export class BitgetConn implements Conn {
         if (no) errors.push(`${p.coin}: ${no}`);
       }),
     );
-    // Then the reduce-only ones, once the closes are through.
+    // Then the reduce-only ones, once the closes are through. Bitget takes them and the TP / SL off with the position,
+    // and may have done so before it is asked to: that is no refusal, and none of the close.
+    const closed = coin !== null && !errors.length;
     const orders = [...this.open.entries()].filter(([, o]) => o.reduceOnly && closes(o)).map(([orderId]) => ({ orderId }));
     if (orders.length) {
-      const no = await this.cancelIds(orders, coin === null ? 'Cancel every order' : `Cancel ${coin}'s reduce-only orders`);
+      const no = await this.cancelIds(orders, coin === null ? 'Cancel every order' : `Cancel ${coin}'s reduce-only orders`, false, '', true);
       if (no) errors.push(no);
     }
     // TP / SL: Bitget's own, cancelled over REST.
     const exits = [...new Set([...this.exitsOpen.entries()].filter(([, o]) => closes(o)).map(([k]) => k.split(':')[0]!))];
     for (const orderId of exits) {
-      const r = await this.rested(`Cancel ${coin ?? 'every'} TP / SL`, '/api/v3/trade/cancel-strategy-order', { category: CATEGORY, orderId });
+      const r = await this.rested(`Cancel ${coin ?? 'every'} TP / SL`, '/api/v3/trade/cancel-strategy-order', { category: CATEGORY, orderId }, true);
       if (r.error) errors.push(r.error);
     }
     if (exits.length) void this.snapshot(false);
-    return errors.length ? errors.join('; ') : null;
+    return errors.length ? `${closed ? `${LEFT}: ` : ''}${errors.join('; ')}` : null;
   }
 
   async history(): Promise<PastOrder[]> {

@@ -7,21 +7,28 @@
  * prices and sizes go to tradoor's server for the journal; no key ever does.
  */
 import { createEffect, createMemo, createRoot } from 'solid-js';
-import { catalog, json } from '../lib/api';
+import { catalog, json, type Product } from '../lib/api';
 import { session } from '../lib/owner';
 import { journalSync, trade } from './client';
 import { type AccountRef, isExit } from './protocol';
-import { type Trip, tripsOf } from './trips';
+import { keepSent } from './keep-sent';
+import { tradesOf } from './trips';
+
+/** After a change, for the rest of what came with it: a position and the fill that made it, a TWAP's slices. */
+const SETTLE_MS = 2_000;
+const RETRY_MS = 30_000;
 
 let started = false;
 
 export function startJournalSync(): void {
   if (started || !session()) return;
   started = true;
-  const markets = catalog().then((c) => c.products);
+  let markets: Promise<Product[]> | undefined;
   const sent = new Map<string, string>();
+  const later = keepSent(push, SETTLE_MS, RETRY_MS);
+  // A phone locked just after a trade is closed sends nothing more: what waits goes now.
+  document.addEventListener('visibilitychange', () => document.hidden && later.now());
   createRoot(() => {
-    let pending: ReturnType<typeof setTimeout> | undefined;
     // What a trip is made of: each account's fills, the size it holds of each coin, and its take profits and
     // stops. Not its PnL, which moves with every tick of the price and would hold the push off for ever.
     const made = createMemo(() =>
@@ -29,21 +36,24 @@ export function startJournalSync(): void {
         .accounts()
         .map((a) => {
           const s = trade.states()[a.id];
-          return `${a.id}:${s?.fills.length ?? 0}:${s?.fills[0]?.tid ?? ''}:${s?.positions.map((p) => `${p.coin}${p.size}`).join() ?? ''}:${s?.orders.filter(isExit).map((o) => `${o.oid}${o.trigger}`).join() ?? ''}`;
+          return `${a.id}:${s?.fills.length ?? 0}:${s?.fills[0]?.tid ?? ''}:${s?.uid ?? ''}:${s?.positions.map((p) => `${p.coin}${p.size}`).join() ?? ''}:${s?.orders.filter(isExit).map((o) => `${o.oid}${o.trigger}`).join() ?? ''}`;
         })
         .join('|'),
     );
     createEffect(() => {
       // Read here so the effect runs again when any of them changes.
       void [made(), journalSync()];
-      clearTimeout(pending);
-      pending = setTimeout(() => void push(), 5_000);
+      later.changed();
     });
   });
 
-  async function push(): Promise<void> {
-    if (!session() || !journalSync()) return;
-    const products = await markets;
+  /** False when an account's trades did not get there. */
+  async function push(): Promise<boolean> {
+    if (!session() || !journalSync()) return true;
+    let all = true;
+    // Not read (the server away as the page opened), it is asked for again with the next try.
+    const products = await (markets ??= catalog().then((c) => c.products)).catch(() => (markets = undefined));
+    if (!products) return false;
     const marketOf = (a: AccountRef, coin: string) => {
       const list = products.filter((p) => p.venue === `${a.venue}-perp`);
       const plain = coin.replace(/^k(?=[A-Z])/, '');
@@ -53,22 +63,7 @@ export function startJournalSync(): void {
     for (const a of trade.accounts().filter((x) => x.venue !== 'paper')) {
       const s = trade.states()[a.id];
       if (!s) continue;
-      const coins = new Set([...s.fills.map((f) => f.coin), ...s.positions.filter((p) => p.size !== 0).map((p) => p.coin)]);
-      const trips: Trip[] = [];
-      for (const coin of coins) {
-        const market = marketOf(a, coin);
-        if (!market) continue;
-        const p = s.positions.find((x) => x.coin === coin);
-        const coinTrips = tripsOf(s.fills.filter((f) => f.coin === coin), p?.size ?? 0, `${a.venue}:${a.network}:${a.owner.toLowerCase()}${a.accountIndex ? `#${a.accountIndex}` : ''}:${coin}`, market, p?.leverage || 1);
-        // The one still open carries the take profit and stop set on it now; the server keeps the last once it closes.
-        const live = coinTrips.find((t) => t.closedAt === undefined);
-        if (live) {
-          const exits = s.orders.filter((o) => o.coin === coin && isExit(o) && o.trigger !== null);
-          live.target = exits.find((o) => /take profit/i.test(o.kind))?.trigger ?? undefined;
-          live.stop = exits.find((o) => /stop/i.test(o.kind))?.trigger ?? undefined;
-        }
-        trips.push(...coinTrips);
-      }
+      const trips = tradesOf(a, s, (coin) => marketOf(a, coin));
       // Sent again only when they changed.
       const body = JSON.stringify(trips);
       if (!trips.length || sent.get(a.id) === body) continue;
@@ -76,8 +71,10 @@ export function startJournalSync(): void {
         await json('/api/journal/sync', { method: 'POST', body: { trades: trips.slice(-2000) } });
         sent.set(a.id, body);
       } catch {
-        // Not now (offline, signed out): the next change tries again.
+        // Not now (offline, the server away): tried again in a while, or with the next change.
+        all = false;
       }
     }
+    return all;
   }
 }

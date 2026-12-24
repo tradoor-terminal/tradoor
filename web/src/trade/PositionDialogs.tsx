@@ -12,7 +12,7 @@ import { cancel, closePrefs, exits, flatten, order } from './client';
 import { coins, pct, price, usd } from './format';
 import { unread } from './price-text';
 import { exitPnl, roiText, roiTyped } from './liq';
-import { isExit, VENUE_INFO, type AccountRef, type OpenOrder, type Position } from './protocol';
+import { isExit, LEFT, VENUE_INFO, type AccountRef, type OpenOrder, type Position } from './protocol';
 import { Slider } from './Slider';
 
 /** A closing order's fee, as a fraction of what it closes: Hyperliquid's base tier, taker or maker; Lighter's standard accounts pay none. */
@@ -311,8 +311,9 @@ export function CloseDialog(props: { a: AccountRef; p: Position; mark: number; l
     const buy = p().size < 0;
     const no = !limit() && all() ? await flatten(props.a.id, p().coin, p().size > 0) : await order(props.a.id, { coin: p().coin, buy, size: shown(), kind: limit() ? 'limit' : 'market', ...(limit() ? { price: at(), tif: 'Gtc' as const } : {}), reduceOnly: true });
     setBusy(false);
-    if (no) return void toast({ tone: 'warn', title: tlf('{0} not closed', p().coin), body: no }, 10_000);
-    props.onClose();
+    const left = !!no?.startsWith(LEFT);
+    if (no) toast({ tone: 'warn', title: left ? tlf('{0} closed', p().coin) : tlf('{0} not closed', p().coin), body: no }, 10_000);
+    if (!no || left) props.onClose();
   };
   return (
     <Card title={tlf('Close {0}', p().coin)} at={props.at} onClose={props.onClose}>

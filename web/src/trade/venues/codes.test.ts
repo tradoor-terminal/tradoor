@@ -3,6 +3,7 @@ import { assert, assertEquals } from 'jsr:@std/assert';
 import { PARTNER } from '../partner.ts';
 import { DEFAULT_GUARDS, type OrderRequest } from '../protocol.ts';
 import { rig, type Rig } from './cex.harness.ts';
+import { Reach } from './reach.ts';
 
 const req = (o: Partial<OrderRequest>): OrderRequest => ({ coin: 'BTC', buy: true, size: 0.01, kind: 'limit', price: 44_000, guards: DEFAULT_GUARDS, ...o });
 const spot = { coin: 'BTC/USDT' };
@@ -63,12 +64,40 @@ test('OKX: the order’s tag', { okx: 'CODE12' }, async () => {
   }
 });
 
-test('Bybit: a header on what goes over REST', { bybit: 'CODE12' }, async () => {
-  const r = rig('bybit');
-  const heads: unknown[] = [];
-  const { signed } = r.hub.reach;
-  r.hub.reach.signed = (env: unknown, host: string, q: any) => (q.method === 'POST' && heads.push(q.headers['X-Referer']), signed(env, host, q));
-  r.position(0.02);
-  await r.c.exits('BTC', 46_500, null);
-  assertEquals(heads, ['CODE12']);
+test('Bybit: `Referer` in an order’s own header over its socket, `X-Referer` over REST, and left to tradoor’s server where that carries it', {}, async () => {
+  assertEquals(PARTNER.bybit, 'Mm001358');
+  const real = globalThis.fetch;
+  const each = Array.from({ length: 10 }, () => ({ code: 0, msg: 'OK' }));
+  try {
+    for (const way of ['socket', 'rest', 'relay']) {
+      let orders = 0;
+      for (const [i, make] of [...PERP, ...SPOT].entries()) {
+        const r = rig('bybit');
+        r.hub.reach.signed = Reach.prototype.signed;
+        r.hub.reach.blocked = way === 'relay';
+        const line = r.c.orders;
+        const heads: any[] = [];
+        r.c.orders = { ...line, soon: async () => way === 'socket', ask: (id: string, m: any) => (heads.push(m.header), line.ask(id, m)) };
+        const sent: { url: string; method: string; headers: Record<string, string>; body: any }[] = [];
+        globalThis.fetch = (async (url: string, init: any) => {
+          sent.push({ url: String(url), method: init.method, headers: init.headers, body: init.body ? JSON.parse(init.body) : null });
+          return new Response(JSON.stringify({ retCode: 0, retMsg: 'OK', result: { list: [] }, retExtInfo: { list: each } }));
+        }) as typeof fetch;
+        await make(r);
+        for (const h of heads) assertEquals([h.Referer, Object.keys(h)], ['Mm001358', ['X-BAPI-TIMESTAMP', 'X-BAPI-RECV-WINDOW', 'Referer']], `${way} ${i}`);
+        const posts = sent.filter((s) => (way === 'relay' ? s.body.method : s.method) === 'POST');
+        for (const s of posts) {
+          if (way === 'relay') assertEquals([s.url, Object.keys(s.body.headers).filter((k) => /referer/i.test(k)), 'partner' in s.body], ['/api/trade/bybit', [], false], `${way} ${i}`);
+          else assertEquals([new URL(s.url).host, s.headers['X-Referer']], ['api.bybit.com', 'Mm001358'], `${way} ${i}`);
+        }
+        for (const s of sent.filter((s) => s.method === 'GET')) assertEquals(s.headers['X-Referer'], undefined, 'a reading carries none');
+        assert(heads.length + posts.length > 0, `${way} ${i}: nothing was sent`);
+        if (way !== 'socket') assertEquals(heads.length, 0);
+        orders += heads.length + posts.length;
+      }
+      assert(orders >= PERP.length + SPOT.length);
+    }
+  } finally {
+    globalThis.fetch = real;
+  }
 });

@@ -16,7 +16,7 @@ import { distance, exitPnl, markOf } from '../trade/liq';
 import { waitingExits } from '../trade/waiting-exits';
 import { fundingWhileOpen, realizedOf } from '../trade/realized';
 import { coins, pct, price, usd } from '../trade/format';
-import { isExit, isSpot, spotOn, VENUE_INFO, VENUE_NAME, type AccountRef, type Fill, type FundingPay, type Holding, type OpenOrder, type PastOrder, type Position } from '../trade/protocol';
+import { isExit, isSpot, LEFT, spotOn, VENUE_INFO, VENUE_NAME, type AccountRef, type Fill, type FundingPay, type Holding, type OpenOrder, type PastOrder, type Position } from '../trade/protocol';
 import { Opening } from '../trade/Opening';
 import '../trade/trade.css';
 import type { PositionsPanelState } from '../workspace/model';
@@ -552,7 +552,7 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
     const no = f >= 1 ? await flatten(a().id, p().coin, p().size > 0) : await order(a().id, { coin: p().coin, buy: p().size < 0, size: Math.abs(p().size) * f, kind: 'market', reduceOnly: true });
     setBusy(false);
     // Refused, it says so where it was asked: the row alone would look as if nothing happened.
-    if (no) toast({ tone: 'warn', title: tlf('{0} not closed', p().coin), body: no }, 10_000);
+    if (no) toast({ tone: 'warn', title: no.startsWith(LEFT) ? tlf('{0} closed', p().coin) : tlf('{0} not closed', p().coin), body: no }, 10_000);
   };
   return (
     // A click anywhere on the row but its buttons shows its coin on the chart, its own exchange's.

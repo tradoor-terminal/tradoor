@@ -9,7 +9,7 @@
  */
 import { assertEquals } from 'jsr:@std/assert';
 import { DEFAULT_GUARDS, type AccountRef } from '../protocol.ts';
-import { BitgetConn } from './bitget.ts';
+import { BitgetConn, refusal } from './bitget.ts';
 
 const test = (name: string, fn: () => Promise<void> | void) => Deno.test({ name, fn, sanitizeOps: false, sanitizeResources: false });
 
@@ -203,11 +203,11 @@ class Bitget {
     if (path.endsWith('set-leverage')) return { error: null, data: {} };
     // The socket's requests, over REST while it is down: one order each.
     const order = path.endsWith('/trade/place-order') ? this.place(p) : path.endsWith('/trade/cancel-order') ? this.cancel(p) : path.endsWith('/trade/modify-order') ? this.modify(p) : null;
-    if (order) return { error: order.code === '0' ? null : (order.msg ?? order.code), data: order };
+    if (order) return { error: order.code === '0' ? null : refusal(order.code, order.msg), data: order };
     if (this.no()) return { error: 'refused, by chance', data: null };
     if (path.endsWith('cancel-strategy-order')) {
       const e = this.exits.get(p.orderId);
-      if (!e) return { error: 'No such TP / SL', data: null };
+      if (!e) return { error: refusal('25575', 'Failed to stop the strategy because the corresponding strategy ID could not be found'), data: null };
       this.exits.delete(e.orderId);
       this.pushExit(e, 'cancelled');
       this.log.push(`cancel tpsl ${e.posSide} ${e.tp ?? '-'}/${e.sl ?? '-'}`);
@@ -244,7 +244,7 @@ class Bitget {
   }
 }
 
-/** A connection to the pretend Bitget, its pushes delivered as the real socket would, after each answer. */
+/** A connection to the pretend Bitget, its pushes delivered as the real socket would: with an answer, or some time after it. */
 function connect(ex: Bitget) {
   const env = { say() {}, secret: async () => new TextEncoder().encode('{"k":"k","s":"s","p":"p"}'), activity: () => () => {}, auth: () => ({}) };
   const hub = { env, network: 'testnet', books: {}, byCoin: new Map([['BTC', BTC]]), bySymbol: new Map([['BTCUSDT', BTC]]), best: async () => ({ bid: ex.mark, ask: r1(ex.mark + 0.1) }) };
@@ -253,18 +253,20 @@ function connect(ex: Bitget) {
   const flush = () => {
     for (const m of ex.out.splice(0)) c.onMessage(m);
   };
+  // Late, what it answers next may be asked before it told what the last did: a TP / SL gone with its position.
+  const pushed = () => (ex.random() < 0.5 ? flush() : void setTimeout(flush, 0));
   c.ws = {
     readyState: WebSocket.OPEN,
     send(s: string) {
       const m = JSON.parse(s);
       const answer = ex.socket(m);
-      queueMicrotask(() => (c.onMessage(answer), flush()));
+      queueMicrotask(() => (c.onMessage(answer), pushed()));
     },
   };
   c.readyNow();
   c.rest = async (method: string, path: string, params: any) => {
     const r = ex.rest(method, path, params);
-    queueMicrotask(flush);
+    queueMicrotask(pushed);
     return r;
   };
   return { c, flush };

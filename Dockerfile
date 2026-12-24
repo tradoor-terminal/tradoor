@@ -60,9 +60,10 @@ ARG SITE_URL=""
 # tradoor's partner codes, on every order the order system places (web/src/trade/partner.ts holds the same).
 ARG VITE_BITGET_API_CODE=b59zu
 ARG VITE_GATE_CHANNEL_ID=tradoortradoor
+ARG VITE_BYBIT_REFERER=Mm001358
 # The pictures on the docs and learn pages; without them the build leaves their paths as they are, broken.
 COPY docs/screenshots docs/screenshots
-RUN cd web && SITE_URL="${SITE_URL}" VITE_BITGET_API_CODE="${VITE_BITGET_API_CODE}" VITE_GATE_CHANNEL_ID="${VITE_GATE_CHANNEL_ID}" deno task build
+RUN cd web && SITE_URL="${SITE_URL}" VITE_BITGET_API_CODE="${VITE_BITGET_API_CODE}" VITE_GATE_CHANNEL_ID="${VITE_GATE_CHANNEL_ID}" VITE_BYBIT_REFERER="${VITE_BYBIT_REFERER}" deno task build
 
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 RUN apt-get update \

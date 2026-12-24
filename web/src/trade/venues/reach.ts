@@ -48,6 +48,8 @@ export interface Signed {
   query?: string;
   body?: string;
   headers: Record<string, string>;
+  /** tradoor's partner code, on what goes straight to the exchange: tradoor's server adds its own, and refuses one sent to it. */
+  partner?: Record<string, string>;
 }
 
 /** An account's socket where the exchange is blocked: which of its streams, and Binance's listen key. */
@@ -112,7 +114,7 @@ export class Reach {
   }
 
   /** One signed request to the private REST API: its answer, or why none came. Never sent twice. */
-  async signed(env: Env, host: string, req: Signed): Promise<Carried> {
+  async signed(env: Env, host: string, { partner, ...req }: Signed): Promise<Carried> {
     if (this.blocked || this.relayed) return carry(env, this.exchange, this.demo, req, exactly);
     const none = (refused: string): Carried => ({ json: null, status: 0, refused });
     const check = req.method === 'GET' ? '' : ': check the order before sending it again';
@@ -122,7 +124,7 @@ export class Reach {
     try {
       const res = await fetch(`${host}${req.path}${req.query ? `?${req.query}` : ''}`, {
         method: req.method,
-        headers: { ...req.headers, ...(req.body ? { 'content-type': 'application/json' } : {}) },
+        headers: { ...req.headers, ...partner, ...(req.body ? { 'content-type': 'application/json' } : {}) },
         ...(req.body ? { body: req.body } : {}),
         signal: abort.signal,
       });
