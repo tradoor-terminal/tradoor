@@ -427,9 +427,12 @@ export class BitgetHub implements Hub {
     const ping = () => this.open() && ((this.pingAt = performance.now()), sock.send('ping'));
     ping();
     alive(sock, 5_000, ping, isPong);
+    // The first answer waits for the relay's own line to open: the next is timed.
+    let warm = false;
     sock.onmessage = (e) => {
       if (this.ws !== sock) return;
       if (e.data === 'pong') {
+        if (!warm) return (warm = true), void ping();
         if (this.pingAt) this.env.say({ t: 'rtt', venue: 'bitget', network: this.network, ms: Math.round(performance.now() - this.pingAt) });
         this.pingAt = 0;
         return;

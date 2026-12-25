@@ -216,7 +216,7 @@ function AccountLine(props: { account: AccountRef; inline?: boolean }) {
       <Show when={link() === 'open' && trade.rtts()[placeOf(a())]}>
         {(ms) => (
           <span class="om-ping num" classList={{ slow: ms() >= 150, bad: ms() >= 400 }} data-tip={tlf('A ping to {0} and back, every 5 seconds: an order takes about this plus the signing', VENUE_NAME[a().venue])}>
-            {ms()} ms
+            {ms() < 1000 ? `${ms()} ms` : `${(ms() / 1000).toFixed(1)} s`}
           </span>
         )}
       </Show>

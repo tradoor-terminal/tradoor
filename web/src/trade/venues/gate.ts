@@ -142,6 +142,9 @@ export class GateHub implements Hub {
   private ws: WebSocket | null = null;
   private retry = 0;
   private pingAt = 0;
+  /** Whether a ping was answered since the line opened: the first waits for the relay's own line, and the next is timed. */
+  private warm = false;
+  private time: () => unknown = () => {};
   private conns = new Map<string, GateConn>();
   private followed = new Set<string>();
   private ladders = new Set<string>();
@@ -272,8 +275,10 @@ export class GateHub implements Hub {
       this.tickers(this.followed, 'subscribe');
       for (const c of this.ladders) this.book(c, 'subscribe');
       const ping = () => this.open() && ((this.pingAt = performance.now()), sock.send(JSON.stringify({ time: now(), channel: 'futures.ping' })));
+      this.warm = false;
       ping();
       alive(sock, 5_000, ping, isPong);
+      this.time = ping;
     };
     sock.onmessage = (e) => this.ws === sock && this.onMessage(parse(e.data));
     sock.onclose = () => {
@@ -289,6 +294,7 @@ export class GateHub implements Hub {
   private onMessage(m: any) {
     if (!m) return;
     if (m.channel === 'futures.pong') {
+      if (!this.warm) return (this.warm = true), void this.time();
       if (this.pingAt) this.env.say({ t: 'rtt', venue: 'gate', network: this.network, ms: Math.round(performance.now() - this.pingAt) });
       this.pingAt = 0;
       return;

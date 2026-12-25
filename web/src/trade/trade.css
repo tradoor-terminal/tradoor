@@ -474,9 +474,10 @@ a.om-wallet { text-decoration: none; }
   .om-dom-open { display: none; }
   /* The quote on one line, its leverage too: the coin's name, which the header over the ticket has already, gives way. */
   @container (max-width: 460px) {
-    .om-quote { column-gap: 6px; }
+    .om-quote { column-gap: 5px; }
     .om-quote > .om-acctline { margin-right: 0; }
-    .om-quote > .spacer { margin-left: -6px; }
+    .om-quote > .spacer { margin-left: -5px; }
+    .om-ticket .tb.om-lever { padding: 0 3px; }
     .om-quote:has(> .om-lever) > .om-coin { display: none; }
   }
   @container (max-width: 365px) {
@@ -486,9 +487,10 @@ a.om-wallet { text-decoration: none; }
   /* A long word for spot is cut short first, then the margin's, never a figure; under 320px it wraps. */
   @container (min-width: 320px) {
     .om-quote:has(> .om-lever) { flex-wrap: nowrap; }
-    .om-quote:has(> .om-lever) > .om-product { flex: 0 99 auto; min-width: calc(8ch + 27px); }
+    /* A pixel over what the words take: Safari cuts one that is short of its room by a fraction. */
+    .om-quote:has(> .om-lever) > .om-product { flex: 0 99 auto; min-width: calc(8ch + 29px); }
     .om-quote:has(> .om-lever) > .om-product button { flex: 0 1 auto; min-width: 0; }
-    .om-quote:has(> .om-lever) > .om-product span { min-width: 4ch; }
+    .om-quote:has(> .om-lever) > .om-product span { min-width: calc(4ch + 1px); }
     .om-quote .om-product span, .om-lever > .om-mode { overflow-x: clip; text-overflow: ellipsis; }
     .om-lever > .om-mode { flex: 0 1 auto; min-width: 0; }
   }

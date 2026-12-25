@@ -4,8 +4,10 @@
  * refusal; and a socket's requests each with one answer, or told as not
  * answered, and none ever sent twice.
  */
+import './alone.ts';
 import { assert, assertEquals, assertMatch, assertRejects } from 'jsr:@std/assert';
 import { FakeTime } from 'jsr:@std/testing@1/time';
+import { wake } from '../../engine/reach.ts';
 import type { Env } from './common.ts';
 import { Feed, Line, loggedIn, Reach } from './reach.ts';
 
@@ -189,6 +191,27 @@ test('a line that is not there is given a tenth of a second, no more', async () 
   assertEquals(await l.soon(), false);
   assert(performance.now() - t0 < 400);
   l.stop();
+});
+
+test('the line’s time shown is never its opening’s, nor its waking’s', async () => {
+  const s = socket();
+  const told: number[] = [];
+  const f = new Feed({ open: async () => s.ws as unknown as WebSocket, ping, ask: () => ({}), most: 1, always: true, hear: () => {}, rtt: (ms) => told.push(ms) });
+  f.start();
+  await tick();
+  assertEquals(s.sent, ['ping']);
+  await new Promise((r) => setTimeout(r, 120));
+  s.say('pong');
+  assertEquals([told, s.sent], [[], ['ping', 'ping']]);
+  s.say('pong');
+  assertEquals([told.length, told[0]! < 100, s.sent.length], [1, true, 2]);
+  wake();
+  await new Promise((r) => setTimeout(r, 120));
+  s.say('pong');
+  assertEquals([told.length, s.sent.length], [1, 4]);
+  s.say('pong');
+  assertEquals([told.length, told[1]! < 100], [2, true]);
+  f.stop();
 });
 
 test('a login refused is said in the exchange’s words, and the socket let go', async () => {

@@ -30,6 +30,8 @@ const RELAY_REST_MS = 15_000;
 /** How long an order waits for its answer, and for its socket before it goes over REST. */
 const ANSWER_MS = 10_000;
 export const SOCKET_WAIT_MS = 100;
+/** How often a line whose time is shown is timed. */
+const TIMED_MS = 5_000;
 
 const wsOrigin = () => self.location.origin.replace(/^http/, 'ws');
 
@@ -224,6 +226,8 @@ abstract class Wire<O extends WireOptions> {
   private timer = 0;
   private pinger = 0;
   private pingAt = 0;
+  /** Pinged and answered since it opened or woke. The first answer waits for the server's own line, or the phone's radio: another is timed. */
+  private warm = false;
   private heard = 0;
   /** Waiting for the answer to the ping sent as the page woke. */
   private proof = 0;
@@ -267,6 +271,7 @@ abstract class Wire<O extends WireOptions> {
   private wake(): void {
     if (!this.ws) return void (this.timer && this.connect());
     if (this.proof) return;
+    this.warm = false;
     this.pingAt = performance.now();
     this.send(this.o.ping.text);
     this.proof = setTimeout(() => this.restart(), WAKE_MS) as unknown as number;
@@ -295,6 +300,7 @@ abstract class Wire<O extends WireOptions> {
     this.ws = ws;
     this.tries = 0;
     this.pingAt = 0;
+    this.warm = false;
     this.heard = Date.now();
     let last: Promise<unknown> = Promise.resolve();
     ws.onmessage = (e) => {
@@ -305,7 +311,7 @@ abstract class Wire<O extends WireOptions> {
     };
     ws.onerror = null;
     ws.onclose = () => this.ws === ws && this.dropped();
-    this.pinger = setInterval(() => this.beat(), this.o.ping.every) as unknown as number;
+    this.pinger = setInterval(() => this.beat(), this.o.rtt ? Math.min(TIMED_MS, this.o.ping.every) : this.o.ping.every) as unknown as number;
     this.o.link?.('open');
     this.opened();
     this.beat();
@@ -314,6 +320,10 @@ abstract class Wire<O extends WireOptions> {
   private beat() {
     // Nothing heard over two pings, the laptop asleep among other reasons: the line is dead, whatever the socket says.
     if (Date.now() - this.heard > this.o.ping.every * 2.5) return this.dropped();
+    this.time();
+  }
+
+  private time() {
     this.pingAt ||= performance.now();
     this.send(this.o.ping.text);
   }
@@ -324,10 +334,12 @@ abstract class Wire<O extends WireOptions> {
     const back = this.o.pong?.(String(raw), m);
     if (back !== undefined) this.send(back);
     else if (this.o.ping.pong(String(raw), m)) {
-      if (this.pingAt) this.o.rtt?.(Math.round(performance.now() - this.pingAt));
+      if (this.pingAt && this.warm) this.o.rtt?.(Math.round(performance.now() - this.pingAt));
       this.pingAt = 0;
       clearTimeout(this.proof);
       this.proof = 0;
+      if (!this.warm && this.o.rtt) this.time();
+      this.warm = true;
     } else if (m) this.told(m);
   }
 
