@@ -3010,6 +3010,8 @@ impl Chart {
         let dpr = f.dpr;
         let (body_dev, wick) = candle_widths(self.time.bar_spacing, dpr);
         let body = body_dev / dpr;
+        // The newest volume bar on screen, tagged on the axis as a study's last value is.
+        let mut volume_tag: Option<(f32, f64, Color)> = None;
         if !tpo && !foot && !self.hidden.contains("volume") {
             let k = self.per_column(dpr);
             let max_vol = self.joined_bar(i0, i1).map_or(0.0, |b| b.volume);
@@ -3026,6 +3028,7 @@ impl Chart {
                     let base = if b.close >= b.open { up } else { down };
                     let x = f.snap(self.time.x(i as f64) as f32);
                     marks.add(f, x, y, floor, body, if b.live { base.with_alpha(0x25) } else { base });
+                    volume_tag = Some((y, b.volume, base.with_alpha(255)));
                 }
                 marks.done(f);
             }
@@ -3509,6 +3512,11 @@ impl Chart {
         for a in &self.alerts {
             let bg = a.color.unwrap_or(t.alert).with_alpha(255);
             badges.push(Badge { pane: 0, y: price.scale.y(a.price) as f32, text: self.price_text(a.price, 0.0), bg, fg: bg.contrast_text(), mark: None, outline: false });
+        }
+        if let Some((y, volume, bg)) = volume_tag {
+            // A low bar's tag stays whole above the time axis.
+            let y = y.min(price.plot.bottom() - badge_h / 2.0);
+            badges.push(Badge { pane: 0, y, text: tradoor_core::format::format_volume(volume), bg, fg: bg.contrast_text(), mark: None, outline: false });
         }
         // Scrolled back, a study's value at the plot's right edge is written too, outlined;
         // a series shifted on into the future is read as far as the plot shows it.
@@ -6726,6 +6734,18 @@ mod tests {
         c.settle_live(i64::MAX);
         assert!(c.engine.crosses.iter().any(|x| x.index == 300), "the cross is on the forming bar: {:?}", c.engine.crosses.iter().map(|x| x.index).collect::<Vec<_>>());
         c.render(1_800_000_000_000);
+    }
+
+    #[test]
+    fn the_newest_volume_is_tagged_on_the_axis_as_an_indicator_is_and_goes_with_it() {
+        let mut c = chart();
+        let newest = c.candles.last().map(|b| b.volume).unwrap();
+        let text = tradoor_core::format::format_volume(newest);
+        let right = c.panes[0].plot.right();
+        let tagged = |c: &mut Chart| c.render(1_800_000_000_000).texts.iter().any(|t| t.text == text && t.x > right);
+        assert!(tagged(&mut c), "the newest bar's volume on the price axis");
+        c.set_hidden("volume");
+        assert!(!tagged(&mut c), "Volume off, its tag goes too");
     }
 
     #[test]

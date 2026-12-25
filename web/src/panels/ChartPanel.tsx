@@ -1928,10 +1928,10 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
     return LAYERS.filter((layer) => !removed.includes(layer.id) && !(tpoShown() && layer.candles));
   };
 
-  /** The bar's volume beside the Volume row: a phone's legend shows it there, not on the price lines (styles.css). */
+  /** The bar's volume beside the Volume row, as any indicator's value is: removed, Volume takes it with it. */
   const barVolume = () => {
     const l = shows(LEGEND.bar) ? legend() : null;
-    return l?.volume ? [{ color: `var(--${l.up ? 'bull' : 'bear'})`, text: () => l.volume.replace(/^Vol\s*/, ''), class: 'bar-vol' }] : undefined;
+    return l?.volume ? [{ color: `var(--${l.up ? 'bull' : 'bear'})`, text: () => l.volume.replace(/^Vol\s*/, '') }] : undefined;
   };
 
   /** A built-in layer's name, with the lengths the reader gave it. */
@@ -2847,7 +2847,6 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                     <span class="num chg" classList={{ bull: l().up, bear: !l().up }}>
                       {l().change}
                     </span>
-                    <span class="num dim vol">{l().volume}</span>
                   </>
                 )}
               </Show>
@@ -3401,7 +3400,7 @@ function LayerRow(props: {
   onToggle(): void;
   onRemove?: () => void;
   onSettings?: () => void;
-  values?: { color: string; text: () => string; class?: string }[];
+  values?: { color: string; text: () => string }[];
   stats?: { label: string; value: string }[];
 }) {
   return (
@@ -3419,7 +3418,7 @@ function LayerRow(props: {
       {/* After the first figure the rest are extra: a narrow chart leaves them out (styles.css). */}
       <For each={props.values ?? []}>
         {(v, i) => (
-          <span class={`val${v.class ? ` ${v.class}` : ''}`} classList={{ extra: i() > 0 }} style={{ color: v.color }}>
+          <span class="val" classList={{ extra: i() > 0 }} style={{ color: v.color }}>
             {v.text()}
           </span>
         )}
