@@ -7,10 +7,10 @@ import { batch, createEffect, createMemo, createSignal, For, type JSX, on, onCle
 import { lazy } from '../lib/lazy';
 import { watchPixels } from '../lib/pixel-size';
 import type { SnapAct } from '../lib/capture';
-import { chartPrefs, setChartPrefs, setFillFocus, positionsPanels, fillOnChart, ladderPress, pricePick, armedTool, chartControllers, chartView, setChartView, controllersChanged, covered, drawingsChanged, layersOpen, liveShapes, setLiveShapes, magnet, mobile, ready, setArmedTool, setControllersChanged, setDrawingsChanged, setLayersOpen, setMobileMenu, setOverlay, setShownPattern, setShownTrades, setStudyEditing, sharedRail, shownPattern, type ShownPattern, shownTrades, type ShownTrades, smoothZoom, studyEditing } from '../app/ui';
+import { chartPrefs, setChartPrefs, setFillFocus, positionsPanels, fillOnChart, ladderPress, pricePick, armedTool, chartControllers, chartView, setChartView, controllersChanged, covered, drawingsChanged, layersOpen, liveShapes, setLiveShapes, magnet, mobile, ready, setArmedTool, setControllersChanged, setDrawingsChanged, setLayersOpen, setMobileMenu, setOverlay, setShownPattern, setShownTrades, setStudyEditing, sharedRail, shownPattern, type ShownPattern, shownTrades, type ShownTrades, smoothZoom, studyEditing, type ChartController } from '../app/ui';
 import { Brand } from '../components/Brand';
 import { drawFavs, DrawingRail, favsOnChart, toolName, TOOLS } from './DrawingRail';
-import { call, debugClient, heardAt, holdChart, lastPrice, releaseChart, send } from '../engine/client';
+import { call, debugClient, heardAt, holdChart, lastPrice, releaseChart, send, type SlotHandlers } from '../engine/client';
 import type { ChartEvent, ChartStatus, DrawingPoint, Legend, LiveStatus, PointerKind, ReplayState, StudyMeta, TpoHover } from '../engine/protocol';
 import type { BacktestState } from '../lib/backtest-state';
 import { api, catalog, errorText, type AlertStyle, type ChartKind, type Drawing, type Product } from '../lib/api';
@@ -410,7 +410,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   const [replayStepMs, setReplayStepMs] = createSignal(0);
 
   // The panel's canvases and engine slot outlive this mount: see holdChart.
-  const chart = holdChart(id, {
+  const handlers: SlotHandlers = {
     lost: () => props.lost(),
     cursor: setCursor,
     legend: takeLegend,
@@ -424,7 +424,8 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
       if (value.ended) setReplayPlaying(false);
     },
     bars: (value) => untrack(run)?.setBars(value),
-  });
+  };
+  const chart = holdChart(id, handlers);
   const sid = chart.id;
   // Offered outside the chart too: the alert form's rule lines.
   createEffect(() => publishStudies(id, studies()));
@@ -1116,7 +1117,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
     box.addEventListener('wheel', onWheel, { passive: false });
     // `?liqdemo=30` invents thirty liquidations a minute, for judging the feed.
     if (demoRate() > 0) send({ t: 'demoLiquidations', id: sid, perMinute: demoRate() });
-    chartControllers.set(id, {
+    const controller: ChartController = {
       key: (key) => {
         if (key === 'Escape' && replayPicking()) {
           cancelReplayPick();
@@ -1168,16 +1169,18 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
         pasteDrawing();
         return true;
       },
-    });
+    };
+    chartControllers.set(id, controller);
     setControllersChanged((n) => n + 1);
     onCleanup(() => {
       unwatch();
       box.removeEventListener('wheel', onWheel);
       cancelAnimationFrame(glide.frame);
-      chartControllers.delete(id);
+      // A newer mount of the same panel may hold it already: only ours is let go.
+      if (chartControllers.get(id) === controller) chartControllers.delete(id);
       setControllersChanged((n) => n + 1);
       // A tab switched away, or a desktop left lately, keeps its chart; a closed panel frees it.
-      releaseChart(id, id in doc.panels || keptPaused(id));
+      releaseChart(id, id in doc.panels || keptPaused(id), handlers);
     });
   });
 

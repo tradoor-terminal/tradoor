@@ -164,10 +164,13 @@ export function holdChart(panelId: string, handlers: SlotHandlers): HeldChart {
 /** The engine slot a chart panel draws in, for a message to it from outside the panel. */
 export const chartSlot = (panelId: string): string | undefined => charts.get(panelId)?.id;
 
-/** The panel's chart is off screen: kept, paused, while the panel still exists; freed once it does not. */
-export function releaseChart(panelId: string, stillOpen: boolean): void {
+/** The panel's chart is off screen: kept, paused, while the panel still exists; freed once it does not.
+ *  `handlers`, the mount letting go: a newer mount that holds it already (a phone going from two
+ *  charts to one mounts the one before the pair lets go) keeps it whole, its legend included. */
+export function releaseChart(panelId: string, stillOpen: boolean, handlers?: SlotHandlers): void {
   const chart = charts.get(panelId);
   if (!chart) return;
+  if (handlers && slots.has(chart.id) && slots.get(chart.id) !== handlers) return;
   slots.delete(chart.id);
   chart.gl.remove();
   chart.text.remove();
