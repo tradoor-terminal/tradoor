@@ -864,16 +864,17 @@ const splitParts = (raw: string) => raw.split(',').filter(Boolean);
 
 /** A number kept in the theme, empty for the engine's own. */
 /** A number of the charts' look, the app's own while it is the `fallback` or, where that depends on the chart (none given), left empty. */
-function NumberRow(props: { label: string; tip: string; name: string; fallback?: number; min: number; max: number; step?: number; unit: string }) {
+function NumberRow(props: { label: string; tip: string; name: string; fallback?: number; min: number; max: number; step?: number; unit: string; wide?: boolean }) {
   return (
     <Row label={props.label} tip={props.tip}>
       <div class="set-inline set-field">
-        <label class="field num">
+        <label class="field num" classList={{ wide: props.wide }}>
           <span>
             <input
               type="number"
               step={props.step ?? 'any'}
-              min={props.min}
+              // The arrows count their steps from `min`: from 0, a step of 0.01 lands on 0.02 and 0.03, not 0.0201.
+              min={props.step ? 0 : props.min}
               max={props.max}
               placeholder={props.fallback === undefined ? tl('Auto') : undefined}
               value={doc.theme[props.name] ?? props.fallback ?? ''}
@@ -902,7 +903,7 @@ function ChartCard() {
         <NumberRow label="Top margin" tip="Empty room above the highest bar on screen" name="marginTop" fallback={20} min={0} max={45} unit="%" />
         <NumberRow label="Bottom margin" tip="Empty room under the lowest bar on screen" name="marginBottom" fallback={10} min={0} max={45} unit="%" />
         <NumberRow label="Right margin" tip="Empty bars right of the last one, where the chart opens or resets" name="rightBars" fallback={2} min={0} max={200} unit="bars" />
-        <NumberRow label="Minimum bar spacing" tip={SPACING.tip} name="minSpacing" min={SPACING.least} max={SPACING.most} step={SPACING.step} unit="px" />
+        <NumberRow label="Minimum bar spacing" tip={SPACING.tip} name="minSpacing" min={SPACING.least} max={SPACING.most} step={SPACING.step} unit="px" wide />
         <Row label="Pane separators" tip="The line between the price pane and each pane under it">
           <div class="set-inline">
             <label class="set-check">

@@ -38,4 +38,5 @@
 .mini-row { max-width: 214px; gap: 6px; color: var(--muted); font-size: .6875rem; }
 .mini-row > span:first-child { flex: 1; }
 .mini-row .field { flex: none; width: 56px; min-width: 0; color: var(--text); }
+.mini-row .field.wide { width: 70px; }
 .mini-menu button > span, .mini-menu .field > span, .mini-row > span:not(.field) { text-box: trim-both cap alphabetic; }

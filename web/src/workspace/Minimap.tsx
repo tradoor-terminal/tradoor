@@ -686,12 +686,13 @@ export function Minimap(props: { /** The one chart it is of; without, the chart 
           </form>
           <label class="mini-row" data-tip={SPACING.tip}>
             <span>{tl('Minimum bar spacing')}</span>
-            <span class="field num">
+            <span class="field num wide">
               <span>
                 <input
                   type="number"
                   step={SPACING.step}
-                  min={SPACING.least}
+                  // From 0, the arrows land on 0.02 and 0.03; what is below the least is raised to it.
+                  min={0}
                   max={SPACING.most}
                   placeholder={tl('Auto')}
                   value={doc.theme[SPACING.name] ?? ''}
