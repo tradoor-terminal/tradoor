@@ -755,6 +755,12 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 .watermark.at-tl, .watermark.at-tc, .watermark.at-tr { padding-top: 64px; }
 .legend { position: absolute; top: 4px; left: 6px; z-index: 5; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; max-width: calc(100% - 90px); pointer-events: none; font-size: .6875rem; }
 .legend .line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; padding: 0 3px; }
+/* The symbol's line stays one line: wrapped, its volume came and went under it as the figures grew
+   and shrank, and the list below jumped with it. What does not fit is cut at the edge. */
+@container (min-width: 521px) {
+  .legend .line:first-child { flex-wrap: nowrap; max-width: 100%; overflow: hidden; white-space: nowrap; }
+  .legend .line:first-child > * { flex: none; }
+}
 .legend .title { font-weight: 700; color: var(--text); }
 .legend .ohlc { display: inline-flex; gap: 9px; }
 .legend .ohlc i { margin-right: 3px; color: var(--dim); font-style: normal; }
@@ -826,8 +832,8 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 @container (max-width: 520px) {
   .layer .val.extra, .layer > .dim { display: none; }
   .layer .name { max-width: clamp(150px, 100cqw - 175px, 200px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .legend .line .where, .legend .line .vol { display: none; }
-  /* The symbol and the bar's change on one line, the four prices smaller on the next. */
+  .legend .line .where { display: none; }
+  /* The symbol, the bar's change and its volume on one line, the four prices smaller on the next. */
   .legend .line { gap: 0 8px; }
   .legend .line .ohlc { order: 1; flex-basis: 100%; gap: 6px; font-size: .625rem; }
 }
