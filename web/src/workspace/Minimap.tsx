@@ -113,10 +113,10 @@ export function Minimap(props: { /** The one chart it is of; without, the chart 
   const channel = new MessageChannel();
   channel.port1.onmessage = (e: MessageEvent<MiniView>) => {
     const [was, now] = [untrack(shown), e.data];
+    if (now[4] && !grip()) setAsked(null);
     // A last frame of the timeframe before says how far back that one went.
     if (now[5] !== untrack(timeframe)) return;
     if (!was || now.some((v, i) => i < 4 && v !== was[i])) setShown(now);
-    if (now[4] && !grip()) setAsked(null);
   };
   send({ t: 'mini', strip, id: null, url, port: channel.port2 }, [channel.port2]);
   /** A chart's engine slot comes and goes with its panel, unannounced: looked for ten times a second. */
@@ -134,8 +134,17 @@ export function Minimap(props: { /** The one chart it is of; without, the chart 
     send({ t: 'mini', strip, id: null, url, gone: true });
     channel.port1.close();
   });
-  // Another market or timeframe on the same chart: its window is told anew once drawn.
-  createEffect(on([market, timeframe], () => !grip() && setShown(null), { defer: true }));
+  // Another market or timeframe on the same chart: its window is told anew once drawn. Where it was to go, it goes in another timeframe still.
+  createEffect(
+    on(
+      [market, timeframe],
+      ([m], was) => {
+        if (m !== was?.[0]) setAsked(null);
+        if (!grip()) setShown(null);
+      },
+      { defer: true },
+    ),
+  );
 
   // ------------------------------------------------------------ its history
 

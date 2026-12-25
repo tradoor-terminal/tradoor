@@ -40,6 +40,7 @@ export interface MiniSlot {
   readonly id: string;
   readonly engine: ChartEngine;
   readonly series: CandleSeries | null;
+  readonly market: string;
   readonly timeframe: string;
   readonly gen: number;
   readonly candlesIn: boolean;
@@ -70,10 +71,10 @@ let intervalMs: (interval: string) => number;
 let barStart: (timeframe: string, t: number) => number;
 /** A chart being moved: several may be at once. */
 interface Move {
-  /** The last one asked for while the bars for it are still coming: made once they are in. */
-  due: { msg: Go; gen: number } | null;
-  /** The series whose older bars are being read, and back to when: a drag's later moves put that on, for each reading of its own would fetch one file more. */
-  reading: CandleSeries | null;
+  /** The last one asked for while the bars for it are still coming: made once they are in, in another timeframe too if the chart was given one meanwhile. */
+  due: { msg: Go; market: string } | null;
+  /** The chart's `gen` whose older bars are being read (another timeframe's may be of the same series), and back to when: a drag's later moves put that on, for each reading of its own would fetch one file more. */
+  reading: number | null;
   aim: number;
   /** When the last one was asked for: soon after another, it is a drag's. */
   at: number;
@@ -239,7 +240,8 @@ async function apart(slot: MiniSlot, at: number): Promise<number> {
 /** The stretch a move is to is read, and the chart stands in it. */
 async function take(slot: MiniSlot, move: Move, dragged: boolean): Promise<void> {
   const { gen } = slot;
-  const series = (move.reading = slot.series!);
+  const series = slot.series!;
+  move.reading = gen;
   let tried: Go | undefined;
   await slot.readOlder(series, async () => {
     // Taken back near to now meanwhile, it has no more use for one.
@@ -266,7 +268,7 @@ async function take(slot: MiniSlot, move: Move, dragged: boolean): Promise<void>
       if (move.due.msg === msg) return;
     }
   });
-  move.reading = null;
+  if (move.reading === gen) move.reading = null;
   // Asked for and not had, it is not asked for again.
   if (gen === slot.gen) loaded(slot, !!tried && move.due?.msg === tried && far(slot, tried.to));
 }
@@ -275,7 +277,8 @@ async function take(slot: MiniSlot, move: Move, dragged: boolean): Promise<void>
 async function more(slot: MiniSlot, back: boolean): Promise<void> {
   const [s, move, { step, keep }] = [slot.far as Stretch, moveOf(slot), reading(slot)];
   if (move.reading || (back ? s.exhausted : s.ended)) return;
-  move.reading = s.of;
+  const { gen } = slot;
+  move.reading = gen;
   const [a, b] = back ? [barStart(slot.timeframe, Math.max(oldest(s.of), s.from - step)), s.from] : [s.to, barStart(slot.timeframe, s.to + step)];
   await slot.readOlder(s, async () => {
     const got = await s.of.between!(a, b);
@@ -294,8 +297,8 @@ async function more(slot: MiniSlot, back: boolean): Promise<void> {
     s.keep(barStart(slot.timeframe, left - keep), barStart(slot.timeframe, edge + keep));
     holding(slot, edge, () => slot.refold());
   });
-  move.reading = null;
-  if (move.due) loaded(slot);
+  if (move.reading === gen) move.reading = null;
+  if (gen === slot.gen && move.due) loaded(slot);
 }
 
 /** After a frame: whether the chart, scrolled by hand, has come far enough to stand apart, near an end of its stretch, or back. */
@@ -366,18 +369,19 @@ function tell(slot: MiniSlot, done = false): void {
 function loaded(slot: MiniSlot, read = false, back = 0): void {
   const move = moveOf(slot);
   // `back`: where the chart stood in another timeframe, too far for this one to hold all up to now.
-  const waiting = move.due ?? (back ? { msg: { to: back }, gen: slot.gen } : null);
+  const { due } = move;
   move.due = null;
-  if (waiting?.gen === slot.gen) void go(slot, waiting.msg, read);
+  const msg = due?.market === slot.market ? due.msg : back ? { to: back } : null;
+  if (msg) void go(slot, msg, read);
 }
 
 async function go(slot: MiniSlot, msg: Go, read = false): Promise<void> {
-  const { gen, series, engine: e } = slot;
+  const { gen, market, series, engine: e } = slot;
   const move = moveOf(slot);
   const now = performance.now();
   const dragged = now - move.at < 300;
   if (!read) move.at = now;
-  move.due = slot.candlesIn ? null : { msg, gen };
+  move.due = slot.candlesIn ? null : { msg, market };
   if (move.due || !series || slot.replayAt !== null) return;
   if (far(slot, msg.to)) {
     const [left, to] = spanOf(slot, msg);
@@ -390,8 +394,8 @@ async function go(slot: MiniSlot, msg: Go, read = false): Promise<void> {
     }
     // Not to be had now (offline): where it was.
     if (read) return tell(slot, true);
-    move.due = { msg, gen };
-    if (!move.reading) await take(slot, move, dragged);
+    move.due = { msg, market };
+    if (move.reading !== gen) await take(slot, move, dragged);
     return;
   }
   const barMs = info(slot.timeframe).barMs;
@@ -400,16 +404,20 @@ async function go(slot: MiniSlot, msg: Go, read = false): Promise<void> {
   const long = msg.from === undefined ? lengthOf(slot) : end - msg.from;
   const left = (move.aim = Math.max(limit(slot, series), end - long));
   if (series.cols.time[0]! > left && !read) {
-    move.due = { msg, gen };
-    if (move.reading) return;
-    move.reading = series;
+    move.due = { msg, market };
+    if (move.reading === gen) return;
+    move.reading = gen;
+    // Asked for far back meanwhile, which these are not on the way to: that is read next, not taken as tried.
+    const beyond = () => !!move.due && far(slot, move.due.msg.to);
     await slot.readOlder(series, async () => {
       // Stored files all at once; an exchange's pages in turns, for others wait on them.
       const more = () => series.older(series.source === 'archive' ? (series.cols.time[0]! - move.aim) / intervalMs(series.interval) : undefined);
-      while (gen === slot.gen && series.cols.time[0]! > move.aim && (await more()));
+      while (gen === slot.gen && !beyond() && series.cols.time[0]! > move.aim && (await more()));
     });
-    if (move.reading === series) move.reading = null;
-    return loaded(slot, true);
+    if (move.reading === gen) move.reading = null;
+    // Given another timeframe meanwhile, the move is made with that one's bars.
+    if (gen === slot.gen) loaded(slot, !beyond());
+    return;
   }
   // A quarter more than asked for: dragged on back, every step would have them all worked over again.
   const bars = (Date.now() - left) / barMs;

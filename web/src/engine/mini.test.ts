@@ -74,7 +74,7 @@ function chart(series: CandleSeries, width = 1_000) {
     set_auto_scale: () => {},
   };
   const slot = {
-    id: 'c', engine, series, timeframe: '1m', gen: 1, candlesIn: true, replayAt: null, window: 3_000, far: null as CandleSeries | null, watching: false, studies: '', closed: series.cols, edge: undefined,
+    id: 'c', engine, series, market: 'm', timeframe: '1m', gen: 1, candlesIn: true, replayAt: null, window: 3_000, far: null as CandleSeries | null, watching: false, studies: '', closed: series.cols, edge: undefined,
     size: () => ({ width }),
     stand: (far: CandleSeries | null) => {
       slot.far = far;
@@ -194,6 +194,36 @@ Deno.test('dragged back to today while old bars are still coming, it is today th
   mini.home(c.slot as unknown as MiniSlot);
   await c.settle();
   assertEquals([c.slot.far, c.holds()[1]], [null, NOW - MINUTE]);
+});
+
+Deno.test('given another timeframe while the bars for a press are still coming, it goes there still; given another market, not', async () => {
+  const goal = NOW - 1_500 * DAY;
+  for (const [other, later] of [['m', 10], ['m', 40], ['n', 10]] as const) {
+    const { series, state } = market(NOW - 2_000 * DAY);
+    state.wait = 60;
+    const c = chart(series);
+    c.go(goal);
+    await new Promise((r) => setTimeout(r, later));
+    // Another timeframe is of the same series: a reading for the one before is not taken for its own.
+    Object.assign(c.slot, { gen: 2, market: other });
+    mini.loaded(c.slot as unknown as MiniSlot);
+    await c.settle();
+    assertEquals([!!c.slot.far, c.edge()], other === 'm' ? [true, goal] : [false, NOW - MINUTE], `${other}, ${later} ms on`);
+  }
+});
+
+Deno.test('pressed far back while the bars for a nearer press are still coming, it goes far back', async () => {
+  const { series } = market(NOW - 365 * DAY, { archive: false });
+  const c = chart(series);
+  const { older } = series;
+  let pages = 0;
+  series.older = async (want) => (pages++, await new Promise((r) => setTimeout(r, 20)), older(want));
+  c.go(NOW - 5 * DAY);
+  await new Promise((r) => setTimeout(r, 10));
+  c.go(NOW - 180 * DAY);
+  await c.settle();
+  assertEquals([!!c.slot.far, c.edge()], [true, NOW - 180 * DAY]);
+  assertEquals(pages, 1, 'and no more is read for the nearer one');
 });
 
 Deno.test('offline, the strip is told where the chart still is, and the next press asks again', async () => {

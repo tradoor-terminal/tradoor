@@ -275,7 +275,7 @@ class Slot {
   readonly engine: ChartEngine;
   /** What market buyers took in the bars the stream is on, by their open. */
   private readonly takers = new Map<number, number>();
-  private market = '';
+  market = '';
   timeframe = '';
   private bars = CHART_BARS;
   /** Bars a backtest asked to be held, past the usual: the window keeps them. */
