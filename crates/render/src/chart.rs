@@ -3183,7 +3183,7 @@ impl Chart {
             }
             let x = |l: f64| self.time.x(l) as f32;
             let y = |p: f64| price.scale.y(p) as f32;
-            let view = footprint::View { plot: price.plot, bar_spacing: self.time.bar_spacing as f32, table: self.footprint_table(price.plot.h), char_width: self.char_width, theme: t, x: &x, y: &y };
+            let view = footprint::View { dpr: f.dpr, plot: price.plot, bar_spacing: self.time.bar_spacing as f32, table: self.footprint_table(price.plot.h), char_width: self.char_width, theme: t, x: &x, y: &y };
             // Each column at the place its own time sits, so a minute the
             // server never recorded leaves a gap rather than shifting the rest.
             let newest = self.newest_time();
@@ -3639,8 +3639,13 @@ impl Chart {
         // An overlay's scale is read off its badges: ticks would sit among the candle pane's,
         // and the candle pane's are not written where an overlay lies, which holds no candles.
         let overlaid = self.panes.iter().filter(|p| p.over).map(|p| p.plot.y).fold(f32::INFINITY, f32::min);
+        // The footprint's table holds no prices: its rows' names stand there.
+        let table = self.table_top().map(|top| (top, self.footprint_table(self.panes[0].plot.h)));
         for (pi, pane) in self.panes.iter().enumerate().filter(|(_, p)| !p.over) {
             let axis = Rect { x: plot_w, y: pane.plot.y, w: self.axis_width, h: pane.plot.h };
+            if let Some((top, height)) = table.filter(|_| pi == 0) {
+                footprint::table_names(f, t, axis, top, height, font);
+            }
             // A label every 30 to 60 pixels, as dense as the badges between them allow.
             let ticks = ticks::price_ticks(&pane.scale, 30.0, self.least_step(pane.group));
             let decimals = match pane.group {
@@ -3654,7 +3659,8 @@ impl Chart {
                 let y = pane.scale.y(v) as f32;
                 let near_badge = badges.iter().any(|b| b.pane == pi && (b.y - y).abs() < badge_h);
                 let near_cross = crosshair_price.is_some_and(|(i, cy)| i == pi && (cy - y).abs() < badge_h);
-                if y < pane.plot.y + 6.0 || y > pane.plot.bottom() - 6.0 || (pi == 0 && y > overlaid - 6.0) || near_badge || near_cross {
+                let under_table = pi == 0 && table.is_some_and(|(top, _)| y > top - 6.0);
+                if y < pane.plot.y + 6.0 || y > pane.plot.bottom() - 6.0 || (pi == 0 && y > overlaid - 6.0) || under_table || near_badge || near_cross {
                     continue;
                 }
                 f.text(plot_w + 6.0, y, label(v), t.text, Align::Left, Baseline::Middle, font, None, Some(axis));

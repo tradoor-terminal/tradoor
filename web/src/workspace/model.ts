@@ -30,7 +30,7 @@ export const FOOTPRINT_MODES: readonly { value: string; label: string }[] = [
 /** What a footprint column carries besides its cells. */
 export const FOOTPRINT_EXTRAS: readonly { key: 'footprintValueArea' | 'footprintStats' | 'footprintProfile'; label: string; tip: string }[] = [
   { key: 'footprintValueArea', label: 'Value area', tip: 'Outline the rows holding 70% of a bar’s volume' },
-  { key: 'footprintStats', label: 'Stats', tip: 'A table under the bars: each one’s volume, delta, delta %, and the most and least its delta reached, read at each minute’s close. Drag its top edge to make it taller or shorter' },
+  { key: 'footprintStats', label: 'Stats', tip: 'A table under the bars: each one’s volume, delta, and the most and least its delta reached, read at each minute’s close. Drag its top edge to make it taller or shorter' },
   { key: 'footprintProfile', label: 'Profile', tip: 'Every visible bar summed by price, against the right edge' },
 ];
 
