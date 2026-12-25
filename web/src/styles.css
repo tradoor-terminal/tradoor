@@ -834,11 +834,14 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 @container (max-width: 520px) {
   .layer .val.extra, .layer > .dim { display: none; }
   .layer .name { max-width: clamp(150px, 100cqw - 175px, 200px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .legend .line .where { display: none; }
-  /* The symbol, the bar's change and its volume on one line, the four prices smaller on the next. */
-  .legend .line { gap: 0 8px; }
-  .legend .line .ohlc { order: 1; flex-basis: 100%; gap: 6px; font-size: .625rem; }
+  .legend .line .where, .legend .line .vol { display: none; }
+  /* The symbol, then the four prices at the legend's own size, then the bar's change; its volume sits by the Volume row. */
+  .legend .line { gap: 1px 8px; }
+  .legend .line .ohlc { order: 1; flex-basis: 100%; gap: 8px; }
+  .legend .line .chg { order: 2; flex-basis: 100%; }
 }
+/* Wide, the volume is on the price line; only a phone's legend puts it by the Volume row. */
+@container (min-width: 521px) { .layer .val.bar-vol { display: none; } }
 .rangebar { display: flex; align-items: center; gap: 1px; flex: 0 0 22px; height: 22px; padding: 0 4px; border-top: 1px solid var(--border); background: var(--surface-2); font-size: .6875rem; white-space: nowrap; overflow: hidden; }
 .rangebar .tb { padding: 1px 5px; font-size: .625rem; color: var(--dim); }
 /* Picked, on the accent: the page's colour, as everywhere else, not the faint grey of the rest. */

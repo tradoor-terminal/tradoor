@@ -1928,6 +1928,12 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
     return LAYERS.filter((layer) => !removed.includes(layer.id) && !(tpoShown() && layer.candles));
   };
 
+  /** The bar's volume beside the Volume row: a phone's legend shows it there, not on the price lines (styles.css). */
+  const barVolume = () => {
+    const l = shows(LEGEND.bar) ? legend() : null;
+    return l?.volume ? [{ color: `var(--${l.up ? 'bull' : 'bear'})`, text: () => l.volume.replace(/^Vol\s*/, ''), class: 'bar-vol' }] : undefined;
+  };
+
   /** A built-in layer's name, with the lengths the reader gave it. */
   const layerLabel = (layer: string, label: string) => {
     const styles = props.panel.studyStyles;
@@ -2838,7 +2844,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                         )}
                       </For>
                     </span>
-                    <span class="num" classList={{ bull: l().up, bear: !l().up }}>
+                    <span class="num chg" classList={{ bull: l().up, bear: !l().up }}>
                       {l().change}
                     </span>
                     <span class="num dim vol">{l().volume}</span>
@@ -2847,7 +2853,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
               </Show>
             </div>
             <Show when={!props.panel.legendShut}>
-              <For each={layers()}>{(layer) => <LayerRow label={named(layerLabel(layer.id, layer.label))} off={hidden().has(layer.id) || chartView().hideIndicators} locked={chartView().lockIndicators} onToggle={() => toggleLayer(layer.id)} onRemove={() => takeOff(() => removeLayer(layer.id))} onSettings={() => editStudy(layer.id)} />}</For>
+              <For each={layers()}>{(layer) => <LayerRow label={named(layerLabel(layer.id, layer.label))} values={layer.id === 'volume' ? barVolume() : undefined} off={hidden().has(layer.id) || chartView().hideIndicators} locked={chartView().lockIndicators} onToggle={() => toggleLayer(layer.id)} onRemove={() => takeOff(() => removeLayer(layer.id))} onSettings={() => editStudy(layer.id)} />}</For>
             </Show>
             <For each={props.panel.legendShut ? [] : topStudies()}>{(s) => studyRow(s)}</For>
             {/* The list's own handle, under it: folded, the count is all that
@@ -3395,7 +3401,7 @@ function LayerRow(props: {
   onToggle(): void;
   onRemove?: () => void;
   onSettings?: () => void;
-  values?: { color: string; text: () => string }[];
+  values?: { color: string; text: () => string; class?: string }[];
   stats?: { label: string; value: string }[];
 }) {
   return (
@@ -3413,7 +3419,7 @@ function LayerRow(props: {
       {/* After the first figure the rest are extra: a narrow chart leaves them out (styles.css). */}
       <For each={props.values ?? []}>
         {(v, i) => (
-          <span class="val" classList={{ extra: i() > 0 }} style={{ color: v.color }}>
+          <span class={`val${v.class ? ` ${v.class}` : ''}`} classList={{ extra: i() > 0 }} style={{ color: v.color }}>
             {v.text()}
           </span>
         )}
