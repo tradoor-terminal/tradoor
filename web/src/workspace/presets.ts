@@ -57,7 +57,7 @@ export const LAYOUTS: readonly LayoutPreset[] = [
         ]),
         panels: byId(...charts, watchlist, flow, signals, alerts, liquidations),
         links: links(green),
-        sync: { symbol: true, interval: false, crosshair: true, time: false },
+        sync: { symbol: true, interval: false, crosshair: true, time: false, zoom: false },
       };
     },
   },
@@ -83,7 +83,7 @@ export const LAYOUTS: readonly LayoutPreset[] = [
         ]),
         panels: byId(footprint, tpo, flow, liquidations, watchlist, values, signals, alerts),
         links: links(green),
-        sync: { symbol: true, interval: false, crosshair: true, time: true },
+        sync: { symbol: true, interval: false, crosshair: true, time: true, zoom: false },
       };
     },
   },
@@ -112,7 +112,7 @@ export const LAYOUTS: readonly LayoutPreset[] = [
         ]),
         panels: byId(chart, dom, tape, liquidations, flow, watchlist, values, signals, alerts),
         links: links(green),
-        sync: { symbol: true, interval: false, crosshair: false, time: false },
+        sync: { symbol: true, interval: false, crosshair: false, time: false, zoom: false },
       };
     },
   },
@@ -138,7 +138,7 @@ export const LAYOUTS: readonly LayoutPreset[] = [
         ]),
         panels: byId(chart, positions, alerts, trade, watchlist, tape, liquidations),
         links: links(green),
-        sync: { symbol: true, interval: false, crosshair: false, time: false },
+        sync: { symbol: true, interval: false, crosshair: false, time: false, zoom: false },
       };
     },
   },
@@ -146,7 +146,7 @@ export const LAYOUTS: readonly LayoutPreset[] = [
     id: 'trading-advanced',
     name: 'Trading advanced',
     note: 'A five-minute chart beside a fifteen-minute footprint, over your positions; the DOM to click orders on, and the order ticket over the tape',
-    build: () => ({ ...tradingAdvanced(), links: links({ market: DEFAULT_MARKET, timeframe: '5m' }), sync: { symbol: true, interval: false, crosshair: false, time: false } }),
+    build: () => ({ ...tradingAdvanced(), links: links({ market: DEFAULT_MARKET, timeframe: '5m' }), sync: { symbol: true, interval: false, crosshair: false, time: false, zoom: false } }),
   },
 ];
 

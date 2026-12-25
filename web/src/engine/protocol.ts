@@ -414,7 +414,7 @@ export type ToWorker =
   /** A heatmap under the chart: the port its worker hears the view on (null: gone), and the background to draw (see-through while it is on). */
   | { t: 'heat'; id: string; port?: MessagePort | null; bg: string }
   /** What the layout keeps in step across its charts: the crosshair's time, and the time at the right edge. */
-  | { t: 'sync'; crosshair: boolean; time: boolean }
+  | { t: 'sync'; crosshair: boolean; time: boolean; zoom: boolean }
   /** Every exchange's mark, as `markSpec` writes it, numbered by MARK_ORDER. */
   | { t: 'marks'; list: { index: number; box: number; spec: string }[] }
   /** The reader's time zone, minutes east of UTC, for every chart. */

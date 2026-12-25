@@ -314,6 +314,8 @@ class Slot {
   private cursor = '';
   /** The time at its right edge when last seen or given, so only a scroll of its own goes to the others. */
   edge: number | undefined;
+  /** Its bar spacing when last seen or given, so only a zoom of its own goes to the others. */
+  spacing: number | undefined;
   private studiesKey = '';
   private metaDirty = true;
   private price = Number.NaN;
@@ -1501,7 +1503,7 @@ class Slot {
   }
 
   afterInput(): void {
-    if (syncCrosshair || syncTime) keepInStep(this);
+    if (syncCrosshair || syncTime || syncZoom) keepInStep(this);
     const cursor = this.engine.cursor();
     if (cursor !== this.cursor) {
       this.cursor = cursor;
@@ -1786,16 +1788,29 @@ let treeIn: Promise<unknown> | undefined;
 /** What the layout keeps in step across its charts, as the page's switches say. */
 let syncCrosshair = false;
 let syncTime = false;
+let syncZoom = false;
 
-/** Input on one chart: the others take its crosshair's time and, when it scrolled, the time at its right edge. */
+/** Input on one chart: the others take its crosshair's time and, when it scrolled, the time at its right edge; when it zoomed, as much time on screen (its spacing a millisecond, each at its own timeframe), its right edge kept. */
 function keepInStep(from: Slot): void {
   const time = syncCrosshair ? from.engine.crosshair_time() : undefined;
   const edge = syncTime ? from.engine.edge_time() : undefined;
   const moved = edge !== undefined && edge !== from.edge;
   if (moved) from.edge = edge;
+  const spacing = syncZoom ? from.engine.bar_spacing() : undefined;
+  const fromMs = info(from.timeframe).barMs;
+  const zoomed = spacing !== undefined && spacing !== from.spacing && fromMs > 0;
+  if (zoomed) from.spacing = spacing;
   for (const slot of slots.values()) {
     if (slot === from) continue;
     if (syncCrosshair) slot.engine.set_linked_crosshair(time);
+    const ms = info(slot.timeframe).barMs;
+    if (zoomed && ms > 0) {
+      const kept = slot.engine.edge_time();
+      slot.engine.set_view((spacing * ms) / fromMs, 0);
+      if (kept !== undefined) slot.engine.set_edge_time(kept);
+      slot.spacing = slot.engine.bar_spacing();
+      slot.edge = slot.engine.edge_time();
+    }
     if (moved && !scope.tradoorMini?.follow(slot, edge)) {
       slot.engine.set_edge_time(edge);
       slot.edge = slot.engine.edge_time();
@@ -1808,6 +1823,7 @@ function handle(msg: ToWorker): void {
   if (msg.t === 'sync') {
     syncCrosshair = msg.crosshair;
     syncTime = msg.time;
+    syncZoom = msg.zoom;
     if (!syncCrosshair) for (const slot of slots.values()) slot.engine.set_linked_crosshair(undefined);
     schedule();
     return;

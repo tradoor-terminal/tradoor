@@ -574,7 +574,7 @@ export function App() {
   useDismiss(topMenu, () => setTopMenu(null));
   const toggle = (menu: 'layouts' | 'grid') => setTopMenu(topMenu() === menu ? null : menu);
   // The engine keeps the charts' crosshairs and time in step itself, as the layout's switches say.
-  createEffect(() => send({ t: 'sync', crosshair: doc.sync.crosshair, time: doc.sync.time }));
+  createEffect(() => send({ t: 'sync', crosshair: doc.sync.crosshair, time: doc.sync.time, zoom: doc.sync.zoom }));
   applyTheme();
   // The chart last used names the browser tab, with its live price. A search
   // engine's crawler keeps the page's own title, which says what the site is.

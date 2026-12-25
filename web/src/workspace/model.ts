@@ -325,6 +325,8 @@ export interface SyncState {
   crosshair: boolean;
   /** Every chart scrolled to the time the one moved ends at, each at its own zoom. */
   time: boolean;
+  /** Every chart zoomed to show as much time as the one zoomed, whatever its timeframe. */
+  zoom: boolean;
 }
 
 export interface WorkspaceDoc {
@@ -488,7 +490,7 @@ export function defaultWorkspace(): WorkspaceDoc {
     theme: {},
     timeframes: [...FAVORITE_TIMEFRAMES],
     customTimeframes: [],
-    sync: { symbol: false, interval: false, crosshair: false, time: false },
+    sync: { symbol: false, interval: false, crosshair: false, time: false, zoom: false },
     ownTimeframes: true,
     studyDefaults: {},
     orderBoxes: [],
@@ -722,7 +724,7 @@ export function validate(raw: unknown): WorkspaceDoc | null {
   const customTimeframes = Array.isArray(raw.customTimeframes) ? customTimeframesOf(raw.customTimeframes) : [];
   const timeframes = Array.isArray(raw.timeframes) ? allTimeframes(customTimeframes).filter((tf) => (raw.timeframes as unknown[]).includes(tf)) : [...FAVORITE_TIMEFRAMES];
   const on = (key: keyof SyncState): boolean => isObj(raw.sync) && raw.sync[key] === true;
-  const sync = { symbol: on('symbol'), interval: on('interval'), crosshair: on('crosshair'), time: on('time') };
+  const sync = { symbol: on('symbol'), interval: on('interval'), crosshair: on('crosshair'), time: on('time'), zoom: on('zoom') };
   return { v: 1, name: str(raw.name, '').slice(0, 120) || 'Default', savedAt: Number.isFinite(savedAt) ? savedAt : 0, root, panels, links, theme, timeframes, customTimeframes, sync, ownTimeframes: true, studyDefaults: isObj(raw.studyDefaults) ? raw.studyDefaults : {}, orderBoxes: Array.isArray(raw.orderBoxes) ? raw.orderBoxes : [], desktops, desktopsAt: Number.isFinite(Number(raw.desktopsAt)) ? Number(raw.desktopsAt) : 0 };
 }
 
