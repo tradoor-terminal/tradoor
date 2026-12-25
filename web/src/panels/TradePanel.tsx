@@ -640,8 +640,9 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
             </button>
           </Show>
           <Show when={!spot()}>
-          <button class="tb" disabled={watching()} data-tip="Leverage for this coin, and cross or isolated margin" onClick={() => (setLevValue(data()?.leverage || 10), setLevCross(data()?.cross ?? true), setLevOpen(!levOpen()))}>
-            {data()?.leverage ? `${tl(data()!.cross ? 'Cross' : 'Isolated')} ${data()!.leverage}×` : tl('Leverage')}
+          <button class="tb om-lever" disabled={watching()} data-tip="Leverage for this coin, and cross or isolated margin" onClick={() => (setLevValue(data()?.leverage || 10), setLevCross(data()?.cross ?? true), setLevOpen(!levOpen()))}>
+            <span class="om-mode">{tl(!data()?.leverage ? 'Leverage' : data()!.cross ? 'Cross' : 'Isolated')}</span>
+            <Show when={data()?.leverage}>{(x) => <span>{x()}×</span>}</Show>
           </button>
           </Show>
         </div>

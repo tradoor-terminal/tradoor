@@ -85,6 +85,9 @@ details.om-howto a { color: var(--text); }
 .om-quote { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; white-space: nowrap; }
 /* Wrapped onto a line of its own, the leverage keeps to the right. */
 .om-quote > .tb:last-child { margin-left: auto; }
+.om-ticket .tb.om-lever { align-self: stretch; gap: 6px; min-width: 0; min-height: 22px; padding: 0 5px; }
+.om-lever > span { flex: none; }
+.om-lever > span, .om-quote > :is(.num, .om-coin), .om-quote .om-ping { text-box: trim-both cap alphabetic; }
 .om-coin { font-weight: 700; color: var(--text); }
 .om-coinlink { padding: 0; font: inherit; color: inherit; text-decoration: underline dotted var(--dim); text-underline-offset: 3px; cursor: pointer; }
 .om-coinlink:hover { color: var(--primary); }
@@ -466,6 +469,26 @@ a.om-wallet { text-decoration: none; }
   .om-settings .om-acc-acts .tb { height: 32px; padding: 0 14px; }
   /* A DOM of its own tab is a desk's: a phone has no room beside the ticket for one. */
   .om-dom-open { display: none; }
+  /* The quote on one line, its leverage too: the coin's name, which the header over the ticket has already, gives way. */
+  @container (max-width: 460px) {
+    .om-quote { column-gap: 6px; }
+    .om-quote > .om-acctline { margin-right: 0; }
+    .om-quote > .spacer { margin-left: -6px; }
+    .om-quote:has(> .om-lever) > .om-coin { display: none; }
+  }
+  @container (max-width: 365px) {
+    .om-quote .om-product button { padding: 0 6px; }
+    .om-quote > .num { font-size: .625rem; }
+  }
+  /* A long word for spot is cut short first, then the margin's, never a figure; under 320px it wraps. */
+  @container (min-width: 320px) {
+    .om-quote:has(> .om-lever) { flex-wrap: nowrap; }
+    .om-quote:has(> .om-lever) > .om-product { flex: 0 99 auto; min-width: calc(8ch + 27px); }
+    .om-quote:has(> .om-lever) > .om-product button { flex: 0 1 auto; min-width: 0; }
+    .om-quote:has(> .om-lever) > .om-product span { min-width: 4ch; }
+    .om-quote .om-product span, .om-lever > .om-mode { overflow-x: clip; text-overflow: ellipsis; }
+    .om-lever > .om-mode { flex: 0 1 auto; min-width: 0; }
+  }
   /* The ticket scrolls down only: a finger dragging it never slides it sideways. */
   .om-ticket { overflow-x: hidden; overscroll-behavior: contain; }
   /* A phone zooms into a field whose text is under 16px when it is tapped. */
