@@ -22,6 +22,8 @@ import { Opening } from '../trade/Opening';
 import '../trade/trade.css';
 import type { PositionsPanelState } from '../workspace/model';
 import { AlgoList } from '../trade/AlgoForm';
+import { KillAsk } from '../trade/KillAsk';
+import { Icon } from '../lib/icons';
 import { CloseDialog, TpslDialog, type Anchor } from '../trade/PositionDialogs';
 import { AccountPicker, chartMarket, isTrainingPanel, Unread, useAccount, venueMarket, venueProduct } from './TradePanel';
 import { lastOf, watchDay } from '../lib/day-feed';
@@ -185,7 +187,6 @@ export default function PositionsPanel(props: { panel: PositionsPanelState; extr
   const [confirm, setConfirm] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const trading = () => shown().some((a) => a.mode === 'trade');
-  createEffect(() => !trading() && setConfirm(false));
   const worthOf = (a: AccountRef) => (trade.states()[a.id]?.value ?? 0) + (VENUE_INFO[a.venue].spotApart ? (trade.states()[a.id]?.holdings ?? []).reduce((s, h) => s + h.value, 0) : 0);
   const total = () => shown().reduce((s, a) => s + worthOf(a), 0);
   // Not read, an account holds nothing here: that is not to be taken for an empty one.
@@ -207,6 +208,39 @@ export default function PositionsPanel(props: { panel: PositionsPanelState; extr
     onCleanup(() => watch.disconnect());
   });
   createEffect(on([tabs, () => positions().length, () => orders().length], () => folded() || queueMicrotask(() => bar.scrollWidth > bar.clientWidth + 1 && ((needs = bar.scrollWidth), setFolded(true)))));
+  /** The accounts the kill switch reaches: the one shown, or every real one that trades. */
+  const killed = () => trade.accounts().filter((a) => (chosen() ? a.id === chosen() : a.mode === 'trade' && a.venue !== 'paper'));
+  const kill = async () => {
+    setBusy(true);
+    const no = await flatten(chosen() || null, null);
+    setBusy(false);
+    setConfirm(false);
+    toast(no ? { tone: 'warn', title: 'Not all closed', body: no } : { tone: 'info', title: 'Kill switch', body: 'Every order cancelled, every position closed' }, no ? 12_000 : 5_000);
+  };
+  const killable = () => trading() && (positions().length > 0 || orders().length > 0);
+  // Nothing left to close, and the question goes: it must not come back by itself with the next position.
+  createEffect(() => !killable() && setConfirm(false));
+  // Whose positions these are, their worth, and the kill switch: at the end of the tabs, or on a phone a row under
+  // them. There the tabs scroll, and the account was squeezed to nothing beneath the kill switch, out of view.
+  const tools = () => (
+    <>
+      <Show when={trade.accounts().length && !training}>
+        <span class="num dim om-total" data-tip="What the accounts shown are worth together">
+          {shown().some((a) => isRead(a.id)) ? usd(total()) : '—'}
+        </span>
+        <AccountPicker all value={chosen()} onPick={pick} />
+      </Show>
+      <Show when={killable()}>
+        <button class="tb om-kill" data-tip={chosen() ? "Cancel this account's orders and close its positions at the market" : 'Cancel every order and close every position, in every account that trades'} onClick={() => setConfirm(true)}>
+          <Icon name="warn" size={mobile() ? 14 : 12} />
+          <span>{tl('Kill switch')}</span>
+        </button>
+        <Show when={confirm()}>
+          <KillAsk accounts={killed()} one={!!chosen()} busy={busy()} onYes={() => void kill()} onNo={() => setConfirm(false)} />
+        </Show>
+      </Show>
+    </>
+  );
   return (
     <div class="panelcol tradepanel">
       <div class="toolbar" ref={bar}>
@@ -245,40 +279,11 @@ export default function PositionsPanel(props: { panel: PositionsPanelState; extr
           )}
         </For>
         <span class="spacer" />
-        <Show when={trade.accounts().length && !training}>
-          <span class="num dim om-total" data-tip="What the accounts shown are worth together">
-            {shown().some((a) => isRead(a.id)) ? usd(total()) : '—'}
-          </span>
-          <AccountPicker all value={chosen()} onPick={pick} />
-        </Show>
-        <Show when={trading() && (positions().length > 0 || orders().length > 0)}>
-          <Show
-            when={confirm()}
-            fallback={
-              <button class="tb om-kill" data-tip={chosen() ? "Cancel this account's orders and close its positions at the market" : 'Cancel every order and close every position, in every account that trades'} onClick={() => setConfirm(true)}>
-                {tl('Kill switch')}
-              </button>
-            }
-          >
-            <button
-              class="tb om-kill on"
-              disabled={busy()}
-              onClick={async () => {
-                setBusy(true);
-                const no = await flatten(chosen() || null, null);
-                setBusy(false);
-                setConfirm(false);
-                toast(no ? { tone: 'warn', title: 'Not all closed', body: no } : { tone: 'info', title: 'Kill switch', body: 'Every order cancelled, every position closed' }, no ? 12_000 : 5_000);
-              }}
-            >
-              {chosen() ? tl('Cancel all and close all?') : tl('Every account: cancel all and close all?')}
-            </button>
-            <button class="tb" onClick={() => setConfirm(false)}>
-              {tl('No')}
-            </button>
-          </Show>
-        </Show>
+        <Show when={!mobile()}>{tools()}</Show>
       </div>
+      <Show when={mobile() && ((trade.accounts().length > 0 && !training) || killable())}>
+        <div class="om-posbar">{tools()}</div>
+      </Show>
       <Show when={trade.ready() || (training && trade.accounts().length > 0)} fallback={<Opening />}>
         <Show when={trade.accounts().length} fallback={<p class="empty">{tl('Add an account in a Trade panel (its Accounts button) to see its positions here.')}</p>}>
           <div class="om-table">

@@ -9,6 +9,7 @@ import { pickPrice } from '../app/ui';
 import { tl, tlf } from '../lib/i18n';
 import { toast } from '../lib/toasts';
 import { cancel, closePrefs, exits, flatten, order } from './client';
+import { fromRight, litShare, shareOf } from './dialog-fit';
 import { coins, pct, price, usd } from './format';
 import { unread } from './price-text';
 import { exitPnl, roiText, roiTyped } from './liq';
@@ -27,10 +28,9 @@ export type Anchor = { top: number; bottom: number; left: number; right: number 
 /**
  * What every panel here shares: its title and a close, beside what opened it rather than over the page:
  * nothing behind it is dimmed or blocked, so the chart stays clickable for a price. Under its opener where
- * it fits, else over it, its right edge on its opener's; Esc, ✕ or Cancel close it.
+ * it fits, else over it, its right edge on its opener's or as near it as the page has room; Esc, ✕ or Cancel close it.
  */
 function Card(props: { title: string; at: Anchor; onClose: () => void; children: unknown }) {
-  const below = () => innerHeight - props.at.bottom >= Math.min(560, innerHeight / 2);
   // A phone's keyboard up covers the lower half of the page, Set with it: the panel goes to the top of what is left.
   const vv = window.visualViewport;
   const seen = () => (vv && vv.scale < 1.05 && vv.height < innerHeight - 120 ? { top: vv.offsetTop, height: vv.height } : null);
@@ -39,9 +39,16 @@ function Card(props: { title: string; at: Anchor; onClose: () => void; children:
   vv?.addEventListener('resize', measure);
   vv?.addEventListener('scroll', measure);
   onCleanup(() => (vv?.removeEventListener('resize', measure), vv?.removeEventListener('scroll', measure)));
+  // The page's own size, asked again as it changes: a phone turned with the panel open keeps all of it in sight.
+  const [page, setPage] = createSignal({ w: innerWidth, h: innerHeight });
+  const turned = () => setPage({ w: innerWidth, h: innerHeight });
+  addEventListener('resize', turned);
+  onCleanup(() => removeEventListener('resize', turned));
+  const below = () => page().h - props.at.bottom >= Math.min(560, page().h / 2);
+  const over = () => Math.max(8, page().h - props.at.top + 4);
   const style = () => ({
-    right: `${Math.max(8, innerWidth - props.at.right)}px`,
-    ...(left() ? { top: `${left()!.top + 8}px`, 'max-height': `${left()!.height - 16}px` } : below() ? { top: `${props.at.bottom + 4}px`, 'max-height': `${innerHeight - props.at.bottom - 12}px` } : { bottom: `${innerHeight - props.at.top + 4}px`, 'max-height': `${props.at.top - 12}px` }),
+    right: `${fromRight(props.at.right, page().w)}px`,
+    ...(left() ? { top: `${left()!.top + 8}px`, 'max-height': `${left()!.height - 16}px` } : below() ? { top: `${props.at.bottom + 4}px`, 'max-height': `${page().h - props.at.bottom - 12}px` } : { bottom: `${over()}px`, 'max-height': `${page().h - over() - 8}px` }),
   });
   // Esc closes it wherever the focus is: on the chart picking a price, too.
   const esc = (e: KeyboardEvent) => e.key === 'Escape' && props.onClose();
@@ -91,6 +98,9 @@ function Facts(props: { p: Position; mark: number; liq: number | null; dec: numb
 
 /** A part of the position: a size typed, or a share of it picked. */
 function Part(props: { qty: string; set: (v: string) => void; size: number; dec: number; coin: string; shares: number[] }) {
+  // Both dialogs open at half of it.
+  const [picked, setPicked] = createSignal<number | null>(0.5);
+  const lit = () => litShare(props.shares, props.size, props.dec, n(props.qty), picked());
   return (
     <div class="om-dlg-qty">
       <label class="om-dlg-box">
@@ -101,7 +111,7 @@ function Part(props: { qty: string; set: (v: string) => void; size: number; dec:
       <div class="om-dlg-chips">
         <For each={props.shares}>
           {(f) => (
-            <button classList={{ on: Math.abs(n(props.qty) - props.size * f) < 10 ** -props.dec }} onClick={() => props.set(String(Number((props.size * f).toFixed(props.dec))))}>
+            <button classList={{ on: lit() === f }} disabled={!(shareOf(props.size, f, props.dec) > 0)} onClick={() => (setPicked(f), props.set(String(shareOf(props.size, f, props.dec))))}>
               {f * 100}%
             </button>
           )}

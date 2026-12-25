@@ -72,7 +72,7 @@ details.om-howto a { color: var(--text); }
 .om-input:focus { outline: none; border-color: var(--primary); }
 .om-field { display: flex; align-items: center; gap: 6px; }
 .om-field > span:first-child { flex: 0 0 58px; color: var(--muted); white-space: nowrap; text-box: trim-both cap alphabetic; }
-.om-field select { height: 24px; }
+.om-field select { height: 24px; min-width: 0; }
 /* Centred by eye, not by box: this font draws its letters about 2px high in their line, so a checkbox,
    a badge's border or a button's middle looked low beside them. Labels and badges are trimmed to the
    capitals (text-box), a checkbox lifted, a text button's padding moved up (it lays out with flex,
@@ -191,6 +191,8 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 .tb.on .om-n { background: color-mix(in oklab, var(--bg) 30%, transparent); color: var(--bg); }
 .om-kill { color: var(--bear); border: 1px solid color-mix(in oklab, var(--bear) 40%, transparent); }
 .om-kill.on { --fill: var(--bear); background: var(--fill); }
+.toolbar > .om-kill { flex: none; gap: 5px; height: 22px; padding: 0 8px; }
+.toolbar > .om-kill > span { text-box: trim-both cap alphabetic; }
 
 .om-table { flex: 1; min-width: 0; min-height: 0; overflow: auto; }
 .om-table table { width: 100%; border-collapse: collapse; font-size: .6875rem; }
@@ -220,7 +222,7 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 .om-acts .tb { border: 1px solid var(--border); margin-left: 2px; }
 .om-acts .tb { min-height: 24px; padding: 2px 9px; font-size: .71875rem; }
 .om-parts-wrap { position: relative; display: inline-flex; gap: 2px; margin-left: 2px; }
-.om-part-btn.on { color: var(--text); border-color: var(--primary); }
+.om-part-btn.on { border-color: var(--primary); }
 .om-close-btn { color: var(--bear); }
 .om-ask { display: inline-flex; align-items: center; gap: 4px; font-size: .71875rem; white-space: nowrap; }
 .om-ask .om-yes { color: var(--bear); border-color: color-mix(in oklab, var(--bear) 50%, transparent); }
@@ -349,8 +351,19 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 
 /* Baskets and hedges. */
 .om-basket { display: flex; flex-direction: column; gap: 6px; }
-.om-leg { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.om-leg { display: flex; align-items: center; gap: 4px; }
+.om-leg > .tb { flex: none; }
+.om-leg > .om-switch { flex: 0 1 auto; min-width: 84px; }
+/* Too narrow for a leg in one line: its account under it, across the whole of it, and the ✕ still at its end. */
+@container (max-width: 360px) {
+  .om-leg { flex-wrap: wrap; margin-bottom: 6px; }
+  .om-leg > .tb { margin-left: auto; }
+  .om-leg > .om-switch { order: 1; flex: 1 0 100%; }
+  .om-leg .om-switch-btn { width: 100%; }
+  .om-leg .om-switch-name { flex: 1; max-width: none; text-align: left; }
+}
 .om-leg select { height: 22px; }
+.om-leg > .dim { text-box: trim-both cap alphabetic; }
 .om-leg-coin { display: inline-flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 74px; height: 22px; padding: 0 6px; background: var(--surface-2); border: 1px solid var(--border); font-size: .6875rem; font-weight: 600; color: var(--text); }
 .om-leg-coin:hover { border-color: var(--primary); }
 .om-leg-coin > svg { color: var(--muted); }
@@ -376,15 +389,40 @@ a.om-wallet { text-decoration: none; }
 /* The Trade panel's account: its exchange's mark and name, and a list of all by exchange. */
 /* In a narrow panel the account's name gives way, never its Demo tag or the arrow. */
 .om-switch { position: relative; display: inline-flex; min-width: 0; }
-.toolbar > .om-switch { flex-shrink: 1; }
+.toolbar > .om-switch { flex-shrink: 1; min-width: 76px; }
+/* Positions on a phone: the account, its worth and the kill switch in a row of their own, which never scrolls away. */
+.om-posbar { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--border); }
+.om-posbar > .om-switch { order: -1; flex: 0 1 auto; }
+.om-posbar > .om-total { flex: 1; min-width: 0; padding: 0; overflow-x: clip; text-overflow: ellipsis; text-box: trim-both cap alphabetic; }
+.om-posbar .om-switch-btn, .om-posbar > .tb { height: 32px; padding: 0 12px; font-size: .75rem; }
+.om-posbar > .tb { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 7px; margin-left: auto; }
+.om-posbar > .tb > span { text-box: trim-both cap alphabetic; }
+/* The kill switch asked in a popup (KillAsk): in the middle of the screen. */
+.om-killback { align-items: center; padding: 16px; }
+.dialog.om-killask { max-width: 360px; padding: 18px 16px 16px; gap: 14px; }
+.om-killask-h { display: flex; align-items: center; gap: 10px; color: var(--bear); }
+.om-killask-h > b { color: var(--text); font-size: .9375rem; text-box: trim-both cap alphabetic; }
+.om-killask > p { margin: 0; color: var(--muted); font-size: .8125rem; line-height: 1.5; }
+.om-killask > ul { margin: 0; padding: 0; list-style: none; border: 1px solid var(--border); overflow-y: auto; }
+.om-killask li { display: flex; align-items: center; flex-wrap: wrap; gap: 9px 8px; min-height: 36px; padding: 10px; font-size: .75rem; }
+.om-killask li + li { border-top: 1px solid var(--border); }
+.om-killask li > * { flex: none; }
+.om-killask li > span { text-box: trim-both cap alphabetic; }
+.om-killask li > .who { flex: 1 1 120px; min-width: 0; overflow-x: clip; text-overflow: ellipsis; white-space: nowrap; }
+.om-killask-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.om-killask-acts > button { display: inline-flex; align-items: center; justify-content: center; height: 44px; font-size: .8125rem; }
+.om-killask-acts > button > span { text-box: trim-both cap alphabetic; }
+.om-killask-yes { --fill: var(--bear); background: var(--fill); border-color: var(--fill); color: #000; color: oklch(from var(--fill) clamp(0, (0.5 - l) * 1000, 1) 0 0); font-weight: 600; }
+.om-killask-acts > button:disabled { opacity: .5; }
 .om-switch-btn { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 22px; padding: 0 8px; border: 1px solid var(--border); border-radius: 4px; color: var(--text); font-size: .6875rem; }
 .om-switch-btn > :not(.om-switch-name) { flex: none; }
 .om-switch-btn:hover { border-color: var(--primary); }
 .om-switch-name { min-width: 0; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.om-switch-menu { min-width: 230px; }
+.om-switch-menu { min-width: 230px; max-width: min(300px, calc(100vw - 16px)); }
 .om-switch-group .cap { display: flex; align-items: center; gap: 6px; padding: 7px 10px 3px; color: var(--dim); font-size: .625rem; letter-spacing: 0.12em; text-transform: uppercase; }
+.om-switch-group .cap > span { text-box: trim-both cap alphabetic; }
 .om-switch-menu button { justify-content: flex-start; gap: 10px; padding: 6px 10px 6px 28px; }
-.om-switch-menu button .grow { flex: 1; }
+.om-switch-menu button .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .om-switch-menu > button { padding-left: 10px; }
 .om-start { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 14px 12px; color: var(--muted); text-align: center; }
 /* Settings' trading accounts. */
@@ -733,6 +771,8 @@ a.om-wallet { text-decoration: none; }
 .om-dlg-chips { display: flex; gap: 4px; }
 .om-dlg-chips button { flex: 1; padding: 3px 0; border: 1px solid var(--border); color: var(--muted); }
 .om-dlg-chips button.on { border-color: var(--primary); color: var(--text); }
+/* A share too small for the exchange's smallest step closes nothing. */
+.om-dlg-chips button:disabled { opacity: .35; }
 .om-dlg-say { margin: 0; padding: 4px 8px; background: var(--surface-2); color: var(--muted); line-height: 1.45; }
 .om-dlg-say.bad { color: var(--bear); }
 /* Two lines are kept under each side, whatever it says: typed or on a new price, the panel stays where it is. */
@@ -765,10 +805,15 @@ a.om-wallet { text-decoration: none; }
 .om-q:hover { background: var(--primary); color: var(--bg); color: oklch(from var(--primary) clamp(0, (0.62 - l) * 1000, 1) 0 0); }
 @media (hover: none) { .om-kinds button.on .om-q { opacity: 1; } }
 /* The basket: each leg as it would go, and the baskets open. */
-.om-bk-sum { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 6px 12px; padding: 8px 9px; border: 1px solid var(--border); font-size: .6875rem; }
+.om-bk-sum { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 6px 12px; padding: 8px 9px; border: 1px solid var(--border); font-size: .6875rem; }
 .om-bk-sum > span { text-align: right; white-space: nowrap; color: var(--text); text-box: trim-both cap alphabetic; }
 .om-bk-sum > .l { text-align: left; overflow: clip; overflow-clip-margin: 4px; text-overflow: ellipsis; }
 .om-bk-sum > .h { font-size: .5625rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+/* A leg with its exchange's mark before it: which of the accounts it is on. */
+.om-bk-leg { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+.om-bk-leg > :not(span) { flex: none; border-radius: 2px; }
+.om-bk-leg > span { text-box: trim-both cap alphabetic; }
+.om-bk-legs { display: flex; flex-wrap: wrap; gap: 5px 10px; }
 .om-bk-sum > .bull { color: var(--bull); }
 .om-bk-sum > .bear { color: var(--bear); }
 .om-bk-sum > .om-bk-say { grid-column: 1 / -1; text-align: left; white-space: normal; color: var(--muted); text-box: none; line-height: 1.35; }
@@ -814,6 +859,7 @@ a.om-wallet { text-decoration: none; }
   .om-kinds button { flex: 0 0 auto; padding: 11px 13px; font-size: .75rem; }
   .om-ticket .om-sides { position: sticky; bottom: -8px; z-index: 2; margin: 0 -8px -8px; padding: 8px; border-top: 1px solid var(--border); background: var(--surface); }
   .om-sides > button { min-height: 44px; font-size: .8125rem; }
+  .om-ticket .om-leg :is(select, .om-leg-coin, .om-input, .om-switch-btn) { height: 32px; }
   .om-boxes button { height: 36px; }
   .om-box-more .tb, .om-ticket .om-box-more .tb:not(:has(> svg)), .om-box-seg button, .om-box-save { height: 32px; }
   :is(.om-ticket, .om-dlg) :is(input:not([type='checkbox'], [type='radio'], [type='range']), select, textarea) { font-size: 16px; }

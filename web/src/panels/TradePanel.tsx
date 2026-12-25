@@ -9,9 +9,8 @@
  * With no account yet, or from the toolbar's Accounts, it shows the accounts:
  * adding one, naming, removing, and how their keys are kept.
  */
-import { chartPrefs, setChartPrefs, setOverlay, setSettingsSection } from '../app/ui';
+import { chartPrefs, setChartPrefs } from '../app/ui';
 import { session } from '../lib/owner';
-import { useDismiss } from '../lib/dismiss';
 import { EXCHANGES, ExchangeLogo } from '../lib/exchanges';
 import { VenueLogo } from '../trade/venue-logo';
 import { Icon } from '../lib/icons';
@@ -27,18 +26,19 @@ import { isTestnetMarket, symbolOf } from '../lib/markets';
 import { readJson, writePref } from '../lib/prefs';
 import { toast } from '../lib/toasts';
 import { AccountsView, TryTraining } from '../trade/AccountsView';
+import { AccountSwitcher, manageAccounts } from '../trade/AccountSwitcher';
 import { ALGO_KINDS, AlgoForm, type AlgoKind } from '../trade/AlgoForm';
 import { Basket, Hedge } from '../trade/Basket';
 import { Scaler } from '../trade/Scaler';
 import { ConditionsEditor, useConditions } from '../trade/Conditions';
 import { formatPrice } from '../lib/format';
-import { askAddAccount, coinOfMarket, follow, isRead, leverage, openAccounts, order, pickAccount, pickedAccount, placeOf, runAlgo, spotMarket, spotOfMarket, spotRead, trade, turnedAway, unlock, whyUnread } from '../trade/client';
+import { coinOfMarket, follow, leverage, openAccounts, order, pickAccount, pickedAccount, placeOf, runAlgo, spotMarket, spotOfMarket, spotRead, trade, turnedAway, unlock, whyUnread } from '../trade/client';
 import { coins, pct, price, short, usd } from '../trade/format';
 import { fillEstimate } from '../trade/fill-estimate';
 import { countdown, fundingNow, type FundingNow } from '../trade/funding-now';
 import { Slider } from '../trade/Slider';
 import { orderLiq } from '../trade/liq';
-import { baseOf, freeFor, isSpot, isUsdc, netName, PAPER_ID, spotOn, SPOT_QUOTE, VENUE_INFO, VENUE_LIST, VENUE_NAME, type AccountRef, type Network, type Venue, type AlgoSpec, type Kind, type OrderRequest } from '../trade/protocol';
+import { baseOf, freeFor, isSpot, isUsdc, netName, PAPER_ID, spotOn, SPOT_QUOTE, VENUE_INFO, VENUE_NAME, type AccountRef, type Network, type Venue, type AlgoSpec, type Kind, type OrderRequest } from '../trade/protocol';
 import { chartFor, elsewhere, productFor, tickerOf } from '../trade/names';
 import { Opening } from '../trade/Opening';
 import type { GuideKind } from '../trade/OrderGuide';
@@ -116,80 +116,6 @@ export default function TradePanel(props: { panel: TradePanelState }) {
         </Show>
       </Show>
     </div>
-  );
-}
-
-/** Settings, open on the trading accounts — or on the account, to sign in first. */
-const manageAccounts = (signIn = false, add = false) => {
-  if (add && !signIn) askAddAccount(true);
-  setSettingsSection(signIn ? 'account' : 'trading');
-  setOverlay({ kind: 'settings' });
-};
-
-/** The account a ticket trades with: its exchange's mark and its name, and a list of them all by exchange.
- *  `all`: "All accounts" first in the list, and the button says so while none is picked (Positions). */
-function AccountSwitcher(props: { value: AccountRef | undefined; onPick(id: string): void; all?: boolean; tip?: string }) {
-  // Where the menu opens: under the button, its right edge on the button's. Out of the panel (a portal), as
-  // the toolbar clips what goes below it and the menu was cut away.
-  const [open, setOpen] = createSignal<{ top: number; right: number } | null>(null);
-  useDismiss(open, () => setOpen(null));
-  const toggle = (b: HTMLElement) => {
-    const r = b.getBoundingClientRect();
-    setOpen(open() ? null : { top: r.bottom + 4, right: Math.max(4, innerWidth - r.right) });
-  };
-  // Training's account is training's alone: never offered in the workspace.
-  const venues = () => VENUE_LIST.filter((v) => v !== 'paper' && trade.accounts().some((a) => a.venue === v));
-  return (
-    <span class="om-switch">
-      <button class="om-switch-btn" aria-haspopup="listbox" aria-expanded={!!open()} data-tip={props.tip ?? 'Which account this ticket trades with'} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => toggle(e.currentTarget)}>
-        <Show when={props.value} fallback={<span class="om-switch-name">{tl('All accounts')}</span>}>
-          {(a) => (
-            <>
-              <VenueLogo venue={a().venue} size={15} />
-              <span class="om-switch-name">{a().label}</span>
-              <Show when={a().network === 'testnet'}>
-                <span class="om-testnet">{netName(a().venue, a().network)}</span>
-              </Show>
-            </>
-          )}
-        </Show>
-        <Icon name="chevron" size={10} />
-      </button>
-      <Show when={open()}>
-        {(at) => (
-          <Portal>
-            <div class="menu om-switch-menu" role="listbox" style={{ position: 'fixed', top: `${at().top}px`, right: `${at().right}px`, 'max-height': `${innerHeight - at().top - 8}px`, 'overflow-y': 'auto' }} onPointerDown={(e) => e.stopPropagation()}>
-              <Show when={props.all}>
-                <button role="option" aria-selected={!props.value} classList={{ cur: !props.value }} onClick={() => (props.onPick(''), setOpen(null))}>
-                  {tl('All accounts')}
-                </button>
-              </Show>
-              <For each={venues()}>
-                {(v) => (
-                  <div class="om-switch-group">
-                    <div class="cap">
-                      <VenueLogo venue={v} size={12} />
-                      {VENUE_NAME[v]}
-                    </div>
-                    <For each={trade.accounts().filter((a) => a.venue === v)}>
-                      {(a) => (
-                        <button role="option" aria-selected={props.value?.id === a.id} classList={{ cur: props.value?.id === a.id }} onClick={() => (props.onPick(a.id), setOpen(null))}>
-                          <span class="grow">{a.label}</span>
-                          <span class="dim num">{isRead(a.id) ? usd(trade.states()[a.id]!.value) : whyUnread(a.id) ? tl('not loaded') : a.mode === 'watch' ? tl('watch') : '…'}</span>
-                        </button>
-                      )}
-                    </For>
-                  </div>
-                )}
-              </For>
-              <hr />
-              <button onClick={() => (setOpen(null), manageAccounts(!(session() || import.meta.env.DEV), true))}>+ {tl('Add account')}</button>
-              <button onClick={() => (setOpen(null), manageAccounts())}>{tl('Manage accounts…')}</button>
-            </div>
-          </Portal>
-        )}
-      </Show>
-    </span>
   );
 }
 

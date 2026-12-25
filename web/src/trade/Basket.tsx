@@ -15,7 +15,9 @@ import { coinOfMarket, follow, guardsFor, isRead, order, placeOf, trade, type Pl
 import { setOverlay } from '../app/ui';
 import { Icon } from '../lib/icons';
 import { coins, price, usd } from './format';
-import { freeFor, isSpot, isUsdc, VENUE_INFO, type AccountRef, type Position } from './protocol';
+import { freeFor, isSpot, isUsdc, VENUE_INFO, VENUE_NAME, type AccountRef, type Position } from './protocol';
+import { AccountSwitcher } from './AccountSwitcher';
+import { VenueLogo } from './venue-logo';
 import { catalog } from '../lib/api';
 import { symbolOf } from '../lib/markets';
 import { guard } from './venues/common';
@@ -64,6 +66,10 @@ const setOpen = (list: OpenBasket[]) => (setOpenList(list), writePref(OPEN_KEY, 
 const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
 const acct = (id: string) => trade.accounts().find((a) => a.id === id);
+/** An account in a sentence: its exchange first, as two of one name are told apart by it. */
+const called = (a: AccountRef) => `${VENUE_NAME[a.venue]} · ${a.label}`;
+/** A leg in a refusal: which exchange, which coin. */
+const legName = (l: OpenLeg) => `${acct(l.account) ? `${VENUE_NAME[acct(l.account)!.venue]} ` : ''}${l.coin}`;
 const bookOf = (a: AccountRef, coin: string) => trade.books()[placeOf(a)]?.[coin];
 const mid = (a: AccountRef, coin: string) => {
   const b = bookOf(a, coin);
@@ -99,7 +105,8 @@ let baskets = 0;
 
 export function Basket(props: { account: AccountRef; coin: string }) {
   const owner = `basket${++baskets}`;
-  const trading = () => trade.accounts().filter((a) => a.mode === 'trade');
+  // Training's account is training's alone, as in every other list of accounts: play money beside real is no hedge.
+  const trading = () => trade.accounts().filter((a) => a.mode === 'trade' && (a.venue === 'paper') === (props.account.venue === 'paper'));
   const [legs, setLegs] = createSignal<Leg[]>([{ account: props.account.id, coin: props.coin, long: true, weight: 50 }, { account: props.account.id, coin: props.coin === 'BTC' ? 'ETH' : 'BTC', long: false, weight: 50 }]);
   const [size, setSize] = createSignal('1000');
   const [name, setName] = createSignal('');
@@ -134,14 +141,14 @@ export function Basket(props: { account: AccountRef; coin: string }) {
       const side = tl(held > 0 ? 'long' : 'short');
       // One position a coin: a leg against one held would only make it smaller, no leg of its own.
       const nets = held !== 0 && held > 0 !== l.long;
-      const problem = !a ? tl('Its account is gone') : !info ? tlf('{0} is not traded on {1}', l.coin, a.label) : nets ? tlf('You hold a {0} {1}: on {2} a {3} only makes it smaller. Pick another coin, or an account that holds both sides', l.coin, side, a.label, tl(l.long ? 'long' : 'short')) : !(px > 0) ? tl('No price yet') : !(money > 0) || !(l.weight > 0) ? null : guard(info, b, l.long, sz, px, { ...guardsFor(a), band: 0 }, false);
+      const problem = !a ? tl('Its account is gone') : !info ? tlf('{0} is not traded on {1}', l.coin, called(a)) : nets ? tlf('You hold a {0} {1}: on {2} a {3} only makes it smaller. Pick another coin, or an account that holds both sides', l.coin, side, called(a), tl(l.long ? 'long' : 'short')) : !(px > 0) ? tl('No price yet') : !(money > 0) || !(l.weight > 0) ? null : guard(info, b, l.long, sz, px, { ...guardsFor(a), band: 0 }, false);
       const note = held !== 0 && !nets ? tlf('Adds to your {0} {1}: closing the basket takes back only its part', l.coin, side) : null;
       return { leg: l, account: a, px, pxDec: info?.pxDecimals ?? 4, size: sz, dec, worth, margin: a ? worth / lev(a.id, l.coin) : 0, problem, note };
     });
     // Each account's legs against its margin free: refused on the exchange anyway, said here first.
     const need = new Map<string, number>();
     for (const r of list) if (r.account) need.set(purse(r.account.id, r.leg.coin), (need.get(purse(r.account.id, r.leg.coin)) ?? 0) + r.margin);
-    for (const r of list) if (!r.problem && r.account && (need.get(purse(r.account.id, r.leg.coin)) ?? 0) > inPurse(purse(r.account.id, r.leg.coin))) r.problem = tlf('More margin than {0} has free', r.account.label);
+    for (const r of list) if (!r.problem && r.account && (need.get(purse(r.account.id, r.leg.coin)) ?? 0) > inPurse(purse(r.account.id, r.leg.coin))) r.problem = tlf('More margin than {0} has free', called(r.account));
     return list;
   });
   const blocker = () => (!(Number(size()) > 0) ? tl('The basket’s order value, in dollars') : (rows().find((r) => r.problem && r.leg.weight > 0)?.problem ?? null));
@@ -209,7 +216,7 @@ export function Basket(props: { account: AccountRef; coin: string }) {
       pick: (market) => {
         const coin = coinOfMarket(market, trade.markets()[placeOf(a)]);
         if (coin) set(i, { coin, market });
-        else toast({ tone: 'warn', title: tl('Not on this account'), body: tlf('{0} has no perpetual for it', a.label) });
+        else toast({ tone: 'warn', title: tl('Not on this account'), body: tlf('{0} has no perpetual for it', called(a)) });
       },
     });
   };
@@ -226,7 +233,7 @@ export function Basket(props: { account: AccountRef; coin: string }) {
     await Promise.all(
       list.map(async (l) => {
         const no = await order(l.account, { coin: l.coin, buy: l.buy, size: l.size, kind: 'market' });
-        if (no) failed.push(`${l.coin}: ${no}`);
+        if (no) failed.push(`${legName(l)}: ${no}`);
         else done.push(l);
       }),
     );
@@ -242,7 +249,7 @@ export function Basket(props: { account: AccountRef; coin: string }) {
     await Promise.all(
       done.map(async (l) => {
         const no = await order(l.account, { coin: l.coin, buy: !l.buy, size: l.size, kind: 'market', reduceOnly: true });
-        if (no) (stuck.push(l), failed.push(tlf('{0} not undone: {1}', l.coin, no)));
+        if (no) (stuck.push(l), failed.push(tlf('{0} not undone: {1}', legName(l), no)));
       }),
     );
     if (stuck.length) setOpen([...openBaskets(), { id: newId(), name: label, at: Date.now(), legs: stuck }]);
@@ -257,11 +264,11 @@ export function Basket(props: { account: AccountRef; coin: string }) {
     const left: OpenLeg[] = [];
     await Promise.all(
       b.legs.map(async (l) => {
-        if (!isRead(l.account)) return void (left.push(l), errors.push(tlf('{0}: its account has not loaded yet', l.coin)));
+        if (!isRead(l.account)) return void (left.push(l), errors.push(tlf('{0}: its account has not loaded yet', legName(l))));
         const o = closeOrder(l, heldOf(l.account, l.coin, l.buy));
         if (!o) return;
         const no = await order(l.account, { coin: l.coin, buy: o.buy, size: o.size, kind: 'market', reduceOnly: o.reduceOnly });
-        if (no) (left.push(l), errors.push(`${l.coin}: ${no}`));
+        if (no) (left.push(l), errors.push(`${legName(l)}: ${no}`));
       }),
     );
     setOpen(openBaskets().flatMap((x) => (x.id !== b.id ? [x] : left.length ? [{ ...x, legs: left }] : [])));
@@ -326,9 +333,7 @@ export function Basket(props: { account: AccountRef; coin: string }) {
             <input class="om-input num" type="number" min="1" value={l().weight} onInput={(e) => set(i, { weight: Math.max(0, Number(e.currentTarget.value) || 0) })} />
             <span class="dim">%</span>
             <Show when={trading().length > 1}>
-              <select value={l().account} onChange={(e) => set(i, { account: e.currentTarget.value, market: undefined })} data-tip="The account this leg trades on">
-                <For each={trading()}>{(a) => <option value={a.id}>{a.label}</option>}</For>
-              </select>
+              <AccountSwitcher value={acct(l().account)} among={trading()} tip="The account this leg trades on" onPick={(account) => set(i, { account, market: undefined })} />
             </Show>
             <button class="tb" onClick={() => setLegs(legs().filter((_, j) => j !== i))} disabled={legs().length <= 1}>
               ✕
@@ -370,8 +375,11 @@ export function Basket(props: { account: AccountRef; coin: string }) {
         <For each={rows()}>
           {(r) => (
             <>
-              <span class="l" classList={{ bull: r.leg.long, bear: !r.leg.long }}>
-                {tl(r.leg.long ? 'Long' : 'Short')} {r.leg.coin}
+              <span class="l om-bk-leg" classList={{ bull: r.leg.long, bear: !r.leg.long }}>
+                <Show when={r.account}>{(a) => <VenueLogo venue={a().venue} size={13} />}</Show>
+                <span>
+                  {tl(r.leg.long ? 'Long' : 'Short')} {r.leg.coin}
+                </span>
               </span>
               <span>{r.px > 0 ? price(r.px) : '—'}</span>
               <span>{r.size > 0 ? coins(r.size, r.dec) : '—'}</span>
@@ -405,7 +413,16 @@ export function Basket(props: { account: AccountRef; coin: string }) {
                 <div class="om-bk-row">
                   <div class="om-bk-name">
                     <span>{b.name}</span>
-                    <span class="dim">{b.legs.map((l) => `${l.buy ? '+' : '−'}${coins(l.size, 6)} ${l.coin}`).join('  ')}</span>
+                    <span class="dim om-bk-legs">
+                      <For each={b.legs}>
+                        {(l) => (
+                          <span class="om-bk-leg">
+                            <Show when={acct(l.account)}>{(a) => <VenueLogo venue={a().venue} size={12} />}</Show>
+                            <span>{`${l.buy ? '+' : '−'}${coins(l.size, 6)} ${l.coin}`}</span>
+                          </span>
+                        )}
+                      </For>
+                    </span>
                   </div>
                   <span class="num dim">{p().value > 0 ? usd(p().value) : '—'}</span>
                   <b class="num" classList={{ bull: p().known && p().pnl > 0, bear: p().known && p().pnl < 0 }} data-tip="Since it was sent, at the prices it took then: an estimate, as a market order fills a little away from them">
