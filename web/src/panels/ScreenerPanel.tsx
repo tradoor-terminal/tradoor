@@ -313,6 +313,7 @@ export function ScreenerPanel(props: { panel: ScreenerPanelState }) {
   };
   const arrow = (sort: ScreenerSort) => (props.panel.sort === sort ? (props.panel.abs ? '±' : props.panel.asc ? '▲' : '▼') : '');
 
+  const isPreset = (p: (typeof PRESETS)[number]) => props.panel.sort === p.sort && props.panel.abs === p.abs && !props.panel.asc;
   return (
     <div class="panelcol scr">
       <div class="toolbar scr-bar">
@@ -342,12 +343,27 @@ export function ScreenerPanel(props: { panel: ScreenerPanelState }) {
         <div class="scr-presets">
           <For each={PRESETS}>
             {(p) => (
-              <button classList={{ on: props.panel.sort === p.sort && props.panel.abs === p.abs && !props.panel.asc }} data-tip={tl(p.tip)} onClick={() => patchPanel(id, { sort: p.sort, abs: p.abs, asc: false })}>
+              <button classList={{ on: isPreset(p) }} data-tip={tl(p.tip)} onClick={() => patchPanel(id, { sort: p.sort, abs: p.abs, asc: false })}>
                 <span>{tl(p.label)}</span>
               </button>
             )}
           </For>
         </div>
+        {/* Narrow, the presets are a dropdown: as buttons they ran past the edge. */}
+        <select class="scr-presel" data-tip="Sort by one of the usual views" onChange={(e) => { const p = PRESETS[Number(e.currentTarget.value)]; if (p) patchPanel(id, { sort: p.sort, abs: p.abs, asc: false }); }}>
+          <Show when={!PRESETS.some(isPreset)}>
+            <option value="" selected>
+              {tl('Sorted by a column')}
+            </option>
+          </Show>
+          <For each={PRESETS}>
+            {(p, i) => (
+              <option value={i()} selected={isPreset(p)}>
+                {tl(p.label)}
+              </option>
+            )}
+          </For>
+        </select>
         <span class="spacer" />
         <span class="scr-count dim">
           <span>{loaded() ? `${total()} ${tl('markets')}` : ''}</span>

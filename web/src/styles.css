@@ -1004,11 +1004,16 @@ table.tape tr.big td { font-weight: 700; background: color-mix(in oklab, current
 .liqmap .toolbar { overflow-x: auto; scrollbar-width: none; }
 .liqmap .toolbar::-webkit-scrollbar { display: none; }
 .liqmap .toolbar > * { flex-shrink: 0; }
+/* The dropdowns give way first, before the bar has to slide. */
+.liqmap .toolbar > select { flex: 0 1 auto; min-width: 44px; }
 .liqmap-view { margin-left: 4px; }
 .liqmap-view .tb { height: 18px; padding: 0 6px; }
 .liqmap-top { display: inline-flex; flex: none; align-items: center; gap: 6px; font-size: .6875rem; color: var(--muted); }
-.liqmap-top + .liqmap-top { margin-left: 12px; }
-.liqmap-top input { width: 72px; height: 14px; margin: 0; }
+/* The heatmap's two sliders, one under the other, in the menu under the gear. */
+.liqmap { position: relative; }
+.liqmap-tune { right: 4px; top: 25px; display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 10px; }
+.liqmap-top > span:first-child { min-width: 64px; }
+.liqmap-top input { width: 110px; height: 14px; margin: 0; }
 .liqmap-view .tb > span, .liqmap-top > span { text-box: trim-both cap alphabetic; }
 .liqmap-plot { position: relative; flex: 1; min-height: 120px; overflow: hidden; cursor: crosshair; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 /* The heatmap is read up and down too: the page must not take the slide for a scroll. */
@@ -1028,7 +1033,13 @@ table.tape tr.big td { font-weight: 700; background: color-mix(in oklab, current
 @container (max-width: 520px) {
   .flowpanel .toolbar .venue-name, .flowpanel .toolbar .venue .kind { display: none; }
   .flowpanel .toolbar .tb { padding-left: 3px; padding-right: 3px; }
-  .flowpanel .toolbar select { max-width: 74px; }
+  /* The dropdowns give way first: the buttons after them, the gear above all, stay in view. */
+  .flowpanel .toolbar select { flex: 0 1 auto; min-width: 40px; max-width: 74px; }
+}
+.tape-ex-plus { display: none; }
+@container (max-width: 240px) {
+  .tape-ex-word { display: none; }
+  .tape-ex-plus { display: inline; }
 }
 /* Narrower still: centering is a double-click, clearing and the columns a right-click. */
 @container (max-width: 380px) {

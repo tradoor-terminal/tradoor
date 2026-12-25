@@ -29,6 +29,7 @@ import { focusOf, LiqHeat, topOf, type View } from './LiqHeat';
 import { watchPixels } from '../lib/pixel-size';
 import { palette, stepDecimals } from './flow-canvas';
 import { tl, tlf } from '../lib/i18n';
+import { useDismiss } from '../lib/dismiss';
 
 const SnapshotMenu = lazy(() => import('../components/SnapshotMenu'));
 
@@ -422,6 +423,8 @@ export function LiqMapPanel(props: { panel: LiqMapPanelState }) {
     return m ? m.venues.filter((v) => v.since !== null && v.since > m.from + 3_600_000) : [];
   };
 
+  const [tuneOpen, setTuneOpen] = createSignal(false);
+  useDismiss(tuneOpen, () => setTuneOpen(false));
   return (
     <div class="panelcol liqmap">
       <div class="toolbar">
@@ -484,6 +487,14 @@ export function LiqMapPanel(props: { panel: LiqMapPanelState }) {
             </span>
           }
         >
+          {/* The two sliders in a menu: side by side they took the bar's width. */}
+          <button class="tb" classList={{ on: tuneOpen() }} data-tip="Focus and threshold of the heatmap" aria-label={tl('Focus and threshold of the heatmap')} onPointerDown={(e) => e.stopPropagation()} onClick={() => setTuneOpen((v) => !v)}>
+            <Icon name="settings" size={12} />
+          </button>
+        </Show>
+      </div>
+      <Show when={heated() && tuneOpen()}>
+        <div class="menu liqmap-tune" onPointerDown={(e) => e.stopPropagation()}>
           <label class="liqmap-top" data-tip="Shows only levels that hold more than those around them: at 0, every level">
             <span>{tl('Focus')}</span>
             <input type="range" min={HEAT_FOCUS.min} max={HEAT_FOCUS.max} step={HEAT_FOCUS.step} value={focusOf(props.panel)} onInput={(e) => patchPanel(id, { focus: Number(e.currentTarget.value) })} />
@@ -494,8 +505,8 @@ export function LiqMapPanel(props: { panel: LiqMapPanelState }) {
             <input type="range" min={HEAT_TOP.min} max={HEAT_TOP.max} step={HEAT_TOP.step} value={topOf(props.panel)} onInput={(e) => patchPanel(id, { top: Number(e.currentTarget.value) })} />
             <span class="num">{topOf(props.panel).toFixed(2)}</span>
           </label>
-        </Show>
-      </div>
+        </div>
+      </Show>
       <Show when={snapMenu()}>{(under) => <SnapshotMenu under={under()} onPick={(act) => (setSnapMenu(null), capture(act))} onClose={() => setSnapMenu(null)} />}</Show>
       <div class="liqmap-legend">
         <For each={allExchanges()}>

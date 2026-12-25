@@ -13,6 +13,8 @@
 .scr-presets button + button { border-left: 1px solid var(--border); }
 .scr-presets button:hover { color: var(--text); }
 .scr-presets button.on { color: var(--bg); background: var(--primary); }
+.scr-presel { display: none; }
+@container (max-width: 640px) { .scr-presets { display: none; } .scr-presel { display: block; flex: 0 1 auto; min-width: 60px; } }
 .scr-count { display: inline-flex; align-items: center; font-size: .625rem; }
 .scr-presets button > span, .scr-count > span, .scr-head > * > span, .scr-head > .line { text-box: trim-both cap alphabetic; }
 

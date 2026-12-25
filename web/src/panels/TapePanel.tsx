@@ -251,7 +251,8 @@ export function TapePanel(props: { panel: TapePanelState }) {
       <div class="toolbar">
         <MarketButton panelId={id} market={market()} />
         <button class="tb" classList={{ on: others().length > 0 }} data-tip="Print the same coin's trades from other exchanges here too" onPointerDown={(e) => e.stopPropagation()} onClick={openPicker}>
-          {others().length > 0 ? `+${others().length}` : tl('Exchanges')}
+          {/* Narrow, a plus: the word took the room of the size filter. */}
+          {others().length > 0 ? `+${others().length}` : <><span class="tape-ex-word">{tl('Exchanges')}</span><span class="tape-ex-plus">+</span></>}
         </button>
         <span class="spacer" />
         <Show when={STATE_LABEL[state()]}>{(label) => <span class={`conn ${state()}`}>{tl(label())}</span>}</Show>
