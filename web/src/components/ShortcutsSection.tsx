@@ -2,7 +2,7 @@
 import { createSignal, For, onCleanup, Show } from 'solid-js';
 import { tl, tlf } from '../lib/i18n';
 import { Icon } from '../lib/icons';
-import { actionOf, capsOf, DEFAULT_KEYS, keyChanges, keyFor, pressed, refusal, resetKeys, setKey } from '../lib/keys';
+import { actionOf, capsOf, DEFAULT_KEYS, DEFAULT_WHEEL, keyChanges, keyFor, pressed, refusal, resetKeys, setKey, setWheelWay, WHEEL_WAYS, wheelWays, type WheelWay } from '../lib/keys';
 import { readJson, writePref } from '../lib/prefs';
 import { GROUPS, toolName } from '../panels/DrawingRail';
 import './shortcuts.css';
@@ -19,6 +19,8 @@ const PAGE: Record<string, string> = {
 };
 const LISTS = [{ name: 'Chart', kinds: Object.keys(PAGE) }, ...GROUPS];
 const nameOf = (action: string): string => tl(PAGE[action] ?? toolName(action));
+const WAY_NAME: Record<WheelWay, string> = { pan: 'Scroll through time', zoom: 'Zoom time', pin: 'Zoom time and prices together' };
+const wheelChanged = () => wheelWays().ctrl !== DEFAULT_WHEEL.ctrl || wheelWays().alt !== DEFAULT_WHEEL.alt;
 
 /** Trading lines put on keys in Commands (`bind alt+1 = …`), by key as written there. */
 const readBinds = () => (readJson('tradeBinds') ?? {}) as Record<string, string>;
@@ -94,9 +96,26 @@ export default function ShortcutsSection() {
       <p class="lead">{tl('Click a key and press the one you want instead. Backspace takes it off, Esc leaves it as it is. Kept in this browser.')}</p>
       <div class="sk-top">
         <input class="box wide" placeholder={tl('Search')} value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
-        <button class="btn" disabled={Object.keys(keyChanges()).length === 0} onClick={() => (take(null), resetKeys())}>
+        <button class="btn" disabled={Object.keys(keyChanges()).length === 0 && !wheelChanged()} onClick={() => (take(null), resetKeys())}>
           <span>{tl('Reset all')}</span>
         </button>
+      </div>
+      <div class="set-card">
+        <h3>{tl('Mouse wheel')}</h3>
+        <For each={['ctrl', 'alt'] as const}>
+          {(mod) => (
+            <div class="sk-row">
+              <span class="sk-what">{tl(mod === 'ctrl' ? 'Ctrl + scroll' : 'Alt + scroll')}</span>
+              <label class="field">
+                <span>
+                  <select aria-label={tl(mod === 'ctrl' ? 'Ctrl + scroll' : 'Alt + scroll')} value={wheelWays()[mod]} onChange={(e) => setWheelWay(mod, e.currentTarget.value as WheelWay)}>
+                    <For each={WHEEL_WAYS}>{(w) => <option value={w}>{tl(WAY_NAME[w])}</option>}</For>
+                  </select>
+                </span>
+              </label>
+            </div>
+          )}
+        </For>
       </div>
       <For each={lists()} fallback={<p class="empty">{tl('Nothing matches “')}{query()}”</p>}>
         {(l) => (

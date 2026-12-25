@@ -53,7 +53,7 @@ import { serializeTpo, tpoValue } from '../lib/tpo-settings';
 import { isRatio, symbolOf, venueLabel } from '../lib/markets';
 import { publishStudies } from '../lib/chart-studies';
 import { alertState, createAlert, deleteAlert, digitsFor, editAlert, styleAlert, titleOf } from '../lib/alerts';
-import { keyLabel } from '../lib/keys';
+import { keyLabel, wheelWays } from '../lib/keys';
 import { toast } from '../lib/toasts';
 import { tfLabel, tfMs } from '../lib/timeframes';
 import { tfSay } from '../lib/timeframe-say';
@@ -1072,12 +1072,14 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
       const p = local(e);
       const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? box.clientHeight : 1;
       let [dx, dy] = [e.deltaX * unit, e.deltaY * unit];
-      // Ctrl pans time. A trackpad's pinch says ctrl too, with no key down: that stays a zoom.
-      if (ctrlHeld && e.ctrlKey && !e.altKey) [dx, dy] = [dx || dy, 0];
-      // Alt zooms about the pointer; with Shift, which may turn the wheel sideways, every chart takes this one's zoom.
-      else if (e.altKey) [dx, dy] = [0, dy || dx];
-      const all = e.altKey && e.shiftKey;
-      const pin = e.altKey && !e.shiftKey;
+      // Ctrl and Alt as Settings, Shortcuts has them: Ctrl pans time and Alt zooms about the pointer, prices
+      // with it, unless changed. A trackpad's pinch says ctrl too, with no key down: that stays a zoom.
+      const way = ctrlHeld && e.ctrlKey && !e.altKey ? wheelWays().ctrl : e.altKey ? wheelWays().alt : null;
+      if (way === 'pan') [dx, dy] = [dx || dy, 0];
+      else if (way) [dx, dy] = [0, dy || dx];
+      // With Shift, which may turn the wheel sideways, an Alt zoom goes to every chart.
+      const all = e.altKey && e.shiftKey && way !== 'pan';
+      const pin = way === 'pin' && !all;
       if (!smoothZoom() || (Math.abs(dx) < WHEEL_NOTCH && Math.abs(dy) < WHEEL_NOTCH && glide.frame === 0)) {
         send({ t: 'wheel', id: sid, x: p.x, y: p.y, dx, dy, all, pin });
         return;

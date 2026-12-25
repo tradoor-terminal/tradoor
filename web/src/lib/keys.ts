@@ -53,6 +53,22 @@ export function setKey(action: string, key: string | null): void {
 export function resetKeys(): void {
   setChanges({});
   writePref('keys', '{}');
+  setWheel({ ...DEFAULT_WHEEL });
+  writePref('wheel', '{}');
+}
+
+/** What the wheel does with Ctrl or Alt held: scroll through time, zoom, or zoom time and prices together. */
+export type WheelWay = 'pan' | 'zoom' | 'pin';
+export const WHEEL_WAYS: WheelWay[] = ['pan', 'zoom', 'pin'];
+export const DEFAULT_WHEEL: Record<'ctrl' | 'alt', WheelWay> = { ctrl: 'pan', alt: 'pin' };
+const savedWheel = readJson('wheel') as Record<string, unknown> | null;
+const wayOf = (mod: 'ctrl' | 'alt'): WheelWay => (WHEEL_WAYS as unknown[]).includes(savedWheel?.[mod]) ? (savedWheel![mod] as WheelWay) : DEFAULT_WHEEL[mod];
+const [wheel, setWheel] = createSignal({ ctrl: wayOf('ctrl'), alt: wayOf('alt') });
+export { wheel as wheelWays };
+export function setWheelWay(mod: 'ctrl' | 'alt', way: WheelWay): void {
+  const next = { ...wheel(), [mod]: way };
+  setWheel(next);
+  writePref('wheel', JSON.stringify(next));
 }
 
 type Press = Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey'>;
