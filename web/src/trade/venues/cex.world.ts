@@ -645,6 +645,15 @@ export class Net {
     if (this.dialect.astray(where, text)) throw new Error(`asked of the wrong market: ${text}`);
   }
 
+  /** The exchange asked for the time alone: Bybit has it on any answer, and is asked for one coin's whatever is traded. */
+  private timed({ pathname, search }: URL): unknown {
+    const at = this.clock.now;
+    if (pathname === '/fapi/v1/time') return { serverTime: at };
+    if (pathname === '/api/v5/public/time') return { code: '0', data: [{ ts: String(at) }] };
+    if (pathname === '/openApi/swap/v2/server/time') return { code: 0, data: { serverTime: at } };
+    return pathname === '/v5/market/tickers' && this.x.nature.usdc && search.endsWith('symbol=BTCUSDT') ? { retCode: 0, time: at, result: { list: [] } } : null;
+  }
+
   private out = new Map<Sock, number>();
   tell(s: Sock, m: unknown) {
     const text = this.dialect.named(s.line, wire(m));
@@ -688,8 +697,9 @@ export class Net {
       if (!read && random() < nature.miss) return void this.clock.set(() => reject(new TypeError('Failed to fetch')), this.delay() * 2);
       this.clock.set(() => {
         this.asked.push({ what: `${method} ${url.pathname}`, at: this.clock.now });
-        this.right(url.pathname, `${url.search} ${body ?? ''}`);
-        const answer = this.dialect.named(url.pathname, wire(this.dialect.rest(method, url.pathname, Object.fromEntries(url.searchParams), body ? JSON.parse(body) : null)));
+        const time = this.timed(url);
+        if (!time) this.right(url.pathname, `${url.search} ${body ?? ''}`);
+        const answer = time ? wire(time) : this.dialect.named(url.pathname, wire(this.dialect.rest(method, url.pathname, Object.fromEntries(url.searchParams), body ? JSON.parse(body) : null)));
         if (random() < nature.hang) return;
         if (!read && random() < nature.lose) return void this.clock.set(() => reject(new TypeError('Failed to fetch')), this.delay());
         this.clock.set(() => resolve({ ok: true, status: 200, text: async () => answer, json: async () => JSON.parse(answer) }), this.delay());

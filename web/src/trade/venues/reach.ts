@@ -81,25 +81,33 @@ export class Reach {
 
   /** Reads the exchange's clock; a device within half a second of it is left alone. */
   async clock(url: string, read: (answer: any) => number): Promise<void> {
-    const t0 = Date.now();
-    const at = read(await (await this.get(url)).json());
-    this.set(at, (t0 + Date.now()) / 2);
+    // Timed from the request that was answered: a blocked name may hang for seconds before the way round is taken, and
+    // counted in, they put every request's stamp seconds ahead, which Bybit and Binance refuse past one.
+    const { res, sent } = await this.ask(url);
+    const at = read(await res.json());
+    this.set(at, sent);
   }
 
-  /** The exchange's time, as it was here at `here`. */
-  set(at: number, here = Date.now()): void {
-    const off = at - here;
-    if (Number.isFinite(off) && at > 0) this.skew = Math.abs(off) > 500 ? Math.round(off) : 0;
+  /** The exchange's time, read at some moment between `from` and now by this device's clock. One that fits in there is not off. */
+  set(at: number, from = Date.now()): void {
+    const now = Date.now();
+    const off = at - (from + now) / 2;
+    if (Number.isFinite(off) && at > 0) this.skew = Math.abs(off) <= 500 || (at >= from && at <= now) ? 0 : Math.round(off);
   }
 
   /** A plain GET of public market data: the exchange's own, or through tradoor's relay where it is blocked. */
-  async get(url: string): Promise<Response> {
+  get = (url: string): Promise<Response> => this.ask(url).then((a) => a.res);
+
+  /** The same, with when the request that was answered was sent. */
+  private async ask(url: string): Promise<{ res: Response; sent: number }> {
+    let sent = Date.now();
+    const found = !this.blocked;
     if (!this.blocked && !this.relayed) {
       // The wait is for an answer to begin: a long list may take longer to arrive on a slow line, and that is no block.
       const abort = new AbortController();
       const timer = setTimeout(() => abort.abort(), DIRECT_MS);
       try {
-        return await fetch(url, { signal: abort.signal });
+        return { res: await fetch(url, { signal: abort.signal }), sent };
       } catch {
         // An answer a page may not read is an answer: the exchange itself turns this network away (a country it does
         // not serve), and tradoor is no way around that.
@@ -112,7 +120,16 @@ export class Reach {
     // tradoor's own server gives the exchange ten seconds: one that says nothing for longer never will.
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), RELAY_REST_MS);
-    return fetch(`/api/relay/rest?url=${encodeURIComponent(url)}`, { signal: abort.signal }).finally(() => clearTimeout(timer));
+    sent = Date.now();
+    try {
+      return { res: await fetch(`/api/relay/rest?url=${encodeURIComponent(url)}`, { signal: abort.signal }), sent };
+    } catch (e) {
+      // Neither way: no network at all, which says nothing of the exchange's name. The short way is tried again.
+      if (found) this.blocked = false;
+      throw e;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** One signed request to the private REST API: its answer, or why none came. Never sent twice. With `through`, a key bound to tradoor's server: always through it. */

@@ -83,3 +83,54 @@ Deno.test('turned away: the userâ€™s own connection is told apart from tradoorâ€
   await assertRejects(() => h.read('https://api.bybit.com/x'), Error, "Bybit refused tradoor's server (403)");
   h.reach.blocked = false;
 });
+
+Deno.test('refused for its time, or a network left behind: the clock and the way are read again, and the account at once', async () => {
+  for (const no of [{ json: { retCode: 10002, retMsg: 'invalid request', result: {} }, status: 200, refused: null }, { json: null, status: 0, refused: 'Bybit could not be reached' }]) {
+    const { c, hub, says } = rig('bybit');
+    c.loaded = false;
+    const real = hub.reach.signed;
+    let asked = 0;
+    hub.reach.signed = async () => no;
+    (hub as unknown as { setClock(): Promise<void> }).setClock = async () => void (asked++, (hub.reach.signed = real));
+    await c.snapshot();
+    assertEquals([asked, c.loaded, whys(says)], [1, true, []]);
+    c.unsubscribe();
+  }
+});
+
+Deno.test('put right by nothing: said, and the exchange not asked over and over', async () => {
+  const { c, hub, says } = rig('bybit');
+  c.loaded = false;
+  let asked = 0;
+  hub.reach.signed = async () => ({ json: null, status: 0, refused: 'Bybit could not be reached' });
+  (hub as unknown as { setClock(): Promise<void> }).setClock = () => (asked++, Promise.reject(new Error('Bybit does not serve this network')));
+  await c.snapshot();
+  await c.snapshot();
+  await c.snapshot();
+  assertEquals([asked, whys(says)], [1, ['Bybit does not serve this network']]);
+  c.unsubscribe();
+});
+
+Deno.test('Bybit from a carrier that lets its name hang: read as from anywhere else', async () => {
+  const { c, hub, says } = rig('bybit');
+  c.loaded = false;
+  const real = hub.reach.signed as unknown as (...a: unknown[]) => Promise<unknown>;
+  // Bybit's own rule: a request stamped a second ahead of its clock, or five behind, is refused.
+  hub.reach.signed = (async (env: unknown, host: string, req: { headers: Record<string, string> }) => {
+    const ahead = Number(req.headers['X-BAPI-TIMESTAMP']) - Date.now();
+    return ahead < 1000 && ahead > -5000 ? real(env, host, req) : { json: { retCode: 10002, retMsg: 'invalid request', result: {} }, status: 200, refused: null };
+  }) as unknown as typeof hub.reach.signed;
+  const was = globalThis.fetch;
+  globalThis.fetch = ((url: string, init: RequestInit = {}) =>
+    String(url).startsWith('/api/')
+      ? Promise.resolve(new Response(JSON.stringify({ time: Date.now() })))
+      : new Promise((_, no) => (init.mode === 'no-cors' ? no(new TypeError('Failed to fetch')) : init.signal!.addEventListener('abort', () => no(new DOMException('', 'AbortError')))))) as typeof fetch;
+  try {
+    await (hub as unknown as { setClock(): Promise<void> }).setClock();
+    await c.snapshot();
+    assertEquals([c.loaded, whys(says)], [true, []]);
+  } finally {
+    globalThis.fetch = was;
+    c.unsubscribe();
+  }
+});

@@ -100,6 +100,19 @@ export abstract class CexHub implements Hub {
     void this.startSpot();
   }
 
+  private afreshAt = -Infinity;
+  private astray: string | undefined;
+  /**
+   * The exchange's clock read again, and with it whether this network still reaches the exchange: a phone that left the
+   * wifi goes through tradoor's server from here on. Null once read, or why not: for ten seconds the last answer stands.
+   */
+  async afresh(): Promise<string | null | undefined> {
+    if (Date.now() - this.afreshAt < 10_000) return this.astray;
+    this.afreshAt = Date.now();
+    this.astray = undefined;
+    return this.setClock().then(() => null, (e) => (this.astray = words(e)));
+  }
+
   /** The spot markets, read once; tried again every 30 s until they come. */
   private async startSpot(): Promise<void> {
     if (this.closed) return;
@@ -327,6 +340,8 @@ export type Leg = { id: string; order: OpenOrder };
 const WATCHING = 'Watching only: this account has no API key';
 /** An exchange's word for an order that is not there: done already, as far as a cancel goes. */
 const GONE = /no such order/i;
+/** Refused for its time, or not reached: what reading the clock and the way again may put right. */
+const ASTRAY = /clock is off|could not be reached/;
 /** Requests at once where an exchange takes them one by one. */
 const AT_ONCE = 10;
 
@@ -509,6 +524,14 @@ export abstract class CexConn<H extends CexHub = CexHub> implements Conn {
       this.unreadUntil = 0;
       this.why = '';
       const came = await this.readAll().catch((e) => ((this.why = words(e)), false));
+      if (!came && !this.stopped && ASTRAY.test(this.why)) {
+        const no = await this.hub.afresh();
+        if (no === null) {
+          this.readAgain = true;
+          continue;
+        }
+        if (no && /does not serve/.test(no)) this.why = no;
+      }
       if (came) this.loaded = true;
       else this.unread();
       if (!this.stopped) came ? this.page.came() : this.page.failed(this.why);
@@ -557,6 +580,8 @@ export abstract class CexConn<H extends CexHub = CexHub> implements Conn {
       .then(run)
       .catch((e) => words(e));
     note(no ? 'refused' : 'ok', no ?? 'accepted');
+    // The next one finds it put right.
+    if (no && ASTRAY.test(no)) void this.hub.afresh();
     return no;
   }
 

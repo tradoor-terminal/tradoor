@@ -5,6 +5,7 @@
  * answered, and none ever sent twice.
  */
 import { assert, assertEquals, assertMatch, assertRejects } from 'jsr:@std/assert';
+import { FakeTime } from 'jsr:@std/testing@1/time';
 import type { Env } from './common.ts';
 import { Feed, Line, loggedIn, Reach } from './reach.ts';
 
@@ -89,6 +90,56 @@ test('a device whose clock is off signs with the exchange’s time', async () =>
     await r.clock('https://openapi.okx.com/t', (a) => a.ts);
     assert(Math.abs(r.now() - Date.now()) < 50);
   });
+});
+
+test('no network at all is not a block: back on it, the exchange is asked straight', async () => {
+  const r = new Reach('Bybit', 'bybit', false);
+  await fetching(fail, () => assertRejects(() => r.get('https://api.bybit.com/x')).then(() => {}));
+  assertEquals(r.blocked, false);
+  await fetching(() => json({ ok: 1 }), async (asked) => {
+    await r.get('https://api.bybit.com/x');
+    assertEquals(asked.map((a) => a.url), ['https://api.bybit.com/x']);
+  });
+});
+
+test('a blocked name that hangs before the way round is taken does not put the clock out', async () => {
+  const time = new FakeTime();
+  try {
+    const r = new Reach('Bybit', 'bybit', false);
+    // The device's own clock is right; the way round takes 460 ms, and the exchange reads its clock halfway.
+    const round = async () => {
+      await new Promise((ok) => setTimeout(ok, 230));
+      const at = Date.now();
+      await new Promise((ok) => setTimeout(ok, 230));
+      return json({ time: at });
+    };
+    const hang = (init: RequestInit) => new Promise<Response>((_, no) => (init.mode === 'no-cors' ? setTimeout(() => no(new TypeError('Failed to fetch')), 4_000) : init.signal!.addEventListener('abort', () => no(new DOMException('', 'AbortError')))));
+    await fetching((url, init) => (url.startsWith('/api/') ? round() : hang(init)), async () => {
+      const read = r.clock('https://api.bybit.com/t', (a) => a.time);
+      for (let i = 0; i < 100; i++) await time.tickAsync(100);
+      await read;
+      assert(r.blocked);
+      assertEquals(r.now() - Date.now(), 0);
+    });
+  } finally {
+    time.restore();
+  }
+});
+
+test('an answer that took seconds says nothing against a clock it fits', async () => {
+  const time = new FakeTime();
+  try {
+    const r = new Reach('Bybit', 'bybit', false);
+    const from = Date.now();
+    await time.tickAsync(6_000);
+    r.set(from + 5_800, from);
+    assertEquals(r.now() - Date.now(), 0);
+    // And one that does not fit is still put right.
+    r.set(from + 60_000, from);
+    assertEquals(r.now() - Date.now(), 57_000);
+  } finally {
+    time.restore();
+  }
 });
 
 /** A socket of the test's own: what is sent on it, and the exchange's side of it. */
