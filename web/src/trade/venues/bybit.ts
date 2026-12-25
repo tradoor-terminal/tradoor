@@ -411,7 +411,7 @@ export class BybitConn extends CexConn<BybitHub> {
     if (why) this.complain(why);
     if (!perps.error) this.tell(perps.list.flatMap((o) => this.told(o, false) ?? []), { of: (o) => kindOf(o.coin) === 'perp', asked });
     if (!usdc.error) this.tell(usdc.list.flatMap((o) => this.told(o, false) ?? []), { of: (o) => kindOf(o.coin) === 'usdc', asked });
-    else if (this.usdcAtWork) this.usdcUnread = true;
+    else if (this.usesUsdc()) this.usdcUnread = true;
     if (this.usdcUnread) this.unread();
     if (!spots.error && this.hub.spotBySymbol.size) {
       this.tell(spots.list.flatMap((o) => this.told(o, true) ?? []), { of: (o) => isSpot(o.coin), asked });
