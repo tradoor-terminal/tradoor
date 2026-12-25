@@ -304,8 +304,8 @@ export class BarSeries implements CandleSeries {
     if (m.t !== 'cut') return;
     this.settle();
     // The closed ones in first: the forming bar then follows the newest of them, which the chart already holds.
-    if (m.closed.length > 0) {
-      for (const b of m.closed) this.push(b);
+    if (m.closed.time.length > 0) {
+      this.append(m.closed);
       if (this.held > MAX_BARS + 1_000) {
         const drop = this.held - MAX_BARS;
         for (const k of KEYS) this.store[k].copyWithin(0, drop, this.held);
@@ -320,14 +320,15 @@ export class BarSeries implements CandleSeries {
     for (const l of this.lives) this.tell(l, m.bar, false);
   }
 
-  private push(b: SecondBar): void {
-    if (this.held === this.store.time.length) {
-      const grown = make(this.held * 2);
-      for (const k of KEYS) grown[k].set(this.store[k]);
+  private append(c: Cols): void {
+    const n = c.time.length;
+    if (this.held + n > this.store.time.length) {
+      const grown = make(Math.max(this.held * 2, this.held + n));
+      for (const k of KEYS) grown[k].set(this.store[k].subarray(0, this.held));
       this.store = grown;
     }
-    KEYS.forEach((k, i) => (this.store[k][this.held] = b[i]!));
-    this.held += 1;
+    for (const k of KEYS) this.store[k].set(c[k], this.held);
+    this.held += n;
   }
 }
 

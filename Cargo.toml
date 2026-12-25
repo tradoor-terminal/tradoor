@@ -35,3 +35,7 @@ opt-level = 3
 # The heatmap colours a column of cells as it comes and a whole picture now and then: speed too.
 [profile.wasm.package.tradoor-heatmap-wasm]
 opt-level = 3
+
+# A tick chart opens on a day of trades read one by one, millions of them: speed too.
+[profile.wasm.package.tradoor-tape-wasm]
+opt-level = 3

@@ -51,6 +51,12 @@
       "gzip": true
     },
     {
+      "name": "tape wasm",
+      "path": "dist/assets/tape-*.wasm",
+      "limit": "8.5 kB",
+      "gzip": true
+    },
+    {
       "name": "rules wasm",
       "path": "dist/assets/rules-*.wasm",
       "limit": "54 kB",

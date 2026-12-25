@@ -2994,6 +2994,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "tradoor-tape-wasm"
+version = "0.16.1"
+
+[[package]]
 name = "tradoor-trade"
 version = "0.16.1"
 dependencies = [

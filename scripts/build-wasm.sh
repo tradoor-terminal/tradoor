@@ -49,6 +49,14 @@ if command -v wasm-opt >/dev/null 2>&1; then
   wasm-opt -O3 --converge --strip-target-features --strip-producers --strip-debug --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals \
     -o web/src/wasm/heatmap/heatmap.wasm web/src/wasm/heatmap/heatmap.wasm
 fi
+# Ticks and ranges cut from the server's day of trades, in the seconds worker: no glue, nothing imported.
+cargo build -p tradoor-tape-wasm --target wasm32-unknown-unknown --profile wasm
+mkdir -p web/src/wasm/tape
+cp target/wasm32-unknown-unknown/wasm/tradoor_tape_wasm.wasm web/src/wasm/tape/tape.wasm
+if command -v wasm-opt >/dev/null 2>&1; then
+  wasm-opt -O3 --converge --strip-target-features --strip-producers --strip-debug --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals \
+    -o web/src/wasm/tape/tape.wasm web/src/wasm/tape/tape.wasm
+fi
 # Alert rules, a module of their own loaded only for a rule alert: no glue, nothing imported.
 cargo build -p tradoor-rules-wasm --target wasm32-unknown-unknown --profile wasm
 mkdir -p web/src/wasm/rules
@@ -75,6 +83,6 @@ if command -v wasm-opt >/dev/null 2>&1; then
   wasm-opt -Oz --converge --strip-target-features --strip-producers --strip-debug --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals \
     -o web/src/wasm/lighter/lighter.wasm web/src/wasm/lighter/lighter.wasm
 fi
-for f in web/src/wasm/pkg/tradoor_wasm_bg.wasm web/src/wasm/pkg/tradoor_wasm.js web/src/wasm/frost-script/frost-script.wasm web/src/wasm/footprint/footprint.wasm web/src/wasm/heatmap/heatmap.wasm web/src/wasm/rules/rules.wasm web/src/wasm/trade/trade.wasm web/src/wasm/lighter/lighter.wasm; do
+for f in web/src/wasm/pkg/tradoor_wasm_bg.wasm web/src/wasm/pkg/tradoor_wasm.js web/src/wasm/frost-script/frost-script.wasm web/src/wasm/footprint/footprint.wasm web/src/wasm/heatmap/heatmap.wasm web/src/wasm/tape/tape.wasm web/src/wasm/rules/rules.wasm web/src/wasm/trade/trade.wasm web/src/wasm/lighter/lighter.wasm; do
   printf '%-45s %8d bytes  %7d gzip\n' "$f" "$(wc -c <"$f")" "$(gzip -9c "$f" | wc -c)"
 done
