@@ -7,6 +7,7 @@
  */
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { formatPrice, formatTurnover } from '../lib/format';
+import { keepTouch } from '../lib/glass';
 import { cellUsd, focused, HEAT_FOCUS, HEAT_TOP, ramp, readHeat, timeTicks, unpack, type LiqHeat as Heat, type Rgb } from '../lib/liq-heat';
 import { markAt, priceTicks } from '../lib/liq-map';
 import { formatDateTime, formatHm, offsetMinutes, timeZone } from '../lib/timezone';
@@ -112,6 +113,7 @@ export function LiqHeat(props: { panel: LiqMapPanelState; coin: string; decimals
   };
 
   onMount(() => {
+    keepTouch(host);
     const view = useCanvas(host, canvas, (ctx, w, h) => {
       setSize({ w, h });
       paint(ctx, w, h, hover());

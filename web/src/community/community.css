@@ -74,7 +74,7 @@ dialog.open-script::backdrop { background: rgb(0 0 0 / 0.7); }
 .chart-pane { position: relative; height: min(62vh, 560px); background: #0f0f0f; }
 .chart-pane[hidden] { display: none; }
 .chart-label { position: absolute; top: 8px; left: 10px; z-index: 1; color: var(--muted); font-size: .71875rem; pointer-events: none; }
-.canvasbox { position: absolute; inset: 0; overflow: hidden; touch-action: none; user-select: none; }
+.canvasbox { position: absolute; inset: 0; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .canvasbox canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .chart-wait { position: absolute; inset: 0; display: grid; place-items: center; color: var(--dim); pointer-events: none; }
 .chart-wait[hidden] { display: none; }

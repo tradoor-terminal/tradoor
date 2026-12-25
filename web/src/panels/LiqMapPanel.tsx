@@ -14,6 +14,7 @@ import { api, catalog, type LiqMap } from '../lib/api';
 import { ExchangeLogo, exchangeOfVenue } from '../lib/exchanges';
 import { formatPrice, formatTurnover, priceDecimals } from '../lib/format';
 import { byExchange, cumulative, LEV_ALL, LEV_CHOICES, LIQ_LEVERAGE, liqCoin, markAt, niceTicks, priceRow, priceTicks, rowsFor, type Stack } from '../lib/liq-map';
+import { keepTouch } from '../lib/glass';
 import { symbolOf } from '../lib/markets';
 import { formatAlertTime, formatDateTime, formatFileTime, timeZone, zoneLabel } from '../lib/timezone';
 import { LIQMAP_SPANS, LIQMAP_WINDOWS, type LiqMapPanelState } from '../workspace/model';
@@ -543,6 +544,8 @@ export function LiqMapPanel(props: { panel: LiqMapPanelState }) {
           class="liqmap-plot"
           ref={(el) => {
             host = el;
+            // The page scrolls under a finger here.
+            keepTouch(el, true);
             watch(el);
           }}
           onMouseMove={onMove}

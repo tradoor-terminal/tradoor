@@ -23,6 +23,7 @@ import { flowMarks, watchFlowMarks } from '../lib/flow-marks';
 import type { Levels } from '../lib/footprint';
 import type { Resume } from '../lib/fp-feed';
 import { formulaRuns } from '../lib/formulas';
+import { keepTouch } from '../lib/glass';
 import { recordable, recordedMarkets, recordedNow, recorderSettings } from '../lib/fp-settings';
 /** The recorder, the trade streams and the minute book: a chunk of its own, loaded when a chart needs one (lib/fp-kit). */
 type FpKit = typeof import('../lib/fp-kit');
@@ -1059,6 +1060,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   createEffect(on(paused, (p) => chart.created && send({ t: 'visible', id: sid, value: !p }), { defer: true }));
   onMount(() => {
     box.prepend(chart.gl, chart.text, chart.feed);
+    keepTouch(box);
     for (const c of [chart.gl, chart.text, chart.feed]) c.className = 'drawn';
     const rect = box.getBoundingClientRect();
     if (chart.created) {

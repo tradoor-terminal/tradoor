@@ -17,6 +17,7 @@ import type { Calls, ChartStatus, FromWorker, StudyMeta, ToWorker } from '../eng
 import shown from '../../../crates/frost-script/sources/showcase.json';
 import './community.css';
 import { errorText } from '../lib/error-text';
+import { keepTouch } from '../lib/glass';
 import { paint, sizeOf, still } from './still';
 
 interface Preview {
@@ -412,6 +413,7 @@ order.addEventListener('change', show);
 
 const dialog = $<HTMLDialogElement>('open');
 const box = $<HTMLDivElement>('o-box');
+keepTouch(box);
 let live: { chart: HeldChart; stop: () => void } | null = null;
 /** Takes the server's drawing off the box: see `cover`. */
 let uncover: () => void = () => {};
