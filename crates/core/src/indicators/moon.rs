@@ -12,11 +12,17 @@ const FIRST_NEW_MOON: f64 = 2_451_550.097_66;
 /// Dynamical time runs about 69 s ahead of UTC these years.
 const DELTA_T_MS: f64 = 69_000.0;
 
+/// An angle within one turn, from 0 to 360. Not `rem_euclid`, the same to the last bit: a float's
+/// remainder brings 128-bit division along, 2.4 kB of wasm for this line alone.
+fn within_a_turn(degrees: f64) -> f64 {
+    degrees - (degrees / 360.0).floor() * 360.0
+}
+
 /// The sine of an angle in degrees, from its series about the nearest quarter
 /// turn: good to a billionth, far past what a minute of the moon's time asks,
 /// and the library's weighs 8 kB of wasm.
 fn sine(degrees: f64) -> f64 {
-    let a = degrees.rem_euclid(360.0);
+    let a = within_a_turn(degrees);
     let a = if a > 270.0 { a - 360.0 } else if a > 90.0 { 180.0 - a } else { a };
     let x = a.to_radians();
     let x2 = x * x;
@@ -89,6 +95,17 @@ mod tests {
         let (moon, full) = only("2025-11-05");
         assert!(full);
         near(moon, "2025-11-05", 13 * 60 + 19);
+    }
+
+    #[test]
+    fn a_turn_taken_off_reads_as_the_library_has_it() {
+        // Every angle of every phase from 1900 to 2100, and between.
+        for k in -2_600..2_600 {
+            for (a, b) in [(2.5534, 29.105_356_70), (201.5643, 385.816_935_28), (160.7108, 390.670_502_84), (403.1286, 771.633_870_56)] {
+                let d = a + b * f64::from(k) / 2.0;
+                assert_eq!(within_a_turn(d).to_bits(), d.rem_euclid(360.0).to_bits(), "{d}");
+            }
+        }
     }
 
     #[test]

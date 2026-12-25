@@ -3084,7 +3084,7 @@ impl Chart {
         let body = body_dev / dpr;
         // The volume's figures on the axis, as a price's are: the live bar's filled and, scrolled
         // back, the last one on screen's outlined.
-        let mut volume_tags: Vec<(f32, f64, Color, bool)> = Vec::new();
+        let mut volume_scale: Option<(f32, f32, f64, Color, Color)> = None;
         if !tpo && !foot && !self.hidden.contains("volume") {
             let k = self.per_column(dpr);
             let max_vol = self.joined_bar(i0, i1).map_or(0.0, |b| b.volume);
@@ -3103,17 +3103,7 @@ impl Chart {
                     marks.add(f, x, y, floor, body, if b.live { base.with_alpha(0x25) } else { base });
                 }
                 marks.done(f);
-                let shown = self.last_shown();
-                let old = shown + 1 < n;
-                for (i, outline) in [(n - 1, false), (shown, true)] {
-                    if if outline { !old || self.styles.of("price", "edgeValues").off } else { self.apart } {
-                        continue;
-                    }
-                    if let Some(b) = self.bar(i) {
-                        let y = floor - h * (b.volume / max_vol).min(1.0) as f32;
-                        volume_tags.push((y, b.volume, if b.close >= b.open { up } else { down }.with_alpha(255), outline));
-                    }
-                }
+                volume_scale = Some((floor, h, max_vol, up, down));
             }
         }
         // A line through the closes in place of the candles, where the chart asks for one.
@@ -3567,9 +3557,14 @@ impl Chart {
             outline: bool,
         }
         let mut badges: Vec<Badge> = Vec::new();
+        /// A tag on the candle pane's axis, its words the ones that read on its colour.
+        #[inline(never)]
+        fn tag(badges: &mut Vec<Badge>, y: f32, text: String, bg: Color, outline: bool) {
+            badges.push(Badge { pane: 0, y, text, bg, fg: if outline { bg } else { bg.contrast_text() }, mark: None, outline });
+        }
         let p = self.precision();
         if !self.apart {
-            badges.push(Badge { pane: 0, y: last_y, text: self.price_text(last.close, 0.0), bg: last_color, fg: last_color.contrast_text(), mark: None, outline: false });
+            tag(&mut badges, last_y, self.price_text(last.close, 0.0), last_color, false);
         }
         // Scrolled back, the last bar on screen's close too, outlined in its candle's colour.
         // `price/edgeValues` off (the chart's right-click menu) keeps every outlined one away.
@@ -3577,35 +3572,35 @@ impl Chart {
         let shown = self.last_shown();
         if edge_values && shown + 1 < n {
             if let Some(b) = self.bar(shown) {
-                let color = candle_color(&b);
-                badges.push(Badge { pane: 0, y: price.scale.y(b.close) as f32, text: self.price_text(b.close, 0.0), bg: color, fg: color, mark: None, outline: true });
+                tag(&mut badges, price.scale.y(b.close) as f32, self.price_text(b.close, 0.0), candle_color(&b), true);
             }
         }
         if !self.replay && !self.apart && self.countdown {
             let close_at = self.timeframe.end(self.timeframe.align(now));
             badges.push(Badge { pane: 0, y: last_y + badge_h, text: format_countdown(close_at - now), bg: t.countdown_background, fg: t.countdown_text, mark: None, outline: false });
         }
-        for tag in &tpo_tags {
-            badges.push(Badge { pane: 0, y: price.scale.y(tag.price) as f32, text: self.price_text(tag.price, 0.0), bg: tag.color.with_alpha(255), fg: tag.color.with_alpha(255).contrast_text(), mark: None, outline: false });
-        }
+        drawing_tags.extend(tpo_tags.iter().map(|l| (l.price, l.color)));
+        drawing_tags.extend(self.alerts.iter().map(|a| (a.price, a.color.unwrap_or(t.alert))));
         for (level, color) in drawing_tags {
-            let bg = color.with_alpha(255);
-            badges.push(Badge { pane: 0, y: price.scale.y(level) as f32, text: self.price_text(level, 0.0), bg, fg: bg.contrast_text(), mark: None, outline: false });
+            tag(&mut badges, price.scale.y(level) as f32, self.price_text(level, 0.0), color.with_alpha(255), false);
         }
-        for a in &self.alerts {
-            let bg = a.color.unwrap_or(t.alert).with_alpha(255);
-            badges.push(Badge { pane: 0, y: price.scale.y(a.price) as f32, text: self.price_text(a.price, 0.0), bg, fg: bg.contrast_text(), mark: None, outline: false });
-        }
-        // The lowest first: it stays whole above the time axis, and the other above it.
-        if volume_tags.len() == 2 && volume_tags[0].0 < volume_tags[1].0 {
-            volume_tags.swap(0, 1);
-        }
-        let mut lowest = price.plot.bottom() - badge_h / 2.0;
-        for (y, volume, color, outline) in volume_tags {
-            let y = y.min(lowest);
-            lowest = y - badge_h;
-            let (bg, fg) = if outline { (color.readable_on(t.background), color.readable_on(t.background)) } else { (color, color.contrast_text()) };
-            badges.push(Badge { pane: 0, y, text: format_volume(volume), bg, fg, mark: None, outline });
+        if let Some((floor, h, most, up, down)) = volume_scale {
+            // A low bar's tag stays whole above the time axis, and the old one clear of the live one.
+            let mut live = f32::MAX;
+            for (i, outline) in [(n - 1, false), (shown, true)] {
+                if if outline { !edge_values || shown + 1 >= n } else { self.apart } {
+                    continue;
+                }
+                if let Some(b) = self.bar(i) {
+                    let color = if b.close >= b.open { up } else { down }.with_alpha(255);
+                    let mut y = (floor - h * (b.volume / most).min(1.0) as f32).min(price.plot.bottom() - badge_h / 2.0);
+                    if (y - live).abs() < badge_h {
+                        y = live - badge_h;
+                    }
+                    live = y;
+                    tag(&mut badges, y, format_volume(b.volume), if outline { color.readable_on(t.background) } else { color }, outline);
+                }
+            }
         }
         // Scrolled back, a study's value at the plot's right edge is written too, outlined;
         // a series shifted on into the future is read as far as the plot shows it.
