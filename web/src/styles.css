@@ -2201,6 +2201,8 @@ textarea.jr-in { resize: vertical; line-height: 1.5; }
 .jr-q { display: flex; flex-direction: column; gap: 3px; color: var(--text); }
 @media (max-width: 700px) {
   .jr-head { flex-wrap: wrap; padding: 4px 8px; }
+  /* As Training's: the title, Trade and close on the first row, the tabs a row of their own under them. */
+  .jr-head > .tab-strip { order: 1; flex-basis: 100%; overflow-x: auto; }
   .jr-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .jr-value { font-size: .9375rem; }
   .jr-search { width: 100%; }

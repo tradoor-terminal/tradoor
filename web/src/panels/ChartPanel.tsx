@@ -2110,13 +2110,12 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
       >
         {/* On a phone this row is the whole top of the app, so it carries the
             menu the rest of the workspace waits behind. */}
-        <Show when={mobile() && !props.lower}>
+        <Show when={mobile() && !props.lower && !props.training}>
+          {/* Training covers the workspace, so its menu would open behind it. */}
           <button class="iconbtn burger" aria-label={tl('Menu')} onClick={() => setMobileMenu(true)}>
             <Icon name="menu" size={17} />
           </button>
-          <Show when={!props.training}>
-            <Brand />
-          </Show>
+          <Brand />
         </Show>
         {/* A phone keeps the market and its timeframe in the bottom bar, under the thumb. */}
         <Show when={!props.training && !mobile()} fallback={props.training?.toolbar}>
