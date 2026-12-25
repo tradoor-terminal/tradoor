@@ -248,7 +248,8 @@ pub fn grouped(bar: &Bar, step: f64) -> Bar {
             _ => levels.push((at, *buy, *sell)),
         }
     }
-    Bar { levels, ..bar.clone() }
+    // Not `..bar.clone()`: that copies every level only to throw them away.
+    Bar { time: bar.time, levels, max_delta: bar.max_delta, min_delta: bar.min_delta }
 }
 
 /// How a figure is written inside a cell, in K, M or B: three figures at most, because the
@@ -346,7 +347,12 @@ pub fn paint(f: &mut Frame, view: &View<'_>, bars: &[(f64, &Bar)], options: Opti
         // A number as big as its row allows and small enough to fit across its cell, or none.
         let fit = |text: &str, room: f32| fitted(view, text, room, row);
         // A figure in three places where it fits, else in fewer down to `fewest`, else none.
+        // Too short a row or too narrow a cell for any figure: none is written out to find so.
+        let room_for_text = row >= NUMBER_HEIGHT;
         let pick = |v: f64, sign: bool, room: f32, fewest: usize| {
+            if !room_for_text || room < NARROWEST_NUMBER {
+                return None;
+            }
             [3, 2, 1].into_iter().filter(|most| *most >= fewest).map(|most| if sign { signed_in(v, most) } else { figures(v, most) }).find_map(|text| fit(&text, room).map(|size| (text, size)))
         };
         let top_of = |price: f64| (view.y)(price + step);
@@ -437,11 +443,13 @@ pub fn paint(f: &mut Frame, view: &View<'_>, bars: &[(f64, &Bar)], options: Opti
         let mut bought_runs = vec![false; bar.levels.len()];
         let mut sold_runs = vec![false; bar.levels.len()];
         if row >= 2.0 && outlined {
-            let at = |price: f64| bar.levels.iter().find(|(p, _, _)| (p - price).abs() < step / 2.0);
+            // The levels run lowest first, so a level's neighbours, where they
+            // traded, are the entries beside it: no search through the bar.
+            let level = |i: Option<usize>, price: f64| i.and_then(|i| bar.levels.get(i)).filter(|(p, _, _)| (p - price).abs() < step / 2.0);
             for (i, (price, buy, sell)) in bar.levels.iter().enumerate() {
                 let (top, drawn) = (top_of(*price), drawn_at(*price));
-                let below_sell = at(*price - step).map_or(0.0, |(_, _, s)| *s);
-                let above_buy = at(*price + step).map_or(0.0, |(_, b, _)| *b);
+                let below_sell = level(i.checked_sub(1), *price - step).map_or(0.0, |(_, _, s)| *s);
+                let above_buy = level(Some(i + 1), *price + step).map_or(0.0, |(_, b, _)| *b);
                 let (bought_into, sold_into) = imbalanced(*buy, *sell, below_sell, above_buy, loudest);
                 bought_runs[i] = bought_into;
                 sold_runs[i] = sold_into;
@@ -490,15 +498,25 @@ pub fn paint(f: &mut Frame, view: &View<'_>, bars: &[(f64, &Bar)], options: Opti
     // Every visible bar summed by price, against the right edge: where the
     // screen as a whole traded, which no single column can say.
     if options.profile && step > 0.0 {
-        let mut summed: Vec<(f64, f64, f64)> = Vec::new();
+        // Every bar's rows sit on one grid, so a row's place is its price in
+        // steps: summed straight into its slot, not searched for.
+        let (mut low, mut high) = (f64::MAX, f64::MIN);
         for (_, bar) in &rows {
-            for (price, buy, sell) in &bar.levels {
-                match summed.iter_mut().find(|(p, _, _)| (p - price).abs() < step / 2.0) {
-                    Some(row) => {
-                        row.1 += buy;
-                        row.2 += sell;
-                    }
-                    None => summed.push((*price, *buy, *sell)),
+            if let (Some(first), Some(last)) = (bar.levels.first(), bar.levels.last()) {
+                low = low.min(first.0);
+                high = high.max(last.0);
+            }
+        }
+        let slots = ((high - low) / step + 1.5).floor();
+        let mut summed: Vec<(f64, f64, f64)> = Vec::new();
+        // A span no screen could show is a grid that did not hold: no profile rather than a vast one.
+        if slots >= 1.0 && slots < 100_000.0 {
+            summed = (0..slots as usize).map(|k| (low + k as f64 * step, 0.0, 0.0)).collect();
+            for (_, bar) in &rows {
+                for (price, buy, sell) in &bar.levels {
+                    let row = &mut summed[((price - low) / step + 0.5).floor() as usize];
+                    row.1 += buy;
+                    row.2 += sell;
                 }
             }
         }
@@ -506,7 +524,7 @@ pub fn paint(f: &mut Frame, view: &View<'_>, bars: &[(f64, &Bar)], options: Opti
         let room = view.plot.w * PROFILE_SHARE;
         for (price, buy, sell) in &summed {
             let (top, drawn) = ((view.y)(price + step), (row_height(view, *price, step) - 0.5).max(MIN_ROW));
-            if top + drawn < above.y || top > above.bottom() || loudest <= 0.0 {
+            if top + drawn < above.y || top > above.bottom() || loudest <= 0.0 || buy + sell <= 0.0 {
                 continue;
             }
             let w = (room * ((buy + sell) / loudest) as f32).max(1.0);
@@ -590,7 +608,7 @@ fn table(f: &mut Frame, view: &View<'_>, rows: &[(f32, Bar)]) {
         // Every bar's figure in the row or none, at one size: a figure here and
         // there, wherever a short one happened to fit, reads as a gap in the data.
         let width = cell(0.0).1;
-        let texts = [3, 2, 1].into_iter().find_map(|most| {
+        let texts = [3, 2, 1].into_iter().filter(|_| row >= NUMBER_HEIGHT && width >= NARROWEST_NUMBER).find_map(|most| {
             let texts: Vec<String> = bars.iter().map(|(_, values)| written(values[r], r, most)).collect();
             let size = texts.iter().map(|text| fitted_up_to(view, text, width, row, size)).try_fold(size, |least, fits| fits.map(|s| least.min(s)))?;
             Some((texts, size))
