@@ -45,12 +45,13 @@ const PHONE_TEXT = 7.5;
  * stop, a scale's orders, a basket's legs, drawn dashed as previews on the
  * coin's chart. A line dragged moves the field it came from (`move`).
  */
-/** `box`: its words in a box of its colour, as a position's are (a ladder's average). `tag: false`: no price on the axis. */
-export type DraftLine = { price: number; label: string; tone: 'entry' | 'tp' | 'sl' | 'buy' | 'sell'; field?: string; box?: boolean; tag?: boolean };
-export type Draft = { account: AccountRef; coin: string; lines: DraftLine[]; move?: (field: string, price: number) => void };
+/** `box`: its words in a box of its colour, as a position's are (a ladder's average). `tag: false`: no price on the axis.
+ *  `drop`: a finger's ✕ on the chart, so named, takes away this line's side (`dropDraft`). */
+export type DraftLine = { price: number; label: string; tone: 'entry' | 'tp' | 'sl' | 'buy' | 'sell'; field?: string; box?: boolean; tag?: boolean; drop?: string };
+export type Draft = { account: AccountRef; coin: string; lines: DraftLine[]; move?: (field: string, price: number) => void; drop?: (side: string) => void };
 const [drafts, setDrafts] = createSignal<Record<string, Draft>>({});
 
-const sameLines = (x: DraftLine[], y: DraftLine[]) => x.length === y.length && x.every((l, i) => { const m = y[i]!; return l.price === m.price && l.label === m.label && l.tone === m.tone && l.field === m.field && l.box === m.box && l.tag === m.tag; });
+const sameLines = (x: DraftLine[], y: DraftLine[]) => x.length === y.length && x.every((l, i) => { const m = y[i]!; return l.price === m.price && l.label === m.label && l.tone === m.tone && l.field === m.field && l.box === m.box && l.tag === m.tag && l.drop === m.drop; });
 
 /** A form's preview, by the form's own key; null takes it away. */
 export function setDraft(key: string, d: Draft | null): void {
@@ -58,7 +59,7 @@ export function setDraft(key: string, d: Draft | null): void {
   const all = { ...untrack(drafts) };
   // The same lines again (a price tick that moved nothing drawn) are not taken: each new set redraws every chart's lines at once.
   const had = all[key];
-  if (d && had && had.account.id === d.account.id && had.coin === d.coin && sameLines(had.lines, d.lines)) return void (had.move = d.move);
+  if (d && had && had.account.id === d.account.id && had.coin === d.coin && sameLines(had.lines, d.lines)) return void ((had.move = d.move), (had.drop = d.drop));
   if (d && d.lines.length) all[key] = d;
   else if (key in all) delete all[key];
   else return;
@@ -81,6 +82,9 @@ export function holdMove(oid: string, price: number | null): void {
 export function moveDraft(key: string, field: string, price: number): void {
   drafts()[key]?.move?.(field, price);
 }
+
+/** A preview's ✕ on the chart pressed: its form takes that side away. */
+export const dropDraft = (key: string, side: string): void => drafts()[key]?.drop?.(side);
 
 /** The theme's colours the lines are drawn from: a theme picked draws them again. */
 const THEMED = ['fontPx', 'background', 'text', 'bull', 'bear', 'ui.primary', 'ui.bull', 'ui.bear', 'ui.bg'];
@@ -361,7 +365,7 @@ function drawn(index: Map<string, string[]>): Record<string, Shape[]> {
       if (l.tag === false) shape.style = { ...shape.style, priceLabels: false };
       // `under`: a resting order's line beside a preview's is the one a press takes (the Scale tab's preview
       // follows the pointer, so it was always the nearest, and a placed ladder could not be dragged).
-      return handle(shape, { live: 'draft', draft: key, field: l.field ?? '', under: 1 });
+      return handle(shape, { live: 'draft', draft: key, field: l.field ?? '', under: 1, ...(l.drop ? { drop: l.drop, side: l.tone } : {}) });
     });
     for (const m of markets) (out[m] ??= []).push(...list);
   }

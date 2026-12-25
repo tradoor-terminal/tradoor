@@ -98,7 +98,7 @@ export default function LiveEntry(props: {
         </div>
       </Show>
       <Show when={st()?.live === 'order'}>
-        <button class="live-x" style={{ left: `${crossAt().x}px`, top: `${props.y - 9}px`, color: String(st()?.color ?? 'currentColor'), transform: crossAt().before ? 'translateX(-100%)' : undefined }} data-tip={name() === 'TP' ? 'Cancel the take profit' : name() === 'SL' ? 'Cancel the stop' : 'Cancel the order'} onPointerEnter={props.onEnter} onPointerLeave={props.onLeave} onPointerDown={(e) => e.stopPropagation()} onClick={() => void drop()}>
+        <button class="live-x" style={{ left: `${crossAt().x}px`, top: `${props.y - 9}px`, color: String(st()?.color ?? 'currentColor'), transform: crossAt().before ? 'translateX(-100%)' : undefined }} data-tip={name() === 'TP' ? 'Cancel the take profit' : name() === 'SL' ? 'Cancel the stop' : 'Cancel the order'} onPointerEnter={props.onEnter} onPointerLeave={props.onLeave} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()} onClick={() => void drop()}>
           {/* Two strokes, not a ✕ glyph: a font puts its glyph where it likes, this sits in the box's exact middle. */}
           <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><path d="M1 1l6 6M7 1L1 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
         </button>

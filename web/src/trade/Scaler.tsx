@@ -24,7 +24,7 @@ import { setDraft, type DraftLine } from './chart-live';
 import { cancel, guardsFor, order, trade } from './client';
 import { coins, pct, price, usd } from './format';
 import { BoxPicks } from './OrderBoxes';
-import { amountForRisk, fromPicks, fromPrice, ladder, stopFee, totalWorth, type Ladder, type LadderSpec, type Rounding } from './ladder';
+import { amountForRisk, fromPicks, fromPrice, ladder, nearerTo, stopFee, totalWorth, type Ladder, type LadderSpec, type Rounding } from './ladder';
 import { baseOf, freeFor, isExit, isSpot, SPOT_QUOTE, VENUE_INFO, VENUE_NAME, type AccountRef, type MarketInfo, type OpenOrder, type OrderRequest } from './protocol';
 import { WheelNum } from './WheelNum';
 
@@ -195,6 +195,10 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
   // laddered takes no more clicks. With one click (⚙) the click is the far end, the near end
   // the Offset from the price. Following the mouse (⚙, on by default), what the next click would
   // make is drawn under the pointer, as a drawing tool's shape is.
+  /** A mouse, which can point without pressing; a phone has none. */
+  const hovers = matchMedia('(hover: hover)').matches;
+  // What moves a line under a finger, had before the first one does.
+  if (!hovers) void import('./live-drag');
   type Clicks = { picks: number[]; ends: { buy?: [number, number]; sell?: [number, number] } };
   const [oneClick, setOneClick] = createSignal(readJson('scalerOneClick') === true);
   const [follow, setFollow] = createSignal(readJson('scalerFollow') !== false);
@@ -209,8 +213,8 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
     const side = sideOf(p);
     const e = ends()[side];
     // A side with its two ends is done: the pointer and further clicks leave it be (its end lines
-    // still drag; a right-click or ✕ clears it).
-    if (e) return { picks: picks(), ends: ends() };
+    // still drag; a right-click or ✕ clears it). A finger's tap moves the nearer end to it.
+    if (e) return { picks: picks(), ends: hovers ? ends() : { ...ends(), [side]: nearerTo(e, p) } };
     if (oneClick()) return { picks: picks(), ends: { ...ends(), [side]: [round().px(fromPrice(mid(), side === 'buy', offset() / 100, 0).near), p] } };
     const waiting = picks().find((x) => sideOf(x) === side);
     if (waiting === undefined) return { picks: [...picks(), p], ends: ends() };
@@ -238,6 +242,12 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
   onMount(() => mode() === 'chart' && arm(true));
   onCleanup(() => armed() && setPricePick(null));
   const clearChart = () => (setPicks([]), setEnds({}), setNote(null));
+  /** A finger's ✕ on the chart: that side's ladder, or its one click, taken away; the other side stays. */
+  const dropSide = (side: string) => {
+    if (mode() === 'price') return void setShown((w) => (w === 'both' ? (side === 'buy' ? 'sell' : 'buy') : null));
+    const { [side as Side]: _, ...rest } = ends();
+    setPicks((l) => l.filter((p) => sideOf(p) !== side)), setEnds(rest), setNote(null);
+  };
   /** The ladders some clicks make: a ladder a side with two ends, an order each click still waiting for its second. */
   const laddersOf = (c: Clicks): Ladder[] => {
     const ref = mid();
@@ -258,7 +268,6 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
   /** What is drawn: the clicks so far, and what the next click would make where the pointer is. */
   // A phone has no pointer to follow: its crosshair stays where the last tap was, and the preview drew a ladder from
   // that tap to itself (seven buys at one price). There, and on a click not yet moved off, only what was clicked.
-  const hovers = matchMedia('(hover: hover)').matches;
   const shownLadders = createMemo<Ladder[]>(() => {
     const g = ghost();
     return hovers && follow() && !rested() && g !== null && mid() > 0 && !picks().includes(g) ? laddersOf(after(g)) : chartLadders();
@@ -327,19 +336,19 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
     const ls = which ? ladders(which) : [];
     const lines: DraftLine[] = [];
     // A phone's chart is small: one short tag a ladder, at its near end (how many, its worth, its average), and the
-    // stop's loss; the other lines unnamed, so no stack of tags runs down over the candles.
+    // stop's loss, and ↕ on the ends, which a finger drags; the other lines unnamed, so no stack of tags runs down over the candles.
     const phone = mobile();
     for (const l of ls) {
       const side = l.buy ? 'Buy' : 'Sell';
       const n = l.rungs.length;
       l.rungs.forEach((r, i) => {
         const end = n > 1 && (i === 0 || i === n - 1);
-        const label = phone ? (i > 0 ? '' : n === 1 ? `${side} ${usd(r.usd)}` : `${side} ×${n} ${usd(l.usd)} · avg ${price(l.avg)}`) : n === 1 ? `${side} · ${usd(r.usd)} · ${coins(r.size, dec())}` : end || n <= 12 ? `${side} ${i + 1}/${n} · ${usd(r.usd)}` : '';
+        const label = phone ? (i > 0 ? (end ? '↕' : '') : n === 1 ? `${side} ${usd(r.usd)}` : `↕ ${side} ×${n} ${usd(l.usd)} · avg ${price(l.avg)}`) : n === 1 ? `${side} · ${usd(r.usd)} · ${coins(r.size, dec())}` : end || n <= 12 ? `${side} ${i + 1}/${n} · ${usd(r.usd)}` : '';
         // A chart click's order drags; so do a scaled side's two ends, and a priced side's first and last.
         const field = n === 1 ? `pick:${r.price}` : i === 0 ? `${l.buy ? 'buy' : 'sell'}:near` : i === n - 1 ? `${l.buy ? 'buy' : 'sell'}:far` : undefined;
         // A long ladder's middle orders keep their prices off the axis: stacked there they would push the
         // average's and the stop's off the bottom of the scale. A phone's axis is short: only the ends there.
-        lines.push({ price: r.price, label, tone: l.buy ? 'buy' : 'sell', field, tag: (n <= 7 && !phone) || end });
+        lines.push({ price: r.price, label, tone: l.buy ? 'buy' : 'sell', field, tag: (n <= 7 && !phone) || end, ...(i === 0 && !hovers ? { drop: `${tl(side)} ×${n}` } : {}) });
       });
       if (n > 1 && l.avg > 0) lines.push({ price: l.avg, label: phone ? '' : `Avg ${side.toLowerCase()} · ${usd(l.usd)} · ${coins(l.size, dec())}`, tone: 'entry', box: true, tag: !phone });
       if (l.stop) {
@@ -349,7 +358,7 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
         lines.push({ price: l.stop, label: phone ? `SL −${usd(lost)}${share}` : `Stop · ${coins(l.size, dec())} · −${usd(lost)}${share}`, tone: 'sl' });
       }
     }
-    setDraft(draftKey, { account: a(), coin: props.coin, lines, move });
+    setDraft(draftKey, { account: a(), coin: props.coin, lines, move, drop: dropSide });
   });
   onCleanup(() => setDraft(draftKey, null));
 

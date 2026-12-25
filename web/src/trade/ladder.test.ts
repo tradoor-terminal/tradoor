@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 import { assert, assertAlmostEquals, assertEquals } from 'jsr:@std/assert@1';
-import { amountForRisk, fromPicks, fromPrice, ladder, totalWorth } from './ladder.ts';
+import { amountForRisk, fromPicks, fromPrice, ladder, nearerTo, totalWorth } from './ladder.ts';
 
 Deno.test('the orders grow by the multiplier and add up as the recording shows', () => {
   assertAlmostEquals(totalWorth(1000, 1.5, 7), 32171.875, 1e-6);
@@ -67,4 +67,13 @@ Deno.test('an order under the market’s least size goes at that size, not as no
   assertEquals(l.rungs.length, 7);
   assert(l.rungs.every((r) => r.size >= 0.001), JSON.stringify(l.rungs));
   assertEquals(l.rungs[0]!.size, 0.001);
+});
+
+Deno.test('a finger’s tap moves the nearer end of a ladder to it, whichever was clicked first', () => {
+  assertEquals(nearerTo([49000, 48000], 49300), [49300, 48000]);
+  assertEquals(nearerTo([49000, 48000], 48900), [48900, 48000]);
+  assertEquals(nearerTo([49000, 48000], 47000), [49000, 47000]);
+  assertEquals(nearerTo([48000, 49000], 49300), [48000, 49300]);
+  // On an end already: nothing moves, and the two never meet by a tap on one of them.
+  assertEquals(nearerTo([49000, 48000], 48000), [49000, 48000]);
 });

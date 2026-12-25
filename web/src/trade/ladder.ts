@@ -93,6 +93,9 @@ export function fromPicks(ref: number, a: number, b: number): { buy: boolean; ne
   return { buy, near, far };
 }
 
+/** A ladder's two ends with the one nearer a price moved to it. */
+export const nearerTo = (e: [number, number], p: number): [number, number] => (Math.abs(p - e[0]) <= Math.abs(p - e[1]) ? [p, e[1]] : [e[0], p]);
+
 /** The first order's worth that makes the stop lose `risk` USD: the loss grows with the worth, in step. */
 export function amountForRisk(spec: Omit<LadderSpec, 'amount'>, risk: number): number {
   if (!(risk > 0) || spec.stopPct === null) return 0;

@@ -900,6 +900,20 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
    * begins on a line pans, as lines cover a phone's small chart. The line is found by its price (live-drag's
    * lineAt): the engine names no line under a finger that is down.
    */
+  /** A crosshair a tap left pinned is put away. While one stands, the engine takes a finger's moves for it: a line
+   *  picked up stayed where it was, and its order with it, until a second tap (2026-12-25, a phone). */
+  const unpin = () => send({ t: 'pointer', id: sid, kind: 'leave', x: 0, y: 0, button: 0, touch: false });
+  /** A finger's tap on an order's line: the crosshair is left on it, as a mouse over it leaves one, so its ✕ comes. */
+  const tapOrder = async (at: { x: number; y: number }): Promise<boolean> => {
+    if (tool() !== '' || keepCrosshair || !liveList().some((x) => x.shape.style.live === 'order')) return false;
+    const h = await (await liveDragOf()).lineAt(at.y, liveList(), priceAtY);
+    if (!h || liveShape(h.id)?.style.live !== 'order' || fingers.size) return false;
+    unpin();
+    for (const kind of ['down', 'hold', 'up'] as const) finger(kind, { x: at.x, y: h.y });
+    return true;
+  };
+  /** A preview's sides a finger can take off the chart: it has no right-click. */
+  const drops = createMemo(() => [...liveById().values()].map((s) => s.style).filter((s) => s.drop));
   /** `draft`: a finger just down where a preview's line moves a field (the Scale tab's ends, a ticket's TP or SL).
    *  The engine has not had the press yet: it gets it now, with the line near the finger picked first, so the
    *  finger drags it at once, as a drawing's handle; with none near, the press pans as ever. */
@@ -909,7 +923,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
       const lh = await m.lineAt(at.y, liveList(), priceAt, draft);
       const ls = lh && liveShape(lh.id)?.style;
       if (draft && fingers.size === 1) {
-        if (lh) dropHold(), send({ t: 'selected', id: sid, value: (picked = lh.id) });
+        if (lh) dropHold(), unpin(), send({ t: 'selected', id: sid, value: (picked = lh.id) });
         finger('down', at);
         return lh && draftBand(lh, at.y);
       }
@@ -917,7 +931,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
       if (ls.live === 'entry') {
         // The hold's crosshair goes: the finger sets a take profit or stop now, and the chart hears no more of it
         // until it lifts (its time and price under the finger only cluttered the line being placed).
-        finger('leave', at);
+        unpin();
         keepCrosshair = false;
         setHolding(null);
         exitFinger = true;
@@ -925,7 +939,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
       }
       // The engine took the press as the chart's: it is let go, the line picked, and pressed again where the
       // finger is, so the engine drags the line from here on.
-      finger('leave', at);
+      unpin();
       send({ t: 'selected', id: sid, value: (picked = lh.id) });
       finger('down', at);
       setGrabbing(true);
@@ -1771,7 +1785,8 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
       case 'selection': {
         const s = e.id !== null && e.id <= -2_000_000 && e.id > -3_000_000 ? liveShape(e.id)?.style : undefined;
         // An order's line is held and moved, never picked as a drawing is: no anchor dot on it; a fill's mark is clicked for its trades.
-        if (s?.live) setSelected(null);
+        // A finger's tap picked it: let go, or a swipe that only begins on it would move the order.
+        if (s?.live) setSelected(null), fingered() && picked === null && send({ t: 'selected', id: sid, value: null });
         // The engine is told outright: the page's pick may be none already, and the engine would drag the mark.
         else if (s?.tid) setSelected(null), send({ t: 'selected', id: sid, value: null });
         else setSelected(e.id);
@@ -2476,15 +2491,21 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             }
             // A price field waiting for one: a click (not a drag, which still pans) fills it.
             const pick = pricePick();
+            const touch = e.pointerType === 'touch';
+            const tapped = !!replayPress && Math.hypot(p.x - replayPress.x, p.y - replayPress.y) <= REPLAY_CLICK_SLOP && (axisX() <= 0 || (p.x >= plotLeft() && p.x < plotRight()));
             // The price under the click itself, asked of the engine: the crosshair's read-out comes a
             // move behind, and is not there yet for a click straight after the pointer arrives.
-            if (pick && !onLive && e.button === 0 && replayPress && Math.hypot(p.x - replayPress.x, p.y - replayPress.y) <= REPLAY_CLICK_SLOP && (axisX() <= 0 || (p.x >= plotLeft() && p.x < plotRight()))) {
+            if (pick && !onLive && e.button === 0 && tapped) {
               const shown = legend()?.cursor?.price;
-              void priceHere(p.y).then((at) => {
+              const take = () => priceHere(p.y).then((at) => {
                 const px = at && at > 0 ? at : shown;
                 if (px && px > 0 && pricePick() === pick) pick.set(px);
               }, () => shown && shown > 0 && pick.set(shown));
-            }
+              // A finger on an order's line has its ✕, as a mouse's press there is the line's. The Scale tab's taps are
+              // all its own, and pin no crosshair: the chart pans on to where the other end goes.
+              if (touch && !pick.ladder) void tapOrder(p).then((order) => void (order || take()));
+              else void take().then(() => touch && unpin());
+            } else if (touch && tapped) void tapOrder(p);
             if (replayPicking() && e.button === 0 && replayPress && Math.hypot(p.x - replayPress.x, p.y - replayPress.y) <= REPLAY_CLICK_SLOP && p.x >= plotLeft() && p.x < plotRight()) replayFrom(p.x);
           }}
           onPointerCancel={(e) => {
@@ -2697,6 +2718,18 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                 onDrag={(e, side) => startExitDrag(e, side, h())}
               />
             )}
+          </Show>
+          <Show when={drops().length}>
+            <div class="draft-drops" style={{ right: `${(box?.clientWidth ?? 0) - plotRight() + 6}px`, top: `${priceBottom() - 38}px` }} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}>
+              <For each={drops()}>
+                {(s) => (
+                  <button class={String(s.side)} aria-label={`${tl('Clear')} ${s.drop}`} onClick={() => void import('../trade/chart-live').then((m) => m.dropDraft(String(s.draft), String(s.side)))}>
+                    <Icon name="close" size={11} />
+                    <span>{s.drop}</span>
+                  </button>
+                )}
+              </For>
+            </div>
           </Show>
           <Show when={exitDrag()}>
             {(d) => (
