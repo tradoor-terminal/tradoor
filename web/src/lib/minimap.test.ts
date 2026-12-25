@@ -73,6 +73,9 @@ Deno.test('a window of an hour in seven years can still be seen and held', () =>
   assertEquals(box.handles, false);
   assertEquals(gripAt(box, (box.left + box.right) / 2), 'move');
   assertEquals(gripAt(box, box.left - 40), null);
+  // And widened again, by handles that stand beside it.
+  assertEquals([-11, -9, -2, 0].map((x) => gripAt(box, box.left + x)), [null, 'from', 'from', 'move']);
+  assertEquals([0, 2, 9, 11].map((x) => gripAt(box, box.right + x)), ['move', 'to', 'to', null]);
   // At the newest bars it stays whole on the strip.
   assertEquals(windowBox(whole, 1_500, { from: 2_600 * DAY - 1, to: 2_600 * DAY }).right, 1_500);
 });

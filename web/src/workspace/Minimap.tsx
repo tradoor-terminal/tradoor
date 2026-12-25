@@ -526,14 +526,13 @@ export function Minimap(props: { /** The one chart it is of; without, the chart 
       ctx.globalAlpha = 0.9;
       ctx.fillRect(a, 0, 1, h);
       ctx.fillRect(b - 1, 0, 1, h);
-      if (box.handles) {
-        ctx.globalAlpha = 1;
-        const y = Math.round((h - 14) / 2);
-        for (const e of [a, b - 1]) {
-          ctx.beginPath();
-          ctx.roundRect(e - 2, y, 5, 14, 2);
-          ctx.fill();
-        }
+      ctx.globalAlpha = 1;
+      const y = Math.round((h - 14) / 2);
+      // Beside a window too narrow to hold them: without, one made so narrow could never be widened again.
+      for (const e of box.handles ? [a - 2, b - 3] : [a - 7, b + 2]) {
+        ctx.beginPath();
+        ctx.roundRect(e, y, 5, 14, 2);
+        ctx.fill();
       }
     }
 

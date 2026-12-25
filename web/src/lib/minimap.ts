@@ -36,11 +36,12 @@ export const SPANS: readonly { label: string; ms: number }[] = [
 /** The closest the strip is zoomed in, and the fewest bars its window is dragged to. */
 const MIN_VIEW = HOUR;
 export const MIN_BARS = 10;
-/** The window is drawn no narrower than this, and takes handles from this on. */
+/** The window is drawn no narrower than this, and has its handles on its edges from this on: a narrower one has them beside it. */
 export const MIN_WINDOW = 7;
 export const HANDLES_FROM = 18;
-/** How near a handle a press takes it. */
+/** How near a handle a press takes it, and how far beside a narrow window. */
 const NEAR = 6;
+const BESIDE = 10;
 
 const length = (s: Span): number => s.to - s.from;
 
@@ -109,9 +110,10 @@ export function windowBox(view: Span, width: number, window: Span): { left: numb
 /** What a press at `x` takes: an edge of the window, the window, or (null) the strip beside it. */
 export type Grip = 'from' | 'to' | 'move';
 export function gripAt(box: { left: number; right: number; handles: boolean }, x: number): Grip | null {
-  if (box.handles && Math.abs(x - box.left) <= NEAR) return 'from';
-  if (box.handles && Math.abs(x - box.right) <= NEAR) return 'to';
-  return x >= box.left - (box.handles ? 0 : 3) && x <= box.right + (box.handles ? 0 : 3) ? 'move' : null;
+  const [out, within] = box.handles ? [NEAR, NEAR] : [BESIDE, -1];
+  if (x >= box.left - out && x <= box.left + within) return 'from';
+  if (x <= box.right + out && x >= box.right - within) return 'to';
+  return x >= box.left - 1 && x <= box.right + 1 ? 'move' : null;
 }
 
 /** The window dragged by `ms`: moved whole at its own length, or by one edge, no nearer the other than `least`; within `bounds`. */
