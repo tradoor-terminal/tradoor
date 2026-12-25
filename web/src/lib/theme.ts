@@ -55,9 +55,9 @@ export const CANDLE_PARTS = { body: 'candleBody', border: 'candleBorder', wick: 
  * (`NO_LAST` and on in tradoor-render): each `0` once turned off, the last three
  * `1` once turned on. What each is, chart-labels.ts says.
  */
-const LABEL_KEYS = ['lastLabel', 'countdown', 'edgeValues', 'guideLabels', 'alertLabels', 'tpoLabels', 'crossPrice', 'crossTime', 'timeLabels', 'crossLines', 'labelOverlap', 'indValues', 'indEdges'] as const;
+const LABEL_KEYS = ['lastLabel', 'countdown', 'edgeValues', 'alertLabels', 'crossPrice', 'crossTime', 'timeLabels', 'crossLines', 'labelOverlap', 'indValues', 'indEdges'] as const;
 export type LabelKey = (typeof LABEL_KEYS)[number];
-const labelBits = (theme: Record<string, string | undefined>): number => LABEL_KEYS.reduce((bits, key, i) => bits | (+(theme[key] === (i < 10 ? '0' : '1')) << i), 0);
+const labelBits = (theme: Record<string, string | undefined>): number => LABEL_KEYS.reduce((bits, key, i) => bits | (+(theme[key] === (i < 8 ? '0' : '1')) << i), 0);
 
 /** The style entries the engine draws the candles' parts and the grid from (`price/…`, `chart/grid`): none where all are as they always were. */
 export function candleStyles(theme: Record<string, string | undefined>): string {

@@ -8,7 +8,7 @@ import { doc, setThemeValue } from '../workspace/store';
 import type { LabelKey } from './theme';
 
 /** One the engine has a bit for, or a line's own. */
-type SwitchKey = LabelKey | 'lastLine' | 'grid' | 'separatorOff';
+type SwitchKey = LabelKey | 'lastLine' | 'grid';
 
 export interface LabelSwitch {
   /** Its name in the theme. */
@@ -32,8 +32,8 @@ export const LABEL_GROUPS: readonly LabelGroup[] = [
   {
     name: 'Price',
     switches: [
-      on('lastLabel', 'Last price label', 'The price now, filled in its candle’s colour'),
-      on('edgeValues', 'Last visible price label', 'Scrolled back: the close of the last bar on screen, outlined'),
+      on('lastLabel', 'Last price label', 'The price now, also while scrolled back. With the newest bar on screen, the last visible label shows it too: turn off both to hide it'),
+      on('edgeValues', 'Last visible price label', 'The close of the last bar on screen: the price now, or outlined once you scroll back'),
       on('countdown', 'Countdown to bar close', 'The time left in this bar, under the last price'),
     ],
   },
@@ -41,15 +41,13 @@ export const LABEL_GROUPS: readonly LabelGroup[] = [
     name: 'Indicators',
     switches: [
       off('indValues', 'Indicator value labels', 'Each indicator’s latest value, Volume’s too. One indicator alone is turned on or off in its settings, under Style'),
-      off('indEdges', 'Last visible indicator labels', 'Scrolled back: each indicator’s value at the last bar on screen, outlined'),
-      on('guideLabels', 'RSI guide labels', 'The two guide levels, boxed beside the RSI and Stochastic RSI pane'),
+      off('indEdges', 'Last visible indicator labels', 'Each indicator’s value at the last bar on screen: its latest, or outlined once you scroll back'),
     ],
   },
   {
     name: 'Other labels',
     switches: [
       on('alertLabels', 'Alert price labels', 'The price of each alert on the chart; its line stays'),
-      on('tpoLabels', 'TPO level labels', 'The levels a TPO chart names on the scale'),
       on('crossPrice', 'Crosshair price label', 'The price under the pointer'),
       on('crossTime', 'Crosshair time label', 'The time under the pointer'),
       on('timeLabels', 'Time axis labels', 'The dates and times along the foot'),
@@ -62,7 +60,6 @@ export const LINES: readonly LabelSwitch[] = [
   on('lastLine', 'Price line', 'Dotted across the chart at the last price'),
   on('crossLines', 'Crosshair lines', 'The two lines that follow the pointer'),
   off('grid', 'Grid lines', 'Behind the bars; which way and what colour are in Settings, Themes'),
-  on('separatorOff', 'Pane separators', 'The line between the price pane and each pane under it', '1'),
 ];
 
 export const isShown = (s: LabelSwitch, theme: Record<string, string | undefined> = doc.theme): boolean => (theme[s.key] === s.other) !== s.comesOn;

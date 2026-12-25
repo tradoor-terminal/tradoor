@@ -76,7 +76,7 @@ export const TPO_SECTIONS: readonly TpoSection[] = [
   },
   {
     title: 'Point of Control',
-    fields: [bool('poc', 'Show POC'), bool('pocTag', 'TPOC tag', 'The POC named in a tag, apart from the volume POC'), number('pocWidth', 'Thickness', 1, 6), color('pocColor', 'Profile Color', 'The POC row’s blocks'), color('pocRayColor', 'Ray Color'), naked('nakedPoc')],
+    fields: [bool('poc', 'Show POC'), bool('pocTag', 'TPOC tag', 'The POC named in a tag, apart from the volume POC'), number('pocWidth', 'Thickness', 1, 6), color('pocColor', 'Profile Color', 'The POC row’s blocks'), color('pocRayColor', 'Ray Color'), naked('nakedPoc'), bool('pocScale', 'Naked POC on the price scale', 'The price of each POC not traded back to, the volume POC’s too, while its Naked Extension is on')],
   },
   {
     title: 'Value Area',

@@ -29,18 +29,16 @@ const TIME_AXIS_HEIGHT: f32 = 22.0;
 const NO_LAST: u32 = 1;
 const NO_COUNTDOWN: u32 = 1 << 1;
 const NO_EDGE: u32 = 1 << 2;
-const NO_GUIDES: u32 = 1 << 3;
-const NO_ALERTS: u32 = 1 << 4;
-const NO_TPO: u32 = 1 << 5;
-const NO_CROSS_PRICE: u32 = 1 << 6;
-const NO_CROSS_TIME: u32 = 1 << 7;
-const NO_TIMES: u32 = 1 << 8;
-const NO_CROSS_LINES: u32 = 1 << 9;
+const NO_ALERTS: u32 = 1 << 3;
+const NO_CROSS_PRICE: u32 = 1 << 4;
+const NO_CROSS_TIME: u32 = 1 << 5;
+const NO_TIMES: u32 = 1 << 6;
+const NO_CROSS_LINES: u32 = 1 << 7;
 /// Labels at their own price, one over another, rather than stacked clear of each other.
-const OVERLAPPING: u32 = 1 << 10;
-/// Every indicator's newest value on the axis, and, scrolled back, its last one on screen.
-const VALUES: u32 = 1 << 11;
-const EDGES: u32 = 1 << 12;
+const OVERLAPPING: u32 = 1 << 8;
+/// Every indicator's newest value on the axis, and its last one on screen.
+const VALUES: u32 = 1 << 9;
+const EDGES: u32 = 1 << 10;
 const MIN_AXIS_WIDTH: f32 = 56.0;
 const MIN_PANE_HEIGHT: f32 = 40.0;
 const SEPARATOR_GRAB: f32 = 4.0;
@@ -2446,6 +2444,13 @@ impl Chart {
         self.styles.of(id, key).number.map_or(labels & bit != 0 && !self.styles.of(id, "scale").off, |on| on > 0.5)
     }
 
+    /// Which of a value's two labels stand on the axis, by whether the reader wants its newest and its
+    /// last on screen: the newest filled, the other outlined. While the newest is on screen it is the
+    /// last on screen too, so either switch shows it, filled.
+    fn both_labels(&self, newest: bool, edge: bool, scrolled: bool) -> [bool; 2] {
+        [!self.apart && (newest || edge && !scrolled), edge && (scrolled || self.apart)]
+    }
+
     /// The last bar any of which is on the plot: the live one at the right edge,
     /// else the one the reader scrolled back to. Axis badges and the legend read it.
     fn last_shown(&self) -> usize {
@@ -3595,7 +3600,7 @@ impl Chart {
         }
         let p = self.precision();
         let shown = self.last_shown();
-        drawing_tags.extend(tpo_tags.iter().filter(|_| labels & NO_TPO == 0).map(|l| (l.price, l.color)));
+        drawing_tags.extend(tpo_tags.iter().map(|l| (l.price, l.color)));
         drawing_tags.extend(self.alerts.iter().filter(|_| labels & NO_ALERTS == 0).map(|a| (a.price, a.color.unwrap_or(t.alert))));
         for (level, color) in drawing_tags {
             tag(&mut badges, 0, price.scale.y(level) as f32, self.price_text(level, 0.0), (color.with_alpha(255), None), None, false);
@@ -3603,11 +3608,9 @@ impl Chart {
         if let Some((floor, h, most, up, down)) = volume_scale {
             // A low bar's tag stays whole above the time axis, and the old one clear of the live one.
             let mut live = f32::MAX;
+            let on = self.both_labels(self.labelled("volume", false, labels), self.labelled("volume", true, labels), shown + 1 < n);
             for (i, outline) in [(n - 1, false), (shown, true)] {
-                if if outline { shown + 1 >= n } else { self.apart } || !self.labelled("volume", outline, labels) {
-                    continue;
-                }
-                if let Some(b) = self.bar(i) {
+                if let Some(b) = self.bar(i).filter(|_| on[usize::from(outline)]) {
                     let color = if b.close >= b.open { up } else { down }.with_alpha(255);
                     let mut y = (floor - h * (b.volume / most).min(1.0) as f32).min(price.plot.bottom() - badge_h / 2.0);
                     if (y - live).abs() < badge_h {
@@ -3624,14 +3627,16 @@ impl Chart {
         for (index, study) in self.visible_studies() {
             let Some(pane_index) = self.panes.iter().position(|pn| pn.group == self.pane_group(study)) else { continue };
             let pane = self.panes[pane_index];
+            let (newest, last) = (self.labelled(&study.id, false, labels), self.labelled(&study.id, true, labels));
+            if !newest && !last {
+                continue;
+            }
             for (li, line) in study.lines.iter().enumerate().filter(|(_, l)| l.kind == LineType::Line && l.badge && !self.styles.of(&study.id, l.key).off) {
                 let mark = study.art.as_ref().and(MARK_NAMES.iter().position(|m| line.label.eq_ignore_ascii_case(m))).map(|m| m as u8);
+                let on = self.both_labels(newest, last, edge < line.values.len());
                 for outline in [false, true] {
-                    let end = if outline { edge } else { line.values.len() };
-                    if if outline { edge >= line.values.len() } else { self.apart } || !self.labelled(&study.id, outline, labels) {
-                        continue;
-                    }
-                    if let Some(v) = line.values[..end].iter().rev().flatten().next().copied() {
+                    let end = if outline { edge.min(line.values.len()) } else { line.values.len() };
+                    if let Some(v) = line.values[..end].iter().rev().flatten().next().copied().filter(|_| on[usize::from(outline)]) {
                         let color = self.badge_color(study, line, index, li, end);
                         let color = if outline { color.with_alpha(255).readable_on(t.background) } else { color };
                         tag(&mut badges, pane_index, pane.scale.y(v) as f32, self.format_value(study.group, v), (color, None), mark, outline);
@@ -3641,10 +3646,10 @@ impl Chart {
         }
         // The price's own after the rest: where one may lie over another, on top. Scrolled back,
         // the last bar on screen's close too, outlined in its candle's colour.
-        if let Some(b) = self.bar(shown).filter(|_| labels & NO_EDGE == 0 && shown + 1 < n) {
+        let [last_label, edge_label] = self.both_labels(labels & NO_LAST == 0, labels & NO_EDGE == 0, shown + 1 < n);
+        if let Some(b) = self.bar(shown).filter(|_| edge_label) {
             tag(&mut badges, 0, price.scale.y(b.close) as f32, self.price_text(b.close, 0.0), (candle_color(&b), None), None, true);
         }
-        let last_label = !self.apart && labels & NO_LAST == 0;
         if last_label {
             tag(&mut badges, 0, last_y, self.price_text(last.close, 0.0), (last_color, None), None, false);
         }
@@ -3669,7 +3674,8 @@ impl Chart {
             tag(&mut badges, pi, cy, self.format_value(pane.group, value), (t.label_background, Some(t.countdown_text.readable_on(t.label_background))), None, false);
         }
         // The guides' own levels, boxed where no value stands: the reader's, not always 20 and 80.
-        for (i, pane) in self.panes.iter().enumerate().filter(|(_, p)| !p.over && matches!(p.group, Group::Pct | Group::Stoch) && !guides.off && labels & NO_GUIDES == 0) {
+        let boxed = !guides.off && !self.styles.of("pct", "guideTags").off;
+        for (i, pane) in self.panes.iter().enumerate().filter(|(_, p)| boxed && !p.over && matches!(p.group, Group::Pct | Group::Stoch)) {
             for level in guide_levels {
                 let y = pane.scale.y(level) as f32;
                 if !badges.iter().any(|b| b.pane == i && (b.y - y).abs() < badge_h) {
@@ -6891,7 +6897,39 @@ mod tests {
         assert_eq!(shown("rsi:14/values=1"), [true, false], "one alone");
         assert_eq!(shown(&format!("chart/labels={VALUES};volume/values=0")), [true, false], "every one but this");
         assert_eq!(shown(&format!("chart/labels={VALUES};rsi:14/scale=,,1")), [false, true], "kept off the axis before there was a switch for all: still off");
-        assert_eq!(shown(&format!("chart/labels={EDGES}")), [false, false], "the last on screen is the newest here, and that has its own switch");
+        assert_eq!(shown(&format!("chart/labels={EDGES}")), [true, true], "the newest is on screen, so it is the last on screen too");
+        assert_eq!(shown("volume/edge=1"), [false, true], "one alone");
+    }
+
+    /// The labels on the price axis that say `text`: whether each is outlined.
+    fn outlined(c: &mut Chart, text: &str) -> Vec<bool> {
+        let (right, bg, font) = (c.panes[0].plot.right(), c.theme.background, c.theme.font_px);
+        let f = c.render(1_800_000_000_000);
+        let ringed = |y: f32| (0..f.vertex_count()).any(|v| f.positions[v * 2] > right + 1.0 && (f.positions[v * 2 + 1] - y).abs() < font && f.colors[v * 4..v * 4 + 4] == [bg.r, bg.g, bg.b, bg.a]);
+        f.texts.iter().filter(|t| t.x > right && t.text == text).map(|t| ringed(t.y)).collect()
+    }
+
+    #[test]
+    fn the_last_visible_label_is_the_newest_filled_and_scrolled_back_the_one_on_screen_outlined() {
+        let mut c = chart();
+        let said = |c: &Chart, i: usize| (c.price_text(c.bar(i).unwrap().close, 0.0), format_volume(c.bar(i).unwrap().volume));
+        let n = c.total_bars();
+        let newest = said(&c, n - 1);
+        // The last visible labels alone, the price's and every indicator's.
+        c.set_styles(&format!("chart/labels={}", NO_LAST | EDGES));
+        assert_eq!((outlined(&mut c, &newest.0), outlined(&mut c, &newest.1)), (vec![false], vec![false]), "the newest on screen: its value, filled");
+        c.set_edge_time(c.bar(n - 60).unwrap().time);
+        c.render(1_800_000_000_000);
+        let edge = said(&c, c.last_shown());
+        assert!(c.last_shown() + 1 < n && edge.0 != newest.0);
+        assert_eq!((outlined(&mut c, &edge.0), outlined(&mut c, &edge.1)), (vec![true], vec![true]), "scrolled back: the last on screen, outlined");
+        assert!(outlined(&mut c, &newest.0).is_empty() && outlined(&mut c, &newest.1).is_empty(), "and the newest is not said");
+        c.set_styles(&format!("chart/labels={}", VALUES | EDGES));
+        assert_eq!((outlined(&mut c, &newest.0), outlined(&mut c, &edge.0)), (vec![false], vec![true]), "both asked for: both");
+        c.set_styles(&format!("chart/labels={NO_EDGE}"));
+        assert_eq!((outlined(&mut c, &newest.0), outlined(&mut c, &edge.0)), (vec![false], vec![]), "the newest alone, wherever the chart is scrolled");
+        c.set_styles(&format!("chart/labels={}", NO_LAST | NO_EDGE));
+        assert!(outlined(&mut c, &newest.0).is_empty() && outlined(&mut c, &edge.0).is_empty());
     }
 
     #[test]
@@ -6908,7 +6946,8 @@ mod tests {
             (f.texts.iter().any(|t| t.x > right && t.text == price), f.texts.iter().filter(|t| t.x > right && t.text.matches(':').count() > 0).count(), time(true), time(false) > 0, f.texts.iter().any(|t| t.x > right && (t.y - 200.0).abs() < 0.5))
         };
         assert_eq!(seen(0), (true, 1, 1, true, true), "the last price, the countdown, the crosshair's time, the times, the crosshair's price");
-        assert_eq!(seen(NO_LAST), (false, 1, 1, true, true));
+        assert_eq!(seen(NO_LAST), (true, 1, 1, true, true), "still the last visible price");
+        assert_eq!(seen(NO_LAST | NO_EDGE), (false, 1, 1, true, true));
         assert_eq!(seen(NO_COUNTDOWN), (true, 0, 1, true, true));
         assert_eq!(seen(NO_CROSS_TIME), (true, 1, 0, true, true));
         assert_eq!(seen(NO_TIMES), (true, 1, 1, false, true));
@@ -6946,7 +6985,7 @@ mod tests {
         assert_eq!(boxed(""), [true, false, false, true]);
         assert_eq!(boxed("pct/lower=30;pct/upper=70"), [false, true, true, false], "where the reader put them");
         assert_eq!(boxed("pct/guides=,,1"), [false; 4], "none without the lines");
-        assert_eq!(boxed(&format!("chart/labels={NO_GUIDES}")), [false; 4]);
+        assert_eq!(boxed("pct/guideTags=,,1"), [false; 4], "the lines alone");
     }
 
     #[test]
@@ -7295,7 +7334,10 @@ mod tests {
         assert!(c.take_events().is_empty());
 
         c.set_apart(true);
-        assert!(!badge(&mut c), "its last bar is not the market's");
+        assert_eq!(outlined(&mut c, &last), [true], "its last bar is not the market's: the last on screen, never filled as the price now");
+        c.set_styles(&format!("chart/labels={NO_EDGE}"));
+        assert!(!badge(&mut c));
+        c.set_styles("");
         c.double_click(100.0, y);
         assert_eq!(c.take_events(), vec![Event::Newest]);
         c.set_apart(false);

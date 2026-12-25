@@ -713,7 +713,8 @@ What a chart writes on its scales and draws around its bars can each be hidden:
 the switches (`web/src/lib/chart-labels.ts`) are kept with the theme and reach
 the engine as one number, `chart/labels`, a bit each. An indicator's values are
 off until asked for, all at once there or one alone by its own `values` and
-`edge` styles.
+`edge` styles. What belongs to one indicator or chart type, a pane's guide labels
+or TPO's naked POC on the scale, is in its own settings.
 
 Some networks block the exchanges' names — Indonesian ISPs and carriers answer
 Binance and Bybit with a block page — and a browser there reaches neither their

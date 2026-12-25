@@ -277,6 +277,8 @@ pub struct Settings {
     pub poc_color: Option<Color>,
     pub poc_ray_color: Option<Color>,
     pub naked_poc: bool,
+    /// Each naked POC's price on the axis, the volume's too.
+    pub poc_scale: bool,
     // Value area
     pub va_pct: f64,
     pub va_color: Option<Color>,
@@ -389,6 +391,7 @@ impl Default for Settings {
             poc_color: None,
             poc_ray_color: None,
             naked_poc: false,
+            poc_scale: true,
             va_pct: 70.0,
             va_color: None,
             va_rays: true,
@@ -497,6 +500,7 @@ impl Settings {
             "pocColor" => apply!(self.poc_color, color().map(Some)),
             "pocRayColor" => apply!(self.poc_ray_color, color().map(Some)),
             "nakedPoc" => apply!(self.naked_poc, flag()),
+            "pocScale" => apply!(self.poc_scale, flag()),
             "vaPct" => apply!(self.va_pct, number(1.0, 100.0)),
             "vaColor" => apply!(self.va_color, color().map(Some)),
             "vaRays" => apply!(self.va_rays, flag()),
@@ -1371,7 +1375,7 @@ pub fn paint(f: &mut Frame, v: &View, p: &Profiles, s: &Settings) -> Vec<Tag> {
                     f.text(right - 2.0, y, "TPOC", c.poc_ray.contrast_text(), Align::Right, Baseline::Middle, label_size, Some(c.poc_ray), Some(v.plot));
                 }
             }
-            if s.naked_poc && profile.naked.poc.is_none() {
+            if s.poc_scale && s.naked_poc && profile.naked.poc.is_none() {
                 tags.push(Tag { price: session.poc, color: c.poc_ray });
             }
         }
@@ -1481,7 +1485,7 @@ pub fn paint(f: &mut Frame, v: &View, p: &Profiles, s: &Settings) -> Vec<Tag> {
                 }
             }
         }
-        if s.vp && s.vp_naked_poc && s.vp_poc && profile.naked.vp_poc.is_none() {
+        if s.poc_scale && s.vp && s.vp_naked_poc && s.vp_poc && profile.naked.vp_poc.is_none() {
             tags.push(Tag { price: profile.vp_poc, color: c.vp_poc });
         }
     }
@@ -1719,19 +1723,21 @@ mod tests {
         let theme = Theme::default();
         let y = |price: f64| (500.0 - price) as f32 * 2.0;
         let w = 600.0;
-        let drawn = |first: usize| {
+        let drawn_with = |first: usize, s: &Settings| {
             let edge = |b: f64| (b - p.list[first].first as f64) as f32 * 2.0 + 1.0;
             let v = View { plot: Rect { x: 0.0, y: 0.0, w, h: 1000.0 }, column: 1.0, char_width: 6.0, theme: &theme, edge_x: &edge, y: &y, bars: &bars, hovered: None, decimals: 1 };
             let mut f = Frame::default();
             f.begin(w, 1000.0, 1.0, theme.background);
-            let tags = paint(&mut f, &v, &p, &s);
+            let tags = paint(&mut f, &v, &p, s);
             (f.positions, tags.iter().map(|t| t.price).collect::<Vec<_>>())
         };
+        let drawn = |first: usize| drawn_with(first, &s);
         let untouched: Vec<f64> = p.list.iter().filter(|q| q.naked.poc.is_none()).map(|q| q.session.poc).collect();
         assert!(untouched.contains(&p.list[0].session.poc) && !untouched.contains(&p.list[1].session.poc), "the first day's stands, the second's was traded through: {untouched:?}");
         // Scrolled to the last day: every price still naked is tagged as with all on screen.
         let (positions, tags) = drawn(4);
         assert_eq!(tags, untouched);
+        assert!(drawn_with(4, &Settings { poc_scale: false, ..s.clone() }).1.is_empty(), "none on the scale, where the reader wants none");
         // A row's blocks are two pixels high here and three wide at most: none of them left of the chart, where the days before are.
         let blocks: Vec<f32> = positions.chunks(12).filter(|q| q.len() == 12 && q[2] - q[0] <= 3.0 && q[5] - q[1] == 2.0).map(|q| q[2]).collect();
         assert!(blocks.len() > 5 && blocks.iter().all(|right| *right > 0.0), "blocks drawn off the chart: {blocks:?}");

@@ -37,6 +37,7 @@ export const TPO_DEFAULTS: Readonly<Record<string, string>> = {
   pocColor: THEMED,
   pocRayColor: THEMED,
   nakedPoc: flag(false),
+  pocScale: flag(true),
   // Value area
   vaPct: '70',
   vaColor: THEMED,
