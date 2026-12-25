@@ -8,6 +8,7 @@
 import { actions, API, assetsOf, isMarketCloid, isPerp, newCloid, Nonces, orderWire, refusal, roundPrice, roundSize, signAction, type Asset, type ExchangeReply, type OrderWire, type Signed } from '../hyperliquid';
 import { isExit, LEFT, type AccountRef, type Fill, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position, type FundingPay } from '../protocol';
 import type { Signer } from '../signer';
+import { alive } from './alive';
 import { emptyState, Follows, guard, isPartial, num, partialSize, throttle, tpslOf, triggerLimit, type Candle, type Child, type Conn, type Env, type Hub } from './common';
 
 export class HlHub implements Hub {
@@ -17,7 +18,6 @@ export class HlHub implements Hub {
   link: Link = 'closed';
   private ws: WebSocket | null = null;
   private retry = 0;
-  private ping = 0;
   /** When the last ping went, to time its answer. */
   private pingAt = 0;
   private postId = 0;
@@ -59,7 +59,6 @@ export class HlHub implements Hub {
 
   close() {
     this.closed = true;
-    clearInterval(this.ping);
     this.ws?.close();
     this.ws = null;
   }
@@ -89,16 +88,17 @@ export class HlHub implements Hub {
       for (const c of this.ladders) this.send('subscribe', { type: 'l2Book', coin: c });
       for (const c of this.conns.values()) c.subscribe();
       this.resubscribeTickets();
-      clearInterval(this.ping);
       // The exchange closes a socket quiet for a minute; a ping every few seconds also times the line to it.
       const ping = () => this.open() && ((this.pingAt = performance.now()), sock.send('{"method":"ping"}'));
       ping();
-      this.ping = setInterval(ping, 5_000) as unknown as number;
+      alive(sock, 5_000, ping, (raw) => raw.includes('"pong"'));
     };
     sock.onmessage = (e) => this.ws === sock && this.onMessage(JSON.parse(e.data as string));
     sock.onclose = () => {
       if (this.ws !== sock) return;
       this.ws = null;
+      // Old prices are none: an order asks Hyperliquid for the price now instead.
+      for (const c of Object.keys(this.books)) delete this.books[c];
       this.setLink('closed');
       for (const [, p] of this.posts) (clearTimeout(p.timer), p.reject(new Error('The connection closed: check the order before sending it again')));
       this.posts.clear();

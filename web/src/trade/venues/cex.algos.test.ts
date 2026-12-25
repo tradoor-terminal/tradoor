@@ -59,6 +59,7 @@ async function run(name: Any, seed: number, nature: Nature): Promise<string[]> {
         await clock.advance(rough ? 250 + random() * 700 : 500);
         if (random() < 0.6) price(r1(x.mark * (1 + (random() - 0.5) * 0.0012)));
         if (rough && random() < 0.02) (net.downUntil = clock.now + (random() < 0.5 ? random() * 15_000 : 0)), net.drop(pick(['user', 'orders', null, name === 'okx' ? 'algos' : 'spot']));
+        if (rough && random() < 0.01) net.sleep();
         if (quits && clock.now > quits && /running|paused/.test(state().status)) await t.until(runner.stop(id));
       }
       const end = state();

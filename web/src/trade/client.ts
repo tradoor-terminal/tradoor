@@ -7,6 +7,8 @@
  * it until something is asked of it (`openAccounts`).
  */
 import { createSignal } from 'solid-js';
+// It tells the worker, too, when the page is back in view: its lines are tested then (venues/alive.ts).
+import '../engine/reach';
 import { parseMarket } from '../lib/markets';
 import { authHeaders, session } from '../lib/owner';
 import { readJson, writePref } from '../lib/prefs';

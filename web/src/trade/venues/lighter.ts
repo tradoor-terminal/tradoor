@@ -13,6 +13,7 @@
 import { loadLighterSigner } from '../lighter-signer';
 import { fromHex, toHex } from '../signer';
 import { isSpot, LEFT, type AccountRef, type Fill, type FundingPay, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position } from '../protocol';
+import { alive } from './alive';
 import { emptyState, Follows, guard, isPartial, num, partialSize, throttle, tpslOf, triggerLimit, type Candle, type Child, type Conn, type Env, type Hub } from './common';
 import { LIGHTER_TAG } from '../counted';
 
@@ -47,7 +48,6 @@ export class LighterHub implements Hub {
   link: Link = 'closed';
   private ws: WebSocket | null = null;
   private retry = 0;
-  private ping = 0;
   /** When the last ping went, to time its answer. */
   private pingAt = 0;
   private conns = new Map<string, LighterConn>();
@@ -129,7 +129,6 @@ export class LighterHub implements Hub {
 
   close() {
     this.closed = true;
-    clearInterval(this.ping);
     this.ws?.close();
     this.ws = null;
   }
@@ -158,16 +157,17 @@ export class LighterHub implements Hub {
       for (const c of this.followed) this.send({ type: 'subscribe', channel: `ticker/${this.byCoin.get(c)!.id}` });
       for (const c of this.ladders) this.send({ type: 'subscribe', channel: `order_book/${this.byCoin.get(c)!.id}` });
       for (const c of this.conns.values()) c.subscribe();
-      clearInterval(this.ping);
       // A frame at least every two minutes keeps the socket; a ping every few seconds also times the line to it.
       const ping = () => this.open() && ((this.pingAt = performance.now()), this.send({ type: 'ping' }));
       ping();
-      this.ping = setInterval(ping, 5_000) as unknown as number;
+      alive(sock, 5_000, ping, (raw) => raw.includes('"pong"'));
     };
     sock.onmessage = (e) => this.ws === sock && this.onMessage(JSON.parse(e.data as string));
     sock.onclose = () => {
       if (this.ws !== sock) return;
       this.ws = null;
+      // Old prices are none: an order asks Lighter for the price now instead.
+      for (const c of Object.keys(this.books)) delete this.books[c];
       this.setLink('closed');
       setTimeout(() => this.connect(), [1000, 2000, 5000, 10_000][Math.min(this.retry++, 3)]);
     };

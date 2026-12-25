@@ -25,6 +25,7 @@
 import { PARTNER } from '../partner';
 import { baseOf, isSpot, isUsdc, kindOf, LEFT, spotPair, usdcPerp, type AccountRef, type Fill, type FundingPay, type Guards, type Holding, type Link, type MarketInfo, type MarketKind, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position } from '../protocol';
 import { midOf, reprice } from '../reprice';
+import { alive } from './alive';
 import { carry, hmac256b64, queryOf } from './rest';
 import { emptyState, ENDED, Follows, guard, isPartial, marketBound, NO_SUCH, notNow, num, ownFault, partialSize, SPOT_REDUCE, SPOT_UNREAD, spotRefusal, USDC_UNREAD, throttle, TF_MS, type Candle, type Child, type ChildNow, type Conn, type Env, type Hub, type Look } from './common';
 import { Kids, noneOr, OrderLists, Turns, type Asked } from './lists';
@@ -166,6 +167,7 @@ function login(network: Network, auth: () => Record<string, string>, c: Creds): 
   });
 }
 
+const isPong = (raw: string) => raw === 'pong';
 const parse = (d: unknown): any => {
   if (typeof d !== 'string' || d === 'pong') return null;
   try {
@@ -269,7 +271,6 @@ export class BitgetHub implements Hub {
   link: Link = 'closed';
   private ws: WebSocket | null = null;
   private retry = 0;
-  private ping = 0;
   private pingAt = 0;
   private conns = new Map<string, BitgetConn>();
   private followed = new Set<string>();
@@ -382,7 +383,6 @@ export class BitgetHub implements Hub {
 
   close() {
     this.closed = true;
-    clearInterval(this.ping);
     this.ws?.close();
     this.ws = null;
     for (const c of this.conns.values()) c.unsubscribe();
@@ -423,11 +423,10 @@ export class BitgetHub implements Hub {
     this.retry = 0;
     this.setLink('open');
     this.ask('subscribe', [...this.topics(this.followed, 'ticker'), ...this.topics(this.ladders, 'books50')]);
-    clearInterval(this.ping);
     // A ping every five seconds keeps the socket (Bitget drops it after two minutes without) and times the line.
     const ping = () => this.open() && ((this.pingAt = performance.now()), sock.send('ping'));
     ping();
-    this.ping = setInterval(ping, 5_000) as unknown as number;
+    alive(sock, 5_000, ping, isPong);
     sock.onmessage = (e) => {
       if (this.ws !== sock) return;
       if (e.data === 'pong') {
@@ -440,6 +439,8 @@ export class BitgetHub implements Hub {
     sock.onclose = () => {
       if (this.ws !== sock) return;
       this.ws = null;
+      // Old prices are none: an order asks Bitget for the price now instead.
+      for (const c of Object.keys(this.books)) delete this.books[c];
       this.setLink('closed');
       setTimeout(() => void this.connect(), [1000, 2000, 5000, 10_000][Math.min(this.retry++, 3)]);
     };
@@ -540,7 +541,6 @@ export class BitgetConn implements Conn {
   private stopped = true;
   private retry = 0;
   private timer = 0;
-  private ping = 0;
   /** The equity less the positions' PnL when last read: with each position re-priced, equity moves with it. */
   private equityBase: number | null = null;
   /** Read the balance again soon: after an order, fill or position change, its margin and what is free have moved. */
@@ -646,7 +646,6 @@ export class BitgetConn implements Conn {
     clearTimeout(this.timer);
     clearTimeout(this.again);
     this.again = 0;
-    clearInterval(this.ping);
     this.ws?.close();
     this.ws = null;
   }
@@ -704,14 +703,12 @@ export class BitgetConn implements Conn {
     // leverage each market is set to. Asked for after it, so nothing falls between the two.
     sock.send(JSON.stringify({ op: 'subscribe', args: ['account', 'position', 'order', 'fill'].map((topic) => ({ instType: 'UTA', topic })).concat([{ instType: 'UTA', topic: 'strategy-order', symbol: 'default' } as never]) }));
     void this.snapshot(false, true);
-    clearInterval(this.ping);
     // With each ping the balance read again too: Bitget's account push does not come for every move.
-    this.ping = setInterval(() => sock.readyState === WebSocket.OPEN && (sock.send('ping'), this.balanceSoon(), this.usdc && this.usdcSoon()), 25_000) as unknown as number;
+    alive(sock, 25_000, () => (sock.send('ping'), this.balanceSoon(), this.usdc && this.usdcSoon()), isPong);
     sock.onmessage = (e) => this.ws === sock && this.onMessage(parse(e.data));
     sock.onclose = () => {
       if (this.ws !== sock) return;
       this.ws = null;
-      clearInterval(this.ping);
       this.renew();
       for (const w of this.waiting.values()) w({ event: 'error', code: 'closed', msg: 'The line to Bitget closed: check the order before sending it again' });
       this.waiting.clear();

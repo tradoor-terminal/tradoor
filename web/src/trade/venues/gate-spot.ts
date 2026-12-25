@@ -13,6 +13,7 @@
  * sides take coins.
  */
 import { PARTNER } from '../partner';
+import { alive } from './alive';
 import { baseOf, spotPair, type Books, type Fill, type Holding, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder } from '../protocol';
 import { ENDED, guard, marketBound, notNow, num, SPOT_REDUCE, spotRefusal, throttle, TF_MS, type Candle, type Child, type ChildNow, type Look } from './common';
 import { Kids, noneOr, OrderLists, Turns, type Asked } from './lists';
@@ -64,7 +65,6 @@ export class GateSpotHub {
   private ws: WebSocket | null = null;
   private retry = 0;
   private timer = 0;
-  private ping = 0;
   private closed = false;
   private followed = new Set<string>();
   private ladders = new Set<string>();
@@ -103,7 +103,6 @@ export class GateSpotHub {
 
   private drop() {
     clearTimeout(this.timer);
-    clearInterval(this.ping);
     const ws = this.ws;
     this.ws = null;
     ws?.close();
@@ -140,14 +139,12 @@ export class GateSpotHub {
       this.retry = 0;
       this.send('spot.book_ticker', 'subscribe', this.pairs(this.followed));
       for (const c of this.ladders) this.ladder(c, 'subscribe');
-      clearInterval(this.ping);
-      this.ping = setInterval(() => sock.readyState === WebSocket.OPEN && sock.send(JSON.stringify({ time: now(), channel: 'spot.ping' })), 15_000) as unknown as number;
+      alive(sock, 15_000, () => sock.send(JSON.stringify({ time: now(), channel: 'spot.ping' })), (raw) => raw.includes('"spot.pong"'));
     };
     sock.onmessage = (e) => this.ws === sock && this.onMessage(parse(e.data));
     sock.onclose = () => {
       if (this.ws !== sock) return;
       this.ws = null;
-      clearInterval(this.ping);
       // Old prices are none: an order asks Gate for the price now instead.
       for (const c of this.followed) delete this.books[c];
       this.timer = setTimeout(() => this.connect(), [1000, 2000, 5000, 10_000][Math.min(this.retry++, 3)]) as unknown as number;
@@ -228,7 +225,6 @@ export class GateSpot {
   private stopped = true;
   private retry = 0;
   private timer = 0;
-  private ping = 0;
   private seq = 0;
   private up = false;
   private waiting = new Map<string, (m: any) => void>();
@@ -261,7 +257,6 @@ export class GateSpot {
     clearTimeout(this.timer);
     clearTimeout(this.again);
     this.again = 0;
-    clearInterval(this.ping);
     const ws = this.ws;
     this.ws = null;
     ws?.close();
@@ -296,14 +291,12 @@ export class GateSpot {
       this.up = true;
       // What moved between the first reading and the channels is read once more.
       void this.listen(sock, c).then(() => this.snapshot());
-      clearInterval(this.ping);
-      this.ping = setInterval(() => sock.readyState === WebSocket.OPEN && sock.send(JSON.stringify({ time: now(), channel: 'spot.ping' })), 15_000) as unknown as number;
+      alive(sock, 15_000, () => sock.send(JSON.stringify({ time: now(), channel: 'spot.ping' })), (raw) => raw.includes('"spot.pong"'));
     };
     sock.onclose = () => {
       if (this.ws !== sock) return;
       this.ws = null;
       this.up = false;
-      clearInterval(this.ping);
       for (const w of this.waiting.values()) w({ header: { status: 'closed' }, data: { errs: { message: 'The line to Gate closed: check the order before sending it again' } } });
       this.waiting.clear();
       this.timer = setTimeout(() => void this.connect(), [1000, 5000, 15_000, 30_000][Math.min(this.retry++, 3)]) as unknown as number;

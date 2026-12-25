@@ -10,6 +10,7 @@
  * resting orders, stops and TP / SL, filled as the price moves, whole or in
  * part. How each exchange words that is in `cex.dialects.ts`.
  */
+import { wake } from '../../engine/reach.ts';
 /** A seeded random: the same run every time, and its seed said when one fails. */
 export function rng(seed: number): () => number {
   let s = seed >>> 0;
@@ -541,11 +542,22 @@ export class Sock {
   hears = false;
   /** Messages come in the order they were sent: the last one's time. */
   last = 0;
+  /** Its other end is gone, and nothing here says so: what a phone's lines are after a sleep. */
+  dead = false;
+  private listeners: Record<string, ((e: any) => void)[]> = {};
   constructor(readonly url: string) {
     Sock.net.opening(this);
   }
+  addEventListener(type: string, fn: (e: any) => void) {
+    (this.listeners[type] ??= []).push(fn);
+  }
+  said(type: 'message' | 'close', e: any = {}) {
+    if (type === 'message') this.onmessage?.(e);
+    else this.onclose?.();
+    for (const fn of this.listeners[type] ?? []) fn(e);
+  }
   send(text: string) {
-    Sock.net.sent(this, text);
+    if (!this.dead) Sock.net.sent(this, text);
   }
   close() {
     this.readyState = 3;
@@ -597,7 +609,7 @@ export class Net {
     s.line = this.dialect.line(s.url);
     this.clock.set(() => {
       if (s.readyState !== 0) return;
-      if (this.clock.now < this.downUntil) return (s.readyState = 3), s.onclose?.();
+      if (this.clock.now < this.downUntil) return (s.readyState = 3), s.said('close');
       s.readyState = 1;
       // One with its key in the address hears from the start.
       s.hears = s.line === this.dialect.keyed;
@@ -625,7 +637,7 @@ export class Net {
   private close(s: Sock) {
     s.readyState = 3;
     this.socks.delete(s);
-    s.onclose?.();
+    s.said('close');
   }
 
   /** Nothing is asked of the coin's other perpetual. */
@@ -638,7 +650,7 @@ export class Net {
     const text = this.dialect.named(s.line, wire(m));
     const at = Math.max(this.out.get(s) ?? 0, this.clock.now + this.delay());
     this.out.set(s, at);
-    this.clock.set(() => s.readyState === 1 && s.onmessage?.({ data: text }), at - this.clock.now);
+    this.clock.set(() => s.readyState === 1 && !s.dead && s.said('message', { data: text }), at - this.clock.now);
   }
   /** News of the account, on every line of a kind that listens. */
   news(line: string, m: unknown) {
@@ -651,6 +663,13 @@ export class Net {
       if (line === null ? s.line === '' : s.line !== line) continue;
       this.close(s);
     }
+  }
+
+  /** The phone was locked and is open again: every line is dead, and only asking finds that out. */
+  sleep() {
+    for (const s of this.socks) s.dead = true;
+    this.socks.clear();
+    wake();
   }
 
   fetch = (input: unknown, init: { method?: string; body?: string; signal?: AbortSignal } = {}): Promise<unknown> => {

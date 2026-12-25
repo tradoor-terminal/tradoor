@@ -24,6 +24,7 @@
 import { PARTNER } from '../partner';
 import { baseOf, isSpot, LEFT, type AccountRef, type Fill, type FundingPay, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position } from '../protocol';
 import { midOf, reprice } from '../reprice';
+import { alive } from './alive';
 import { emptyState, ENDED, Follows, guard, isPartial, NO_SUCH, notNow, num, partialSize, SPOT_UNREAD, throttle, TF_MS, tpslOf, type Candle, type Child, type ChildNow, type Conn, type Env, type Hub, type Look } from './common';
 import { became, GateSpot, GateSpotHub, spotWords } from './gate-spot';
 import { Kids, OrderLists, Turns, type Asked } from './lists';
@@ -65,6 +66,7 @@ const parse = (d: unknown): any => {
 };
 
 const now = () => Math.floor(Date.now() / 1000);
+const isPong = (raw: string) => raw.includes('"futures.pong"');
 
 /** Gate's refusals in words, where its own labels are terse. */
 const WORDS: Record<string, string> = {
@@ -139,7 +141,6 @@ export class GateHub implements Hub {
   link: Link = 'closed';
   private ws: WebSocket | null = null;
   private retry = 0;
-  private ping = 0;
   private pingAt = 0;
   private conns = new Map<string, GateConn>();
   private followed = new Set<string>();
@@ -232,7 +233,6 @@ export class GateHub implements Hub {
   close() {
     this.closed = true;
     this.spot.close();
-    clearInterval(this.ping);
     this.ws?.close();
     this.ws = null;
     for (const c of this.conns.values()) c.unsubscribe();
@@ -271,15 +271,16 @@ export class GateHub implements Hub {
       this.setLink('open');
       this.tickers(this.followed, 'subscribe');
       for (const c of this.ladders) this.book(c, 'subscribe');
-      clearInterval(this.ping);
       const ping = () => this.open() && ((this.pingAt = performance.now()), sock.send(JSON.stringify({ time: now(), channel: 'futures.ping' })));
       ping();
-      this.ping = setInterval(ping, 5_000) as unknown as number;
+      alive(sock, 5_000, ping, isPong);
     };
     sock.onmessage = (e) => this.ws === sock && this.onMessage(parse(e.data));
     sock.onclose = () => {
       if (this.ws !== sock) return;
       this.ws = null;
+      // Old prices are none: an order asks Gate for the price now instead. Spot's have a line of their own.
+      for (const c of Object.keys(this.books)) if (!isSpot(c)) delete this.books[c];
       this.setLink('closed');
       setTimeout(() => this.connect(), [1000, 2000, 5000, 10_000][Math.min(this.retry++, 3)]);
     };
@@ -395,7 +396,6 @@ export class GateConn implements Conn {
   private stopped = true;
   private retry = 0;
   private timer = 0;
-  private ping = 0;
   private poller = 0;
   private waiting = new Map<string, (m: any) => void>();
   private seq = 0;
@@ -522,7 +522,6 @@ export class GateConn implements Conn {
     clearTimeout(this.timer);
     clearTimeout(this.again);
     this.again = 0;
-    clearInterval(this.ping);
     clearInterval(this.poller);
     this.poller = 0;
     this.ws?.close();
@@ -551,7 +550,6 @@ export class GateConn implements Conn {
     sock.onclose = () => {
       if (this.ws !== sock) return;
       this.ws = null;
-      clearInterval(this.ping);
       this.renew();
       for (const w of this.waiting.values()) w({ header: { status: 'closed' }, data: { errs: { message: 'The line to Gate closed: check the order before sending it again' } } });
       this.waiting.clear();
@@ -562,14 +560,14 @@ export class GateConn implements Conn {
     this.uid ||= got.uid;
     if (this.uid) this.state.uid = this.uid;
     await this.listen(sock);
-    clearInterval(this.ping);
     let n = 0;
-    this.ping = setInterval(() => {
-      if (sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ time: now(), channel: 'futures.ping' }));
+    const ping = () => {
+      sock.send(JSON.stringify({ time: now(), channel: 'futures.ping' }));
       // The figures Gate pushes no change for (a price moving the P&L): read every 15 s, or every minute with nothing
       // held or open, as everybody's reads go through tradoor's server.
       if (this.state.positions.length || this.state.orders.length || ++n % 4 === 0) this.refresh();
-    }, 15_000) as unknown as number;
+    };
+    alive(sock, 15_000, ping, isPong);
     this.readyNow();
     void this.snapshot();
   }

@@ -183,6 +183,7 @@ async function run(name: Name, seed: number, nature: Nature, steps: number): Pro
           net.downUntil = clock.now + ms;
           net.drop(line);
         }
+        if (rough && random() < 0.06) (what += ' [the phone sleeps and wakes]'), net.sleep();
         const a = act();
         if (!a) continue;
         acts.push(a);

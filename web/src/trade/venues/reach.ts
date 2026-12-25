@@ -14,7 +14,9 @@
  * Beside it, what keeps a socket: `Feed`, a public one that follows topics,
  * and `Line`, an account's, whose requests find their answers.
  */
+import { onWake } from '../../engine/reach';
 import type { Link } from '../protocol';
+import { WAKE_MS } from './alive';
 import type { Env } from './common';
 import { carry, exactly, type Carried } from './rest';
 
@@ -206,6 +208,9 @@ abstract class Wire<O extends WireOptions> {
   private pinger = 0;
   private pingAt = 0;
   private heard = 0;
+  /** Waiting for the answer to the ping sent as the page woke. */
+  private proof = 0;
+  private unwake = () => {};
   /** Counts the openings, so one stopped or replaced while it opened is let go. */
   private turn = 0;
   /** The waits before another try, ms. */
@@ -220,11 +225,13 @@ abstract class Wire<O extends WireOptions> {
   start(): void {
     if (this.on) return;
     this.on = true;
+    this.unwake = onWake(() => this.wake());
     void this.connect();
   }
 
   stop(): void {
     this.on = false;
+    this.unwake();
     this.turn++;
     clearTimeout(this.timer);
     this.letGo();
@@ -239,12 +246,23 @@ abstract class Wire<O extends WireOptions> {
     void this.connect();
   }
 
+  /** The page is back in view or on another network: a try that waits its turn goes now, and an open socket answers a ping, or is replaced. */
+  private wake(): void {
+    if (!this.ws) return void (this.timer && this.connect());
+    if (this.proof) return;
+    this.pingAt = performance.now();
+    this.send(this.o.ping.text);
+    this.proof = setTimeout(() => this.restart(), WAKE_MS) as unknown as number;
+  }
+
   protected send(m: unknown): void {
     if (this.live) this.ws!.send(typeof m === 'string' ? m : JSON.stringify(m));
   }
 
   private async connect() {
     const turn = ++this.turn;
+    clearTimeout(this.timer);
+    this.timer = 0;
     this.o.link?.('connecting');
     let ws: WebSocket;
     try {
@@ -291,6 +309,8 @@ abstract class Wire<O extends WireOptions> {
     else if (this.o.ping.pong(String(raw), m)) {
       if (this.pingAt) this.o.rtt?.(Math.round(performance.now() - this.pingAt));
       this.pingAt = 0;
+      clearTimeout(this.proof);
+      this.proof = 0;
     } else if (m) this.told(m);
   }
 
@@ -306,6 +326,8 @@ abstract class Wire<O extends WireOptions> {
 
   private letGo() {
     clearInterval(this.pinger);
+    clearTimeout(this.proof);
+    this.proof = 0;
     const ws = this.ws;
     this.ws = null;
     if (!ws) return;
