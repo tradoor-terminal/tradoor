@@ -128,9 +128,11 @@ export function StudySettings(props: { panel: ChartPanelState; target: string; m
     props.onClose();
   };
 
-  const numbers = (): readonly NumberInput[] => layer?.inputs ?? studyNumbers(kind);
+  /** Its pane; as it was while the engine works out one just swapped in. */
+  const group = createMemo<string | undefined>((was) => props.meta(current())?.group ?? was);
+  const numbers = createMemo((): readonly NumberInput[] => layer?.inputs ?? studyNumbers(kind, group()));
   const hasInputs = () => numbers().length > 0 || (def()?.params.length ?? 0) > 0;
-  const plots = createMemo((): readonly StylePlot[] => layer?.plots ?? withValueRows(current(), studyPlots(current(), props.meta(current())?.lines ?? [])));
+  const plots = createMemo((): readonly StylePlot[] => layer?.plots ?? withValueRows(current(), studyPlots(current(), props.meta(current())?.lines ?? [], group())));
   /** Keyed by plot, not by the row built from each new reading: a row made anew would shut the colour palette open on it. */
   const plotKeys = createMemo(() => plots().map((p) => p.key), undefined, { equals: (a, b) => a.length === b.length && a.every((k, i) => k === b[i]) });
   const [tab, setTab] = createSignal<'inputs' | 'style' | 'source'>('inputs');
@@ -295,17 +297,21 @@ export function StudySettings(props: { panel: ChartPanelState; target: string; m
 
   const Num = (p: { input: NumberInput }) => {
     const i = p.input;
+    /** May be left empty: a level in whatever the indicator counts, to any decimal. */
+    const free = Number.isNaN(i.default);
+    const put = (v: number) => patch({ studyStyles: withNumber(styles(), owner(i.owner), i.key, v, i.default) });
     return (
       <SettingRow label={i.label} tip={i.hint}>
         <NumField
           class="dinput narrow num"
           value={numberOf(styles(), owner(i.owner), i.key, i.default)}
-          step={i.step ?? 1}
+          step={free ? 'any' : i.step ?? 1}
           label={tl(i.label)}
+          onEmpty={free ? () => put(NaN) : undefined}
           onValue={(v) => {
             if (v >= i.min && v <= i.max) {
               setProblem(null);
-              patch({ studyStyles: withNumber(styles(), owner(i.owner), i.key, Math.round(v), i.default) });
+              put(free ? v : Math.round(v));
             } else {
               setProblem(tlf('{0} runs from {1} to {2}.', tl(i.label), i.min, i.max));
             }
@@ -337,18 +343,23 @@ export function StudySettings(props: { panel: ChartPanelState; target: string; m
       if (r?.follows) patch({ studyStyles: withNumber(styles(), current(), r.key, +on, all(r.follows)) });
       else set({ off: !on });
     };
+    /** A guide's, while there is no level to draw one at. */
+    const idle = () => !!row()?.guides && numbers().every((n) => Number.isNaN(numberOf(styles(), owner(n.owner), n.key, n.default)));
     return (
       <Show when={row()}>
         {(r) => (
           <div class="dplot">
             <Show when={!r().noToggle} fallback={<span class="dplot-name" classList={{ indent: r().indent }}>{tl(r().label)}</span>}>
-              <label class="dcheck dplot-name">
-                <input type="checkbox" checked={shown()} onChange={(e) => show(e.currentTarget.checked)} />
+              <label class="dcheck dplot-name" classList={{ off: idle() }}>
+                <input type="checkbox" disabled={idle()} checked={shown() && !idle()} onChange={(e) => show(e.currentTarget.checked)} />
                 {tl(r().label)}
               </label>
             </Show>
             <span class="spacer" />
-            <Show when={!r().onlyToggle}>
+            <Show when={idle() && !r().onlyToggle}>
+              <span class="dim">{tl('Set a level under Inputs')}</span>
+            </Show>
+            <Show when={!r().onlyToggle && !idle()}>
               <ColorField value={color()} onChange={(c) => set({ color: c })} title={tlf('{0} colour', tl(r().label))} />
               <Show when={!r().noWidth}>
                 <Show when={!r().noPattern}>

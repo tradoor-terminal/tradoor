@@ -52,6 +52,11 @@ Deno.test('a stored chart keeps only what can be a style', () => {
   assertEquals(readStyles(null), {});
   assertEquals(readStyles(['x']), {});
   assertEquals(readStyles({ 'bb:20:2.5/upper': '#fff,1.5,', 'ribbon/fast': '9', 'no slash': '1', 'a/b': 3, 'c/d': 'x;y=z' }), { 'bb:20:2.5/upper': '#fff,1.5,', 'ribbon/fast': '9' });
+  // A guide's level, below zero and as small as a coin's: kept over a reload, and forgotten once emptied.
+  const level = withNumber(withNumber({}, 'macd:12:26:9', 'lower', -100.5, NaN), 'atr:14', 'upper', 2.5e-9, NaN);
+  assertEquals(readStyles(level), { 'macd:12:26:9/lower': '-100.5', 'atr:14/upper': '2.5e-9' });
+  assertEquals(numberOf(level, 'macd:12:26:9', 'lower', NaN), -100.5);
+  assertEquals(withNumber(level, 'macd:12:26:9', 'lower', NaN, NaN), { 'atr:14/upper': '2.5e-9' });
 });
 
 Deno.test('a Frost Script keeps its style when the chart is read back', () => {

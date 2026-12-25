@@ -445,6 +445,18 @@ impl Styles {
     }
 }
 
+/// No level set, lower or upper.
+const NO_GUIDES: [f64; 2] = [f64::NAN; 2];
+
+/// A level line across a lower pane, `boxed` where its value stands on the scale.
+struct Guide {
+    pane: usize,
+    level: f64,
+    color: Color,
+    width: f32,
+    boxed: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct PaneState {
     weight: f64,
@@ -2451,6 +2463,31 @@ impl Chart {
         [!self.apart && (newest || edge && !scrolled), edge && (scrolled || self.apart)]
     }
 
+    /// The guides across the lower panes. RSI and Stochastic RSI share a pane, and it one pair, at 20
+    /// and 80 until moved; every other study in a pane of its own has its own, none until the reader sets a level.
+    fn guides(&self) -> Vec<Guide> {
+        let mut out: Vec<Guide> = Vec::new();
+        for (_, study) in self.visible_studies() {
+            let group = self.pane_group(study);
+            let pair = matches!(group, Group::Pct | Group::Stoch);
+            let Some(pane) = self.panes.iter().position(|p| p.group == group).filter(|i| *i > 0 && !(pair && out.iter().any(|g| g.pane == *i))) else { continue };
+            let owner = if pair { "pct" } else { study.id.as_str() };
+            let (line, boxed) = (self.styles.of(owner, "guides"), !self.styles.of(owner, "guideTags").off);
+            for level in self.guide_levels(owner, if pair { [20.0, 80.0] } else { NO_GUIDES }) {
+                if !level.is_nan() {
+                    out.push(Guide { pane, level, color: line.color.unwrap_or(self.theme.border), width: line.width.unwrap_or(1.0), boxed });
+                }
+            }
+        }
+        out
+    }
+
+    /// The lower and the upper level `owner`'s guides are drawn at: none while they are off.
+    #[inline(never)]
+    fn guide_levels(&self, owner: &str, usual: [f64; 2]) -> [f64; 2] {
+        if self.styles.of(owner, "guides").off { NO_GUIDES } else { [self.styles.number(owner, "lower", usual[0]), self.styles.number(owner, "upper", usual[1])] }
+    }
+
     /// The last bar any of which is on the plot: the live one at the right edge,
     /// else the one the reader scrolled back to. Axis badges and the legend read it.
     fn last_shown(&self) -> usize {
@@ -2541,6 +2578,7 @@ impl Chart {
                 series(&self.engine.ema25, &mut take);
             }
         }
+        let mut guides = Vec::new();
         // VWAP levels are labels at the edge: a year's, far off, would squeeze the bars.
         for (_, study) in self.visible_studies().filter(|(_, s)| self.pane_group(s) == group && s.kind != StudyKind::VwapLevels) {
             for line in study.lines.iter().filter(|l| !self.styles.of(&study.id, l.key).off) {
@@ -2553,6 +2591,16 @@ impl Chart {
                 take(bar[1]);
                 take(bar[2]);
             }
+            if group != Group::Price {
+                guides.extend_from_slice(&self.guide_levels(&study.id, NO_GUIDES));
+            }
+        }
+        // A study's guides are held too, unless so far off that its line would lie flat: a level set for one market, on another.
+        let reach = ((hi - lo) * 1.5).max(hi.abs().max(lo.abs()) * 0.5);
+        let (from, to) = (lo - reach, hi + reach);
+        for level in guides.into_iter().filter(|v| *v >= from && *v <= to) {
+            lo = lo.min(level);
+            hi = hi.max(level);
         }
         if lo > hi { (0.0, 1.0) } else { (lo, hi) }
     }
@@ -3062,14 +3110,12 @@ impl Chart {
         }
 
         // ---- guides under everything in the lower panes
-        let guides = self.styles.of("pct", "guides");
-        let guide_levels = [self.styles.number("pct", "lower", 20.0), self.styles.number("pct", "upper", 80.0)];
-        for pane in self.panes.iter().filter(|p| matches!(p.group, Group::Pct | Group::Stoch) && !guides.off) {
+        let guides = self.guides();
+        for guide in &guides {
+            let pane = &self.panes[guide.pane];
+            let y = pane.scale.y(guide.level) as f32;
             f.clip(Some(pane.plot));
-            for level in guide_levels {
-                let y = pane.scale.y(level) as f32;
-                f.dashed_line(0.0, y, plot_w, y, guides.width.unwrap_or(1.0), guides.color.unwrap_or(t.border), 4.0, 4.0);
-            }
+            f.dashed_line(0.0, y, plot_w, y, guide.width, guide.color, 4.0, 4.0);
         }
 
         // ---- price pane: the ribbon under the candles, volume at the foot, and
@@ -3673,14 +3719,12 @@ impl Chart {
             let value = snapped.filter(|_| pi == 0).unwrap_or_else(|| pane.scale.price(f64::from(cy)));
             tag(&mut badges, pi, cy, self.format_value(pane.group, value), (t.label_background, Some(t.countdown_text.readable_on(t.label_background))), None, false);
         }
-        // The guides' own levels, boxed where no value stands: the reader's, not always 20 and 80.
-        let boxed = !guides.off && !self.styles.of("pct", "guideTags").off;
-        for (i, pane) in self.panes.iter().enumerate().filter(|(_, p)| boxed && !p.over && matches!(p.group, Group::Pct | Group::Stoch)) {
-            for level in guide_levels {
-                let y = pane.scale.y(level) as f32;
-                if !badges.iter().any(|b| b.pane == i && (b.y - y).abs() < badge_h) {
-                    tag(&mut badges, i, y, format_price(level, Some(2)), (t.border, Some(t.text)), None, false);
-                }
+        // The guides' own levels, boxed where no value stands.
+        for guide in guides.iter().filter(|g| g.boxed) {
+            let pane = &self.panes[guide.pane];
+            let y = pane.scale.y(guide.level) as f32;
+            if !pane.over && !badges.iter().any(|b| b.pane == guide.pane && (b.y - y).abs() < badge_h) {
+                tag(&mut badges, guide.pane, y, self.format_value(pane.group, guide.level), (t.border, Some(t.text)), None, false);
             }
         }
 
@@ -6986,6 +7030,45 @@ mod tests {
         assert_eq!(boxed("pct/lower=30;pct/upper=70"), [false, true, true, false], "where the reader put them");
         assert_eq!(boxed("pct/guides=,,1"), [false; 4], "none without the lines");
         assert_eq!(boxed("pct/guideTags=,,1"), [false; 4], "the lines alone");
+    }
+
+    #[test]
+    fn a_study_in_a_pane_of_its_own_has_its_own_guides_once_a_level_is_set() {
+        let now = 1_800_000_000_000;
+        for (id, group) in [("atr:14", Group::Atr), ("macd:12:26:9", Group::Macd), ("volumedelta:0", Group::Delta), ("cvd:0:0:0", Group::Cvd)] {
+            let mut c = chart();
+            c.set_studies(id);
+            let mut look = |styles: &str| {
+                c.set_styles(styles);
+                c.render(now);
+                (c.guides().iter().map(|g| (c.panes[g.pane].group, g.level, g.boxed)).collect::<Vec<_>>(), c.panes.iter().find(|p| p.group == group).unwrap().scale.range)
+            };
+            let (none, (lo, hi)) = look("");
+            assert!(none.is_empty(), "{id}: none until asked for");
+            let (up, down) = (hi + (hi - lo) * 0.4, lo - (hi - lo) * 0.4);
+            let (both, (low, high)) = look(&format!("{id}/upper={up};{id}/lower={down}"));
+            assert_eq!(both, [(group, down, true), (group, up, true)], "{id}");
+            assert!(low <= down && high >= up, "{id}: the pane makes room for them");
+            assert_eq!(look(&format!("{id}/upper={up};{id}/guideTags=,,1")).0, [(group, up, false)], "{id}: the line alone");
+            assert_eq!(look(&format!("{id}/upper={up};{id}/guides=,,1")), (vec![], (lo, hi)), "{id}: none, and no room held");
+            let far = look(&format!("{id}/upper={}", hi + (hi - lo) * 1e6)).1;
+            assert_eq!(far, (lo, hi), "{id}: one set for another market does not flatten this one");
+        }
+        // Two in one pane, each with its own; and one drawn over the bars has none.
+        let mut c = chart();
+        c.set_studies("atr:14,atr:20,ema:20,rsi:14,stochrsi:14:14:3:3");
+        c.render(now);
+        let hi = c.panes.iter().find(|p| p.group == Group::Atr).unwrap().scale.range.1;
+        let (one, two) = (hi * 1.3, hi * 1.1);
+        c.set_styles(&format!("atr:14/upper={one};atr:20/upper={two};ema:20/upper=1"));
+        c.render(now);
+        let mut seen: Vec<_> = c.guides().iter().map(|g| (c.panes[g.pane].group, g.level)).collect();
+        seen.sort_by(|a, b| a.1.total_cmp(&b.1));
+        assert_eq!(seen, [(Group::Atr, two), (Group::Atr, one), (Group::Pct, 20.0), (Group::Pct, 80.0)], "the pair RSI and Stochastic RSI share, once");
+        assert!(c.panes.iter().find(|p| p.group == Group::Atr).unwrap().scale.range.1 >= one);
+        c.set_pct_apart(true);
+        c.render(now);
+        assert_eq!(c.guides().iter().filter(|g| g.level == 80.0).map(|g| c.panes[g.pane].group).collect::<Vec<_>>(), [Group::Pct, Group::Stoch], "parted, each pane has it");
     }
 
     #[test]

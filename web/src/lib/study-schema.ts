@@ -51,6 +51,7 @@ export interface NumberInput {
   owner?: string;
   key: string;
   label: string;
+  /** NaN for one that may be left empty, and is until given. */
   default: number;
   min: number;
   max: number;
@@ -70,6 +71,8 @@ export interface StylePlot {
   width?: number;
   /** Shows or hides, and has nothing else to set. */
   onlyToggle?: boolean;
+  /** Of the guides: nothing to show or hide until a level is set under Inputs. */
+  guides?: boolean;
   /** A label on the price scale: a switch of its own (`1`, `0`), as every indicator's is, by this name in the theme, until set. */
   follows?: 'indValues' | 'indEdges';
   noToggle?: boolean;
@@ -331,17 +334,31 @@ const PANE_GUIDES: readonly NumberInput[] = [
   { owner: 'pct', key: 'upper', label: 'Upper guide', default: 80, min: 0, max: 100, hint: 'Shared by every study in this pane' },
   { owner: 'pct', key: 'lower', label: 'Lower guide', default: 20, min: 0, max: 100, hint: 'Shared by every study in this pane' },
 ];
-const GUIDES_PLOT: StylePlot = { owner: 'pct', key: 'guides', label: 'Guides', theme: 'border', width: 1, noPattern: true };
-/** The guides' levels, boxed on the price scale. */
-const GUIDE_TAGS_PLOT: StylePlot = { owner: 'pct', key: 'guideTags', label: 'Guide labels', onlyToggle: true };
+/** Any other study in a pane of its own has its own pair, none until set: what is far on one market's MACD is nothing on another's. */
+const LEVEL = { default: NaN, min: -1e15, max: 1e15, hint: 'A line across this indicator’s pane, its level on the price scale. Empty for none; one far from the indicator’s values shows once they come near' };
+const OWN_GUIDES: readonly NumberInput[] = [
+  { key: 'upper', label: 'Upper guide', ...LEVEL },
+  { key: 'lower', label: 'Lower guide', ...LEVEL },
+];
+const paired = (kind: string): boolean => kind === 'rsi' || kind === 'stochrsi';
+/** Guides belong to a pane apart from the price's (`group`, as the engine names it): every study in one has them, those to come too. */
+const guidesOf = (kind: string, group: string | undefined): readonly NumberInput[] => (paired(kind) ? PANE_GUIDES : group && group !== 'price' ? OWN_GUIDES : []);
+/** Their lines, and their levels boxed on the price scale. */
+const guideRows = (kind: string, group: string | undefined): StylePlot[] =>
+  guidesOf(kind, group).length === 0
+    ? []
+    : [
+        { owner: paired(kind) ? 'pct' : undefined, key: 'guides', label: 'Guides', theme: 'border', width: 1, noPattern: true, guides: true },
+        { owner: paired(kind) ? 'pct' : undefined, key: 'guideTags', label: 'Guide labels', onlyToggle: true, guides: true },
+      ];
 
 const KEY_LEVEL_NUMBERS: readonly NumberInput[] = [
   { key: 'ahead', label: 'Line past the last bar', default: 8, min: 0, max: 500, hint: 'How many bars a level still in force runs on into the space ahead; 0 stops it at the last bar' },
 ];
 
-export const studyNumbers = (kind: string): readonly NumberInput[] => (kind === 'rsi' || kind === 'stochrsi' ? PANE_GUIDES : kind === 'keylevels' ? KEY_LEVEL_NUMBERS : []);
+export const studyNumbers = (kind: string, group?: string): readonly NumberInput[] => (kind === 'keylevels' ? KEY_LEVEL_NUMBERS : guidesOf(kind, group));
 /** The owners besides a study's own that its settings change. */
-export const otherOwners = (kind: string): readonly string[] => (kind === 'rsi' || kind === 'stochrsi' ? ['pct'] : []);
+export const otherOwners = (kind: string): readonly string[] => (paired(kind) ? ['pct'] : []);
 
 /** Written under the inputs, where the description does not say it. */
 export const NOTES: Record<string, string> = {
@@ -382,8 +399,8 @@ const NO_SCALE_LABELS = new Set(['vwaplevels', 'keylevels', 'vpvr', 'liqmap', 's
 /** Its Style rows and, where it has values for the price scale, their labels'. */
 export const withValueRows = (id: string, plots: StylePlot[]): StylePlot[] => (NO_SCALE_LABELS.has(id.split(':')[0]!) ? plots : [...plots, ...VALUE_ROWS]);
 
-/** A study's rows on the Style tab: the lines it draws, and what else it paints. */
-export function studyPlots(id: string, lines: readonly StudyLine[]): StylePlot[] {
+/** A study's rows on the Style tab: the lines it draws, what else it paints, and its pane's guides. */
+export function studyPlots(id: string, lines: readonly StudyLine[], group?: string): StylePlot[] {
   const kind = id.split(':')[0]!;
   const out: StylePlot[] = lines
     // A width of 0 only carries values for the legend; key levels draw theirs as segments.
@@ -416,8 +433,7 @@ export function studyPlots(id: string, lines: readonly StudyLine[]): StylePlot[]
     out.push({ key: 'zero', label: 'Zero line', theme: 'text', alpha: '66', width: 1, pattern: '1' });
   }
   if (kind === 'oi' && id.split(':')[3] !== '1') out.push({ key: 'up', label: 'Rising', theme: 'bull', noToggle: true, noWidth: true }, { key: 'down', label: 'Falling', theme: 'bear', noToggle: true, noWidth: true });
-  if (kind === 'rsi' || kind === 'stochrsi') out.push(GUIDES_PLOT, GUIDE_TAGS_PLOT);
-  return out;
+  return [...out, ...guideRows(kind, group)];
 }
 
 // ---------------------------------------------------------------- saved defaults

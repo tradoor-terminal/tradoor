@@ -46,7 +46,7 @@ export function numberOf(styles: StudyStyles | undefined, owner: string, key: st
 
 export function withNumber(styles: StudyStyles | undefined, owner: string, key: string, value: number, fallback: number): StudyStyles {
   const next = { ...styles };
-  if (value === fallback) delete next[at(owner, key)];
+  if (value === fallback || Number.isNaN(value)) delete next[at(owner, key)];
   else next[at(owner, key)] = String(value);
   return next;
 }
@@ -69,7 +69,8 @@ export const serializeStyles = (styles: StudyStyles | undefined): string =>
 
 // A Frost Script's owner is `fx-<id>:<inputs…>`: a dash, and room for a few long inputs (a date is 13 digits).
 const KEY = /^[a-z0-9.:-]{1,160}\/[A-Za-z0-9]{1,20}$/;
-const VALUE = /^[#0-9a-fA-F.,]{0,32}$/;
+// A number may be below zero, or as small as 1e-9.
+const VALUE = /^[#0-9a-fA-F.,-]{0,32}$/;
 
 /** A stored chart's styles, with what cannot be one left out. */
 export function readStyles(raw: unknown): StudyStyles {

@@ -716,6 +716,14 @@ off until asked for, all at once there or one alone by its own `values` and
 `edge` styles. What belongs to one indicator or chart type, a pane's guide labels
 or TPO's naked POC on the scale, is in its own settings.
 
+Every indicator in a pane of its own has two guides, `upper` and `lower` in its
+styles, with their line (`guides`) and their boxes on the scale (`guideTags`).
+RSI and Stochastic RSI share one pair, owner `pct`, at 80 and 20; the others have
+none until a level is typed. The page offers them by the pane the engine names for
+the study, so a new indicator has them without a line of its own. A pane makes room
+for a level near its values, and leaves out one far off, as a MACD level from
+another market would flatten it.
+
 Some networks block the exchanges' names — Indonesian ISPs and carriers answer
 Binance and Bybit with a block page — and a browser there reaches neither their
 REST calls nor their streams. It falls back to the tradoor server: a REST call

@@ -7,9 +7,9 @@ import { tl } from '../lib/i18n';
  * A number typed in, landing as it is typed so what hangs on it follows at once.
  * What is typed stands while the field has the focus: 80. is on its way to 80.5,
  * and writing the value back would take the dot away. On leaving it the field
- * shows the value as it now is.
+ * shows the value as it now is. With `onEmpty` it may be left empty, and be below zero.
  */
-export function NumField(props: { value: number; onValue(v: number): void; class?: string; step?: number | string; label?: string }) {
+export function NumField(props: { value: number; onValue(v: number): void; onEmpty?(): void; class?: string; step?: number | string; label?: string }) {
   let el!: HTMLInputElement;
   const show = () => (el.value = Number.isFinite(props.value) ? String(props.value) : '');
   createEffect(() => {
@@ -21,14 +21,18 @@ export function NumField(props: { value: number; onValue(v: number): void; class
       ref={el}
       class={props.class ?? 'dinput num'}
       type="number"
-      inputmode="decimal"
+      // An iPhone's decimal pad has no minus: one that may be below zero gets the keyboard that does.
+      inputmode={props.onEmpty ? undefined : 'decimal'}
       step={props.step ?? 'any'}
       aria-label={tl(props.label)}
+      placeholder={props.onEmpty ? tl('None') : undefined}
       // Focusing a number selects it, so what is typed replaces it.
       onFocus={(e) => e.currentTarget.select()}
       onInput={(e) => {
         const v = Number(e.currentTarget.value);
         if (e.currentTarget.value !== '' && Number.isFinite(v)) props.onValue(v);
+        // Empty, and not a minus on its way to a number.
+        else if (!e.currentTarget.validity.badInput) props.onEmpty?.();
       }}
       onBlur={show}
     />

@@ -1,7 +1,7 @@
 /// <reference lib="deno.ns" />
 import { assertEquals } from 'jsr:@std/assert@1';
 import type { StudyDefinition } from '../engine/protocol.ts';
-import { anotherId, CATEGORIES, currentDefault, defaultId, entries, instanceLabel, LAYER_DEFS, paramOrder, paramUi, searchEntries, startingStyles, startingValues, studyId, studyPlots, toHex, withValueRows } from './study-schema.ts';
+import { anotherId, CATEGORIES, currentDefault, defaultId, entries, instanceLabel, LAYER_DEFS, paramOrder, paramUi, searchEntries, startingStyles, startingValues, studyId, studyNumbers, studyPlots, toHex, withValueRows } from './study-schema.ts';
 
 const param = (name: string, value: number, min = 1, max = 1000, step = 1) => ({ name, default: value, min, max, step });
 const defs: StudyDefinition[] = [
@@ -107,6 +107,14 @@ Deno.test('the style tab lists what a study draws, and what only carries values 
   assertEquals(studyPlots('keylevels', [{ id: 'keylevels:wo', label: 'WO', color: '#fffcbc', width: 0 }]).map((p) => [p.key, p.label, p.width]), [['wo', 'Weekly open', 1]], 'levels draw as segments');
   assertEquals(studyPlots('macd:12:26:9', [{ id: 'macd:12:26:9:histogram', label: 'Histogram', color: '#000', width: 1 }, { id: 'macd:12:26:9:macd', label: 'MACD', color: '#000', width: 1 }]).map((p) => p.key), ['histogram', 'histogramDown', 'macd']);
   assertEquals(studyPlots('rsi:14', [{ id: 'rsi:14:rsi', label: 'RSI 14', color: '#000', width: 1 }]).at(-1)?.owner, 'pct', 'the guides are the pane’s');
+});
+
+Deno.test('every indicator in a pane of its own has guides to set, one over the bars none', () => {
+  const guides = (kind: string, group?: string) => [studyNumbers(kind, group).map((n) => [n.owner ?? 'own', n.key, n.default]), studyPlots(`${kind}:1`, [], group).filter((p) => p.guides).map((p) => [p.owner ?? 'own', p.key])];
+  const own = [[['own', 'upper', NaN], ['own', 'lower', NaN]], [['own', 'guides'], ['own', 'guideTags']]];
+  for (const [kind, group] of [['macd', 'macd'], ['atr', 'atr'], ['volumedelta', 'delta'], ['cvd', 'cvd'], ['oi', 'oi'], ['vwap', 'volume'], ['fx-abc', 'fx0']] as const) assertEquals(guides(kind, group), own, kind);
+  for (const kind of ['rsi', 'stochrsi']) assertEquals(guides(kind, 'pct'), [[['pct', 'upper', 80], ['pct', 'lower', 20]], [['pct', 'guides'], ['pct', 'guideTags']]], kind);
+  for (const kind of ['ema', 'bb', 'vwap', 'fx-abc']) assertEquals(guides(kind, 'price'), [[], []], kind);
 });
 
 Deno.test('saved inputs are started with where the study still takes them', () => {

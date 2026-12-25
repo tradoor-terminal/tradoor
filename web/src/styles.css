@@ -1418,6 +1418,7 @@ table.venues tr.off td { color: var(--dim); }
 .dplot { display: flex; align-items: center; gap: 6px; min-height: 28px; }
 .dplot-name { min-width: 0; color: var(--text); }
 .dplot-name.indent { padding-left: 21px; }
+.dplot-name.off { color: var(--dim); cursor: default; }
 .dinput.dwidth { width: 74px; }
 .dinput.dpattern { width: 82px; }
 .dplot-name { white-space: nowrap; }
