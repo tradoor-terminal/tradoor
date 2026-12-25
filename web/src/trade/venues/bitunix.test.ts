@@ -191,7 +191,7 @@ test('a fill is read from the list until it is there, and counted once', async (
   // The algos know at once; the fill's own row comes with its price and fee.
   assertEquals(r.c.childState({ id: cid }).filled, 0.01);
   await settle(1600);
-  assertEquals(r.state().fills.map((f) => [f.size, f.price, f.fee, f.crossed, f.dir, f.cloid]), [[0.01, 44_000, 0.088, false, 'Open Long', cid]]);
+  assertEquals(r.state().fills.map((f) => [f.size, f.price, f.fee, f.crossed, f.dir, f.cloid]), [[0.01, 44_000, 0.088, false, 'Buy', cid]]);
   assertEquals(r.c.owed.size, 0);
 });
 

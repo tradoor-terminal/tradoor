@@ -139,7 +139,7 @@ test('a fill on the stream is counted once, though the list tells it again', asy
   await r.c.place(req({ tif: 'Alo' }));
   const cid = r.asked()[0]!.rows[0].clientOrderId;
   r.c.hear({ e: 'TRADE_UPDATE', o: { s: 'BTC-USDT', i: '7', c: cid, S: 'BUY', o: 'LIMIT', q: '0.01', p: '44000', x: 'TRADE', X: 'PARTIALLY_FILLED', z: '0.004', l: '0.004', L: '44000', n: '-0.0352', N: 'USDT', rp: '0', td: 501, ps: 'BOTH', T: 1_700_000_000_000 } });
-  assertEquals(r.state().fills.map((f) => [f.size, f.price, f.crossed, f.cloid, f.dir, Number(f.fee.toFixed(4))]), [[0.004, 44_000, false, cid, 'Open Long', 0.0352]]);
+  assertEquals(r.state().fills.map((f) => [f.size, f.price, f.crossed, f.cloid, f.dir, Number(f.fee.toFixed(4))]), [[0.004, 44_000, false, cid, 'Buy', 0.0352]]);
   answers(r, /fillHistory/, [moved({ total: 1, fill_history_orders: [{ symbol: 'BTC-USDT', qty: '0.004', price: '44000', role: 'maker', commission: '-0.0352', commissionAsset: 'USDT', orderId: '7', tradeId: '501', filledTime: '2023-11-15T06:13:20.000+0800', side: 'BUY', positionSide: 'BOTH', realisedPNL: '0', clientOrderID: cid }] })]);
   await r.c.readFills();
   assertEquals(r.state().fills.length, 1);

@@ -7,7 +7,7 @@
  * closing fills made (the exchange's closed PnL); a trade opened within the fills takes its opening
  * fills' average.
  */
-import type { Fill } from './protocol';
+import { isSpot, type Fill } from './protocol';
 
 export interface Trip {
   coin: string;
@@ -41,20 +41,46 @@ interface Run {
 
 const EPS = 1e-9;
 
-/** Each coin's closed trades, newest first. `held` is the position now, signed, by coin. */
-export function roundTrips(fills: Fill[], held: (coin: string) => number): Trip[] {
+/** Each coin's fills, newest first, and the position before each, worked back from the one held now. */
+function* walked(fills: readonly Fill[], held: (coin: string) => number): Generator<{ coin: string; newest: Fill[]; before: Map<Fill, number> }> {
   const byCoin = new Map<string, Fill[]>();
-  for (const f of fills) byCoin.set(f.coin, [...(byCoin.get(f.coin) ?? []), f]);
-  const out: Trip[] = [];
-  for (const [coin, list] of byCoin) {
-    const newest = [...list].sort((a, b) => b.time - a.time || b.tid - a.tid);
-    // The position before each fill, worked back from now.
+  for (const f of fills) byCoin.get(f.coin)?.push(f) ?? byCoin.set(f.coin, [f]);
+  for (const [coin, newest] of byCoin) {
+    newest.sort((a, b) => b.time - a.time || b.tid - a.tid);
     const before = new Map<Fill, number>();
     let pos = held(coin);
     for (const f of newest) {
       pos -= f.buy ? f.size : -f.size;
       before.set(f, pos);
     }
+    yield { coin, newest, before };
+  }
+}
+
+/**
+ * What each perpetual fill did, by its `tid`, where the exchange told only that it bought or sold: closed, when it
+ * made or lost money or the position before it was the other way, else opened. Held both ways at once
+ * (`twoSided`) a coin has no one position to work back from.
+ */
+export function fillNames(fills: readonly Fill[], held: (coin: string) => number, twoSided = false): Map<number, string> {
+  const out = new Map<number, string>();
+  const plain = fills.filter((f) => (f.dir === 'Buy' || f.dir === 'Sell') && !isSpot(f.coin));
+  if (!plain.length) return out;
+  const coins = new Set(plain.map((f) => f.coin));
+  for (const { newest, before } of walked(fills.filter((f) => coins.has(f.coin)), held))
+    for (const f of newest) {
+      if (f.dir !== 'Buy' && f.dir !== 'Sell') continue;
+      const p = twoSided ? 0 : before.get(f)!;
+      const closes = f.pnl !== 0 || (f.buy ? -p : p) > f.size * 1e-6;
+      out.set(f.tid, `${closes ? 'Close' : 'Open'} ${closes === f.buy ? 'Short' : 'Long'}`);
+    }
+  return out;
+}
+
+/** Each coin's closed trades, newest first. `held` is the position now, signed, by coin. */
+export function roundTrips(fills: readonly Fill[], held: (coin: string) => number): Trip[] {
+  const out: Trip[] = [];
+  for (const { coin, newest, before } of walked(fills, held)) {
     let run: Run | null = null;
     const start = (long: boolean, fromFlat: boolean, at: number): Run => ({ long, fromFlat, size: 0, openQty: 0, openCost: 0, closeQty: 0, closeValue: 0, pnl: 0, fee: 0, opened: at, fills: [] });
     const finish = (r: Run, at: number) => {

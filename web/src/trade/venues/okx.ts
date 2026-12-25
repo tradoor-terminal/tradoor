@@ -383,7 +383,7 @@ export class OkxConn extends CexConn<OkxHub> {
     if (!m || !f.tradeId) return null;
     const buy = f.side === 'buy';
     const price = num(f.fillPx);
-    const closing = f.posSide === 'long' ? !buy : f.posSide === 'short' ? buy : f.reduceOnly === 'true' || num(f.fillPnl) !== 0;
+    const closing = f.posSide === 'long' ? !buy : f.posSide === 'short' ? buy : f.reduceOnly === 'true' || num(f.fillPnl) !== 0 || null;
     // OKX's fee is below zero when paid.
     return { coin: m.coin, price, size: num((num(f.fillSz) * m.lot).toFixed(m.szDecimals)), buy, time: num(f.fillTime) || num(f.ts), dir: this.dirOf(m.coin, buy, closing), pnl: isSpot(m.coin) ? 0 : num(f.fillPnl), fee: -num(f.fillFee ?? f.fee) * this.usdOf(f.fillFeeCcy ?? f.feeCcy, m.coin, price), orderId: f.ordId, xid: `${m.symbol}:${f.tradeId}`, crossed: f.execType !== 'M', ...(f.clOrdId ? { cloid: f.clOrdId } : {}) };
   }

@@ -381,7 +381,7 @@ export class BingxConn extends CexConn<BingxHub> {
   private fill(f: { symbol: string; id: unknown; order: string; cid: string; buy: boolean; price: number; size: number; pnl: number; fee: number; asset: string; time: number; maker: boolean; side: string; reduce?: boolean }): ToldFill | null {
     const m = this.hub.bySymbol.get(f.symbol);
     if (!m || !(f.size > 0)) return null;
-    const closing = this.hedge && f.side !== 'BOTH' ? (f.side === 'LONG') !== f.buy : !!f.reduce || f.pnl !== 0;
+    const closing = this.hedge && f.side !== 'BOTH' ? (f.side === 'LONG') !== f.buy : !!f.reduce || f.pnl !== 0 || (this.hedge ? false : null);
     // A fee paid is below zero there, a rebate above.
     return { coin: m.coin, price: f.price, size: f.size, buy: f.buy, time: f.time, dir: this.dirOf(m.coin, f.buy, closing), pnl: f.pnl, fee: -f.fee * (f.asset === 'VST' ? 1 : this.usdOf(f.asset, m.coin, f.price)), orderId: f.order, xid: `${m.symbol}:${f.order}:${f.id}`, crossed: !f.maker, ...(f.cid ? { cloid: this.mine(f.cid) } : {}) };
   }

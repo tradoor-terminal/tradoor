@@ -791,8 +791,8 @@ export abstract class CexConn<H extends CexHub = CexHub> implements Conn {
     return h && h.value > 0 ? h.value / h.amount : midOf(this.hub.books[spotPair(asset)]) || midOf(this.hub.books[asset]);
   }
 
-  /** What a fill did, in words. */
-  protected dirOf = (coin: string, buy: boolean, closing: boolean): string => (isSpot(coin) ? (buy ? 'Buy' : 'Sell') : `${closing ? 'Close' : 'Open'} ${closing === buy ? 'Short' : 'Long'}`);
+  /** What a fill did, in words; `closing` null: the exchange does not say, and it is the buy or the sell it was (`fillNames`). */
+  protected dirOf = (coin: string, buy: boolean, closing: boolean | null): string => (isSpot(coin) || closing === null ? (buy ? 'Buy' : 'Sell') : `${closing ? 'Close' : 'Open'} ${closing === buy ? 'Short' : 'Long'}`);
 
   /** A new price: each position at it, and the most a buy or a sell can be. */
   priced() {

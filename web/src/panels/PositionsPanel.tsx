@@ -32,7 +32,7 @@ import { fillFocus, mobile, setFillOnChart, setPositionsPanels, TRAINING_CHART }
 import { tl, tlf, tlx } from '../lib/i18n';
 import { EXCHANGES, ExchangeLogo, exchangeOfVenue } from '../lib/exchanges';
 import { VenueLogo } from '../trade/venue-logo';
-import { moveOf, roundTrips, type Trip } from '../trade/round-trips';
+import { fillNames, moveOf, roundTrips, type Trip } from '../trade/round-trips';
 import { tableSort, type SortTh } from './sort-table';
 import type { Shot } from '../trade/PnlCard';
 
@@ -129,18 +129,28 @@ export default function PositionsPanel(props: { panel: PositionsPanelState; extr
   const setFillView = (v: 'trades' | 'fills') => (setFillViewSignal(v), writePref(viewKey, JSON.stringify(v)));
   // Worked again only when the fills or a position's size change, not on every price.
   const sizes = createMemo(() => shown().map((a) => (trade.states()[a.id]?.positions ?? []).map((p) => `${p.coin}:${p.size}`).join()).join('|'));
+  /** What an account holds of a coin now, signed. */
+  const heldOf = (a: AccountRef) => (coin: string) => (trade.states()[a.id]?.positions ?? []).filter((p) => p.coin === coin).reduce((s, p) => s + p.size, 0);
   const trips = createMemo(() => {
     const each = fillLists();
     sizes();
     return untrack(() =>
       shown()
         .flatMap((a, i) => {
-          const held = (coin: string) => (trade.states()[a.id]?.positions ?? []).filter((p) => p.coin === coin).reduce((s, p) => s + p.size, 0);
-          return roundTrips((each[i] ?? []).filter((f) => !isSpot(f.coin)), held).map((t) => ({ a, t }));
+          return roundTrips((each[i] ?? []).filter((f) => !isSpot(f.coin)), heldOf(a)).map((t) => ({ a, t }));
         })
         .sort((x, y) => y.t.closed - x.t.closed)
         .slice(0, 500),
     );
+  });
+  // What a fill did, where its exchange says only that it bought or sold: from the position before it.
+  const names = createMemo(() => {
+    const out = new Map<string, string>();
+    if (tab() !== 'fills' || fillView() !== 'fills') return out;
+    const each = fillLists();
+    sizes();
+    untrack(() => shown().forEach((a, i) => fillNames(each[i] ?? [], heldOf(a), trade.states()[a.id]?.twoSided).forEach((dir, tid) => out.set(`${a.id}|${tid}`, dir))));
+    return out;
   });
   // Funding, read from each exchange while the Trades or Funding tab is open: its own rows, and each closed
   // trade's share of it. The last 30 days (Bitget keeps no longer a window).
@@ -261,7 +271,7 @@ export default function PositionsPanel(props: { panel: PositionsPanelState; extr
                   <span>{tl('Every fill')}</span>
                 </button>
               </div>
-              <Show when={fillView() === 'trades'} fallback={<Fills list={fills()} many={many()} lit={lit()} />}>
+              <Show when={fillView() === 'trades'} fallback={<Fills list={fills()} many={many()} lit={lit()} names={names()} />}>
                 <Trips list={trips()} many={many()} funding={funding() ?? []} />
               </Show>
             </Show>
@@ -1029,12 +1039,13 @@ function Trips(props: { list: { a: AccountRef; t: Trip }[]; many: boolean; fundi
   );
 }
 
-function Fills(props: { list: { a: AccountRef; item: Fill }[]; many: boolean; lit: Set<string> }) {
+function Fills(props: { list: { a: AccountRef; item: Fill }[]; many: boolean; lit: Set<string>; names: Map<string, string> }) {
+  const did = (r: { a: AccountRef; item: Fill }) => props.names.get(`${r.a.id}|${r.item.tid}`) ?? r.item.dir;
   const { sorted, Th } = tableSort<{ a: AccountRef; item: Fill }>('fills', {
     time: (r) => r.item.time,
     account: (r) => r.a.label,
     coin: (r) => r.item.coin,
-    direction: (r) => r.item.dir,
+    direction: did,
     price: (r) => r.item.price,
     size: (r) => r.item.size,
     value: (r) => r.item.size * r.item.price,
@@ -1067,7 +1078,7 @@ function Fills(props: { list: { a: AccountRef; item: Fill }[]; many: boolean; li
                 <Who a={r.a} many={props.many} />
                 <Coin a={r.a} coin={r.item.coin} />
                 <td classList={{ bull: r.item.buy, bear: !r.item.buy }}>
-                  {r.item.dir} <span class="dim">{r.item.crossed ? tl('taker') : tl('maker')}</span>
+                  {did(r)} <span class="dim">{r.item.crossed ? tl('taker') : tl('maker')}</span>
                 </td>
                 <td class="num">{price(r.item.price)}</td>
                 <td class="num">{coins(r.item.size, dec(r.a, r.item.coin))}</td>

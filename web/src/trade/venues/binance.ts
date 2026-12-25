@@ -358,7 +358,7 @@ export class BinanceConn extends CexConn<BinanceHub> {
     const m = this.hub.bySymbol.get(f.symbol);
     if (!m) return null;
     const price = num(f.price);
-    const closing = f.position === 'LONG' ? !f.buy : f.position === 'SHORT' ? f.buy : !!f.reduce || num(f.pnl) !== 0;
+    const closing = f.position === 'LONG' ? !f.buy : f.position === 'SHORT' ? f.buy : !!f.reduce || num(f.pnl) !== 0 || (this.hedge ? false : null);
     return { coin: m.coin, price, size: num(f.size), buy: f.buy, time: num(f.time), dir: this.dirOf(m.coin, f.buy, closing), pnl: num(f.pnl), fee: num(f.fee) * this.usdOf(f.feeAsset, m.coin, price), orderId: String(f.orderId), xid: `${m.symbol}:${f.id}`, crossed: !f.maker, ...(f.cid ? { cloid: f.cid } : {}) };
   }
 

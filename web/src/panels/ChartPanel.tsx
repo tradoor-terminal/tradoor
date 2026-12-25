@@ -732,7 +732,9 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   /** The training chart's lines are its paper account's, under their own key; a workspace chart's never are. */
   const liveKey = () => (props.training ? `training:${market()}` : market());
   const liveList = () => {
-    const all = collapseFills(liveShapes()[liveKey()] ?? [], timeframe(), chartPrefs().stackFills);
+    // In a replay, none from its moment on: they stood in the space ahead of its last bar, where the market is not yet.
+    const until = replayAt() ?? Infinity;
+    const all = collapseFills((liveShapes()[liveKey()] ?? []).filter((s) => !s.style.fill || s.points[0]!.time < until), timeframe(), chartPrefs().stackFills);
     // A fill picked in Trades: its arrow (a trade's, its entry's) blinks a moment, off and on.
     const f = fillLit() ? null : pickedFill();
     const shown = f ? all.filter((s) => !String(s.style.tid ?? '').split(',').includes(f.tid)) : all;

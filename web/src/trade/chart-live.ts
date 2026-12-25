@@ -29,7 +29,7 @@ import { doc } from '../workspace/store';
 import { chartPrefs, liqOf, placeOf, trade, type FillMarks } from './client';
 import { coinsOf, standIns } from './names';
 import { isGuard } from './protect';
-import { positionFills } from './position-fills';
+import { markedFills, positionFills } from './position-fills';
 import { coins, pct, price, usd } from './format';
 import { isExit, SPOT_QUOTE, spotPair, VENUE_INFO, VENUE_LIST, type AccountRef, type AlgoState, type Fill } from './protocol';
 
@@ -37,9 +37,6 @@ type Shape = ShownTrades['parts'][number];
 
 /** How far a line still open runs past now. */
 const AHEAD = 30 * 60_000;
-/** Fills marked: the last ones, of the last day. */
-const FILLS = 40;
-const DAY = 86_400_000;
 /** The size of the lines' words on a phone (the chart's are its font less one; a tag's a size up from that). */
 const PHONE_TEXT = 7.5;
 
@@ -378,44 +375,62 @@ function drawn(index: Map<string, string[]>): Record<string, Shape[]> {
     const who = accounts.filter((x) => x.venue === a.venue).length > 1 ? ` · ${a.label}` : '';
     const net = a.venue === 'paper' ? ' · training' : a.network === 'testnet' ? ' · testnet' : '';
     const mine = algos.filter((x) => x.spec.account === a.id);
-    // The last day's, and one picked in the Trades tab however old: it is looked for on the chart.
-    const picked = fillOnChart();
-    const pick = new Set([picked?.tid, ...(picked?.tids ?? [])].filter((t): t is string => !!t));
-    // And the fills of a position still held, however old: its opening arrow stays while it is open.
-    const held = new Set(s.positions.filter((p) => p.size !== 0).flatMap((p) => [...positionFills(s.fills, p.coin, p.size)]));
-    const recent = s.fills.filter((f) => now - f.time < DAY || pick.has(String(f.tid)) || held.has(f.tid));
-    const coinSet = new Set([...s.positions.filter((p) => p.size !== 0).map((p) => p.coin), ...s.orders.map((o) => o.coin), ...recent.slice(0, FILLS).map((f) => f.coin), ...recent.filter((f) => pick.has(String(f.tid))).map((f) => f.coin), ...mine.map((x) => x.spec.coin)]);
+    const marks = chartPrefs().noFills ? new Map<string, Fill[]>() : marksOf(a.id, s);
+    const coinSet = new Set([...s.positions.filter((p) => p.size !== 0).map((p) => p.coin), ...s.orders.map((o) => o.coin), ...marks.keys(), ...mine.map((x) => x.spec.coin)]);
     for (const coin of coinSet) {
       const markets = chartsOf(index, venue, coin, a.network, a.venue === 'paper');
       if (!markets.length) continue;
-      const list = shapesOf(a, coin, s, recent, held, mine, { now, bull, bear, warn, accent, who, net, ground });
+      const list = shapesOf(a, coin, s, marks.get(coin) ?? [], mine, { now, bull, bear, warn, accent, who, net, ground });
       for (const m of markets) (out[m] ??= []).push(...list);
     }
   }
   return out;
 }
 
+type State = NonNullable<ReturnType<typeof trade.states>[string]>;
+
+/**
+ * The fills marked on each coin's chart, by coin: its newest with the whole of the trade the oldest is part of, those
+ * of a position still held, and one picked in the Trades tab, each however old. Worked out again only when the
+ * fills, a position's size or the pick change: the lines are drawn four times a second.
+ */
+function marksOf(account: string, s: State): Map<string, Fill[]> {
+  const picked = fillOnChart();
+  const pick = new Set([picked?.tid, ...(picked?.tids ?? [])]);
+  const key = `${s.positions.map((p) => `${p.coin}:${p.size}`).join()}|${[...pick].join()}`;
+  const had = marksHad.get(account);
+  if (had?.fills === s.fills && had.key === key) return had.marks;
+  const byCoin = new Map<string, Fill[]>();
+  for (const f of s.fills) byCoin.get(f.coin)?.push(f) ?? byCoin.set(f.coin, [f]);
+  const marks = new Map<string, Fill[]>();
+  for (const [coin, fills] of byCoin) {
+    const open = s.positions.filter((p) => p.coin === coin && p.size !== 0);
+    const held = new Set(open.flatMap((p) => [...positionFills(fills, coin, p.size)]));
+    const shown = new Set(markedFills(fills, open.reduce((sum, p) => sum + p.size, 0)));
+    marks.set(coin, fills.filter((f) => shown.has(f) || held.has(f.tid) || pick.has(String(f.tid))));
+  }
+  marksHad.set(account, { fills: s.fills, key, marks });
+  return marks;
+}
+const marksHad = new Map<string, { fills: Fill[]; key: string; marks: Map<string, Fill[]> }>();
+
 function shapesOf(
   a: AccountRef,
   coin: string,
-  s: NonNullable<ReturnType<typeof trade.states>[string]>,
-  recent: Fill[],
-  held: Set<number>,
+  s: State,
+  marked: Fill[],
   algos: AlgoState[],
   c: { now: number; bull: string; bear: string; warn: string; accent: string; who: string; net: string; ground: string },
 ): Shape[] {
   const out: Shape[] = [];
   const dec = trade.markets()[placeOf(a)]?.get(coin)?.szDecimals ?? 4;
-  const { fills, hide, noFills } = chartPrefs();
+  const { fills, hide } = chartPrefs();
   const amt = (sz: number) => (hide ? HIDDEN : coins(sz, dec));
   const ahead = c.now + AHEAD;
   // Fills first, so the lines are drawn over them: each one alone, with its side, size and account, for
   // each chart to stack them up their bar or make them one mark a bar (lib/fill-marks, its right-click menu).
   // Off from the chart's right-click menu: none at all.
-  const f0 = fillOnChart();
-  const picked = new Set([f0?.tid, ...(f0?.tids ?? [])]);
-  const mine = recent.filter((x) => x.coin === coin);
-  for (const f of noFills ? [] : [...mine.slice(0, FILLS), ...mine.slice(FILLS).filter((x) => picked.has(String(x.tid)) || held.has(x.tid))]) {
+  for (const f of marked) {
     const mark = arrow(f.time, f.price, f.buy, f.buy ? c.bull : c.bear, fills);
     out.push({ ...mark, style: { ...mark.style, fill: f.buy ? 'b' : 's', size: f.size, account: a.id, tid: String(f.tid), coin, n: 1 } });
   }

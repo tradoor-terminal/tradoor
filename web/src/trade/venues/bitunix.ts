@@ -373,7 +373,7 @@ export class BitunixConn extends CexConn<BitunixHub> {
     if (!m || !(num(f.qty) > 0)) return null;
     const buy = f.side === 'BUY';
     const pnl = num(f.realizedPNL);
-    return { coin: m.coin, price: num(f.price), size: num(f.qty), buy, time: when(f.ctime), dir: this.dirOf(m.coin, buy, f.reduceOnly === true || pnl !== 0), pnl, fee: num(f.fee), orderId: String(f.orderId), xid: `${m.symbol}:${f.tradeId}`, crossed: f.roleType !== 'MAKER', ...(f.clientId ? { cloid: String(f.clientId) } : {}) };
+    return { coin: m.coin, price: num(f.price), size: num(f.qty), buy, time: when(f.ctime), dir: this.dirOf(m.coin, buy, f.reduceOnly === true || pnl !== 0 || (this.hedge ? false : null)), pnl, fee: num(f.fee), orderId: String(f.orderId), xid: `${m.symbol}:${f.tradeId}`, crossed: f.roleType !== 'MAKER', ...(f.clientId ? { cloid: String(f.clientId) } : {}) };
   }
 
   // ---- what the account stream says ----

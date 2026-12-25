@@ -232,6 +232,21 @@ export function prehash(ts: string, method: 'GET' | 'POST', path: string, params
   return { query, body, text: `${ts}${method}${path}${query ? `?${query}` : ''}${body}` };
 }
 
+/**
+ * What a perpetual's fill did. Bitget has a word for each way it happens (its enumeration of `tradeSide`): `close`,
+ * `close_long`, and for what it did itself `reduce_…`, `burst_…`, `delivery_…` and `…_adl_…`. In one-way mode a
+ * trader's own is `buy_single` or `sell_single`, of an open and of a close alike: one that made or lost money
+ * closed, and any other is told as the buy or the sell it was (`fillNames` works out which from the position).
+ */
+export const didOf = (f: { side: string; tradeSide?: string; holdSide?: string; execPnl?: unknown }, hedge: boolean): string => {
+  const word = String(f.tradeSide ?? '');
+  const buy = f.side === 'buy';
+  const closing = num(f.execPnl) !== 0 || /close|reduce|burst|delivery|adl/.test(word);
+  if (!closing && !hedge && !/long|short/.test(word)) return buy ? 'Buy' : 'Sell';
+  const side = /long|short/.exec(word)?.[0] ?? ((hedge && f.holdSide) || (closing === buy ? 'short' : 'long'));
+  return `${closing ? 'Close' : 'Open'} ${side === 'short' ? 'Short' : 'Long'}`;
+};
+
 /** A socket's order, as REST takes it: the same fields, but reduce-only in lower case and TP / SL in camel case. */
 export const restOrder = ({ reduceOnly, takeprofit, stoploss, ...o }: Record<string, string>): Record<string, string> => ({ category: CATEGORY.perp, ...o, ...(reduceOnly ? { reduceOnly: 'yes' } : {}), ...(takeprofit ? { takeProfit: takeprofit } : {}), ...(stoploss ? { stopLoss: stoploss } : {}) });
 const REST_OF: Record<string, string> = { 'place-order': '/api/v3/trade/place-order', 'batch-place': '/api/v3/trade/place-order', 'cancel-order': '/api/v3/trade/cancel-order', 'batch-cancel': '/api/v3/trade/cancel-order', 'modify-order': '/api/v3/trade/modify-order' };
@@ -1034,7 +1049,7 @@ export class BitgetConn implements Conn {
         size: num(f.execQty),
         buy: f.side === 'buy',
         time: num(f.execTime) || num(f.createdTime) || num(f.updatedTime),
-        dir: spot ? (f.side === 'buy' ? 'Buy' : 'Sell') : `${f.tradeSide === 'close' ? 'Close' : 'Open'} ${(f.holdSide ?? ((f.tradeSide === 'close') === (f.side === 'buy') ? 'short' : 'long')) === 'short' ? 'Short' : 'Long'}`,
+        dir: spot ? (f.side === 'buy' ? 'Buy' : 'Sell') : didOf(f, this.hedge),
         pnl: num(f.execPnl),
         fee,
         oid: this.idOf(String(f.orderId)),

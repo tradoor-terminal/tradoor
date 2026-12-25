@@ -8,7 +8,9 @@ import { assert, assertEquals } from 'jsr:@std/assert';
 import { PARTNER } from '../partner.ts';
 import { DEFAULT_GUARDS, type AccountRef, type OrderRequest } from '../protocol.ts';
 import { tradesOf } from '../trips.ts';
-import { BitgetConn } from './bitget.ts';
+import { fillEvents, newSeen } from '../fill-events.ts';
+import { fillNames } from '../round-trips.ts';
+import { BitgetConn, didOf } from './bitget.ts';
 import { unanswered } from './common.ts';
 
 // Timers the connection keeps (its throttled notices, a request's timeout) outlive a test by design.
@@ -551,6 +553,30 @@ test('held both ways, closing one side leaves the other and its TP / SL', async 
   // No side given: both, as the kill switch.
   await c.flatten('BTC', g);
   assertEquals(sent.length, 3);
+});
+
+test('in one-way mode Bitget says only buy_single and sell_single: a close is still a close', () => {
+  const { c, state } = conn();
+  const f = (id: string, side: string, price: string, size: string, at: number, pnl: string) => ({ symbol: 'BTCUSDT', execId: id, orderId: `9${id}`, side, tradeSide: `${side}_single`, execPrice: price, execQty: size, execPnl: pnl, execTime: String(at), tradeScope: 'taker', feeDetail: [] });
+  const list = [f('1', 'buy', '46763.9', '0.0042', 1_798_100_000_000, '0.26'), f('2', 'buy', '46774.6', '0.0021', 1_798_100_004_000, '0'), f('3', 'buy', '46778', '0.0021', 1_798_100_005_000, '0'), f('4', 'sell', '49672.4', '0.0021', 1_798_190_000_000, '6.08181')];
+  c.onMessage(push('fill', list));
+  const before = structuredClone(state());
+  before.positions = [{ coin: 'BTC', size: 0.0021, entry: 46_776.3 } as any];
+  c.onMessage(push('fill', [f('5', 'sell', '49660.1', '0.0021', 1_798_190_021_000, '6.05598')]));
+  const names = fillNames(state().fills, () => 0);
+  assertEquals(state().fills.map((x) => names.get(x.tid) ?? x.dir), ['Close Long', 'Close Long', 'Open Long', 'Open Long', 'Close Short']);
+  // What is said of it as it fills: a position closed, not an entry.
+  assertEquals(fillEvents(newSeen(0), before, state(), 1_798_190_021_000).at(-1)?.kind, 'close');
+});
+
+test('every word Bitget has for a fill is read, in either position mode', () => {
+  const did = (tradeSide: string, side: string, hedge = false, more = {}) => didOf({ tradeSide, side, ...more }, hedge);
+  // By Bitget itself: a liquidation, a part of one, a delivery, an auto-deleveraging.
+  assertEquals(['burst_sell_single', 'reduce_sell_single', 'delivery_sell_single', 'dte_sys_adl_sell_in_single_side_mode'].map((w) => did(w, 'sell')), Array(4).fill('Close Long'));
+  assertEquals([did('burst_buy_single', 'buy'), did('buy_single', 'buy'), did('sell_single', 'sell'), did('', 'buy'), did('open', 'buy')], ['Close Short', 'Buy', 'Sell', 'Buy', 'Buy']);
+  // Held both ways: the word and the side it holds.
+  assertEquals([did('open', 'sell', true, { holdSide: 'short' }), did('close', 'buy', true, { holdSide: 'short' }), did('open', 'buy', true), did('close', 'sell', true)], ['Open Short', 'Close Short', 'Open Long', 'Close Long']);
+  assertEquals(['open_long', 'close_long', 'open_short', 'burst_close_short', 'dte_migrate_position_open_long'].map((w) => did(w, 'buy', true)), ['Open Long', 'Close Long', 'Open Short', 'Close Short', 'Open Long']);
 });
 
 const twoExits = (c: any) => c.onMessage(push('strategy-order', [

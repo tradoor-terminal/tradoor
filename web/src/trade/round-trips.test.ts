@@ -1,5 +1,5 @@
 import { assertAlmostEquals, assertEquals } from 'jsr:@std/assert';
-import { moveOf, roundTrips } from './round-trips.ts';
+import { fillNames, moveOf, roundTrips } from './round-trips.ts';
 import type { Fill } from './protocol.ts';
 
 let tid = 0;
@@ -46,4 +46,24 @@ Deno.test('coins apart, newest closed first', () => {
 Deno.test('a move is the trade own way', () => {
   assertAlmostEquals(moveOf({ long: true, entry: 100, exit: 101 }), 0.01);
   assertAlmostEquals(moveOf({ long: false, entry: 100, exit: 101 }), -0.01);
+});
+
+const told = (time: number, buy: boolean, size: number, pnl = 0, coin = 'BTC'): Fill => ({ ...fill(time, buy, size, 100, pnl, coin), dir: buy ? 'Buy' : 'Sell' });
+const named = (list: Fill[], held: number, twoSided = false) => {
+  const names = fillNames([...list].reverse(), () => held, twoSided);
+  return list.map((f) => names.get(f.tid));
+};
+
+Deno.test('a fill told as a buy or a sell alone is named by the position before it', () => {
+  // A short closed, then a long opened in two parts and closed in two, the last at its entry price: it made nothing.
+  assertEquals(named([told(1, true, 0.0042, 0.26), told(2, true, 0.0021), told(3, true, 0.0021), told(4, false, 0.0021, 6.08), told(5, false, 0.0021)], 0), ['Close Short', 'Open Long', 'Open Long', 'Close Long', 'Close Long']);
+  // Still held: the sell opened it.
+  assertEquals(named([told(1, false, 2), told(2, false, 1), told(3, true, 1)], -2), ['Open Short', 'Open Short', 'Close Short']);
+  // Sums that come out a hair off nothing are nothing.
+  assertEquals(named([told(1, true, 0.1), told(2, true, 0.2), told(3, false, 0.3, 1), told(4, false, 0.1)], -0.1), ['Open Long', 'Open Long', 'Close Long', 'Open Short']);
+});
+
+Deno.test('held both ways a fill closes where it made or lost money, and spot and the exchange\'s own words are let be', () => {
+  assertEquals(named([told(1, false, 1), told(2, true, 1, -3)], 5, true), ['Open Short', 'Close Short']);
+  assertEquals(named([told(1, true, 1, 0, 'BTC/USDT'), { ...told(2, false, 1), dir: 'Close Long' }], 0), [undefined, undefined]);
 });
