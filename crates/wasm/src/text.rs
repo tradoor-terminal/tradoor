@@ -27,6 +27,8 @@ pub struct TextLayer {
     marks: Vec<Mark>,
     /// Every text in bold, as the theme asks.
     pub bold: bool,
+    /// Nothing is on it: most charts have no words of their own, and it is then not wiped with every price.
+    blank: bool,
 }
 
 fn font(size: f32, bold: bool) -> String {
@@ -36,7 +38,7 @@ fn font(size: f32, bold: bool) -> String {
 impl TextLayer {
     pub fn new(canvas: OffscreenCanvas) -> Result<Self, JsValue> {
         let ctx: Ctx = canvas.get_context("2d")?.ok_or("2D canvas is not available")?.dyn_into()?;
-        Ok(Self { canvas, ctx, marks: Vec::new(), bold: false })
+        Ok(Self { canvas, ctx, marks: Vec::new(), bold: false, blank: false })
     }
 
     /// Exchange `index`'s mark, one path a line as `tx|ty|scale|fill|d`. An
@@ -96,19 +98,46 @@ impl TextLayer {
     }
 
     pub fn draw(&mut self, frame: &Frame) {
+        let blank = frame.texts.is_empty() && frame.icons.is_empty();
+        if blank && self.blank {
+            return;
+        }
+        self.blank = blank;
         self.begin(frame, true);
         self.texts(frame);
         self.draw_marks(frame);
     }
 
-    /// A frame of its own on this canvas — the liquidation feed's, over the
-    /// chart: its shapes filled here rather than on the GPU, then its text and
-    /// marks. Not `clear`ed, it goes over what the canvas holds, for a picture.
+    /// A frame of its own on this canvas — the crosshair's and the scales', or the
+    /// liquidation feed's: its shapes filled here rather than on the GPU, then its text and
+    /// marks. Not `clear`ed, it goes over what the canvas holds.
     pub fn draw_layer(&mut self, frame: &Frame, clear: bool) {
         self.begin(frame, clear);
         crate::gl::fill_triangles(&self.ctx, frame);
         self.texts(frame);
         self.draw_marks(frame);
+    }
+
+    /// The feed moved, and nothing under it: its pane alone is wiped and drawn again, the lines `over` has there
+    /// and then the rows. None of `over`'s words are in it, and they are what costs.
+    pub fn draw_feed(&mut self, over: &Frame, feed: &Frame) {
+        self.begin(feed, false);
+        if let Some(pane) = feed.batches.last().and_then(|b| b.clip) {
+            // On whole pixels: short of the words beside the pane, and all of its last row, which a new hit rises from.
+            let dpr = f64::from(feed.dpr);
+            let (up, down) = (|v: f32| (f64::from(v) * dpr).ceil() / dpr, |v: f32| (f64::from(v) * dpr).floor() / dpr);
+            let (x, y) = (up(pane.x + 2.0), up(pane.y + 1.0));
+            let (w, h) = (down(pane.right() - 2.0) - x, up(pane.bottom()) - y);
+            let ctx = &self.ctx;
+            ctx.save();
+            ctx.begin_path();
+            ctx.rect(x, y, w, h);
+            ctx.clip();
+            ctx.clear_rect(x, y, w, h);
+            crate::gl::fill_triangles(ctx, over);
+            ctx.restore();
+        }
+        self.draw_layer(feed, false);
     }
 
     /// The canvas at the frame's size and scale, and wiped if `clear`.

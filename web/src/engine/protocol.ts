@@ -342,7 +342,7 @@ export type PointerKind = 'move' | 'down' | 'up' | 'leave' | 'dblclick' | 'hold'
 export type MiniView = [from: number, to: number, reach: number, replay: number, done: boolean, timeframe: string];
 
 export type ToWorker =
-  /** `feed`: the liquidation feed's layer, over the other two. `flat`: shapes on the 2D canvas even where WebGL2 is available (development only). */
+  /** `feed`: what moves over the chart, over the other two: the crosshair, the scales, the countdown and the liquidation feed. `flat`: shapes on the 2D canvas even where WebGL2 is available (development only). */
   | { t: 'create'; id: string; gl: OffscreenCanvas; text: OffscreenCanvas; feed: OffscreenCanvas; width: number; height: number; dpr: number; flat?: boolean }
   | { t: 'destroy'; id: string }
   /** Off screen (a tab not shown): not drawn, its bars and streams kept. */

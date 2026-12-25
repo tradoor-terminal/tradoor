@@ -313,7 +313,7 @@ class Slot {
   edge: number | undefined;
   /** Its bar spacing when last seen or given, so only a zoom of its own goes to the others. */
   spacing: number | undefined;
-  private studiesKey = '';
+  private studiesSent: unknown = null;
   private metaDirty = true;
   private price = Number.NaN;
   private priceDirty = false;
@@ -455,7 +455,7 @@ class Slot {
     const { width, height, dpr } = this.shown;
     this.engine.resize(width, height, dpr);
     this.legendSent = null;
-    this.studiesKey = '';
+    this.studiesSent = null;
     this.cursor = '';
     this.metaDirty = true;
     this.priceDirty = true;
@@ -559,6 +559,8 @@ class Slot {
       if (gen !== this.gen) return;
       done?.();
       this.setStatus({ loading: false, exhausted: series.exhausted });
+      // Nothing older came, so nothing is drawn again for it.
+      this.tree();
     } catch (e) {
       if (gen === this.gen) this.setStatus({ loading: false, error: `older history: ${errorText(e)}` });
     }
@@ -1562,26 +1564,29 @@ class Slot {
       this.flushLive();
     }
     this.narrow();
-    if (this.engine.draw(now)) {
-      this.noteView();
+    const drawn = this.engine.draw(now);
+    if (drawn) {
       const legend = this.engine.legend();
       if (!same(legend, this.legendSent)) {
         this.legendSent = legend;
         post({ t: 'legend', id: this.id, value: legend });
       }
-      this.tree();
-      const e = this.engine;
-      this.heat?.postMessage([e.visible_from(), e.right_room(), e.bar_time_at(0) ?? NaN, e.bar_time_at(1e9) ?? NaN, e.price_at(0), e.price_at(500), e.price_at(1000), legend.axisX, legend.panes[legend.panes.findIndex((p: { group: string }) => p.group === 'price') + 1]?.top]);
-      scope.tradoorMini?.tell(this);
-      this.askOlderFootprint();
-      this.flushEvents();
+      // The chart itself, not only the crosshair or the countdown over it.
+      if (drawn > 1) {
+        this.noteView();
+        this.tree();
+        const e = this.engine;
+        this.heat?.postMessage([e.visible_from(), e.right_room(), e.bar_time_at(0), e.bar_time_at(1e9), e.price_at(0), e.price_at(500), e.price_at(1000), legend.axisX, legend.panes[legend.panes.findIndex((p: { group: string }) => p.group === 'price') + 1]?.top]);
+        scope.tradoorMini?.tell(this);
+        this.askOlderFootprint();
+        this.flushEvents();
+      }
     }
     if (this.metaDirty) {
       this.metaDirty = false;
       const studies = this.engine.studies();
-      const key = JSON.stringify(studies);
-      if (key !== this.studiesKey) {
-        this.studiesKey = key;
+      if (!same(studies, this.studiesSent)) {
+        this.studiesSent = studies;
         post({ t: 'studies', id: this.id, value: studies });
       }
     }

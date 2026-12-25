@@ -445,6 +445,35 @@ impl Styles {
     }
 }
 
+/// What the pointer is on that the chart itself draws another way for it: while it stays the same,
+/// a pointer moving is the crosshair's layer alone (`render_over`), and nothing under it.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Pointed {
+    profile: Option<usize>,
+    flow: Option<usize>,
+    drawing: Option<i64>,
+    alert: Option<i64>,
+    table: bool,
+}
+
+/// What the chart as last drawn leaves for the layer over it.
+#[derive(Default)]
+struct Kept {
+    pointed: Pointed,
+    /// The time axis's labels, and where they stand.
+    times: Vec<(f32, String)>,
+    guides: Vec<Guide>,
+    /// Prices named on the scale: drawings', profiles', alerts'.
+    tags: Vec<(f64, Color)>,
+    /// Where the volume stands, its height, the most it reaches there, and its colours.
+    volume: Option<(f32, f32, f64, Color, Color)>,
+}
+
+/// The second `now` is in, one that a countdown writes alike throughout: on the dot it is still the one before.
+fn second_of(now: i64) -> i64 {
+    (now - 1).div_euclid(1000)
+}
+
 /// No level set, lower or upper.
 const NO_GUIDES: [f64; 2] = [f64::NAN; 2];
 
@@ -799,12 +828,18 @@ pub struct Chart {
     history_asked: Option<i64>,
     message: Option<String>,
     dirty: bool,
+    /// The crosshair is elsewhere: its layer is drawn again, and the chart only where it points at something else.
+    moved: bool,
     last_second: i64,
     /// When the liquidation feed was last drawn, for a hit that has settled or gone since.
     feed_at: i64,
     feed_dirty: bool,
     cursor: Cursor,
     frame: Frame,
+    kept: Kept,
+    /// The crosshair, the scales and the countdown, over the chart: a pointer moving or a second
+    /// gone by redraws them, not every candle and study under them.
+    over: Frame,
     /// The liquidation feed, on a layer of its own over the chart: a hit sliding
     /// in or fading redraws a few rows, not every candle and study under them.
     feed: Frame,
@@ -896,11 +931,14 @@ impl Chart {
             history_asked: None,
             message: None,
             dirty: true,
+            moved: false,
             last_second: 0,
             feed_at: 0,
             feed_dirty: false,
             cursor: Cursor::Crosshair,
             frame: Frame::default(),
+            kept: Kept::default(),
+            over: Frame::default(),
             feed: Frame::default(),
         }
     }
@@ -1956,10 +1994,14 @@ impl Chart {
     }
 
     pub fn set_ctrl(&mut self, ctrl: bool) {
+        // The magnet it lends moves the crosshair where it stands.
+        self.moved |= ctrl != self.ctrl;
         self.ctrl = ctrl;
     }
 
     pub fn set_touch(&mut self, touch: bool) {
+        // A finger takes hold from further off: what it is on may be another thing.
+        self.moved |= touch != self.touch_input;
         self.touch_input = touch;
         self.pinned &= touch;
     }
@@ -1974,6 +2016,7 @@ impl Chart {
 
     pub fn set_magnet(&mut self, magnet: Magnet) {
         self.magnet = magnet;
+        self.moved = true;
     }
 
     pub fn tool(&self) -> Option<DrawingKind> {
@@ -2138,9 +2181,31 @@ impl Chart {
         self.cursor
     }
 
-    /// Something changed, or the countdown needs its next second.
+    /// Something of the chart itself changed, what the pointer is on among it.
     pub fn needs_render(&self, now: i64) -> bool {
-        self.dirty || (!self.candles.is_empty() && now.div_euclid(1000) != self.last_second) || self.live_stale && now - self.settled_at >= SETTLE_MS
+        self.dirty || self.live_stale && now - self.settled_at >= SETTLE_MS || self.moved && self.pointed() != self.kept.pointed
+    }
+
+    /// The crosshair moved, or the countdown needs its next second.
+    pub fn needs_over(&self, now: i64) -> bool {
+        self.moved || second_of(now) != self.last_second && self.counting()
+    }
+
+    /// Whether the time to the bar's close is written, second by second.
+    fn counting(&self) -> bool {
+        !self.replay && !self.apart && self.countdown && self.styles.number("chart", "labels", 0.0) as u32 & NO_COUNTDOWN == 0
+    }
+
+    /// What the pointer is on, with no tool in hand.
+    fn pointed(&self) -> Pointed {
+        let Some((x, y)) = self.crosshair.filter(|_| self.tool.is_none()) else { return Pointed::default() };
+        Pointed {
+            profile: self.tpo_hovered().filter(|_| matches!(self.drag, Drag::None)).map(|(k, _)| k),
+            flow: self.flow_at(x, y).map(|(i, _, _)| i),
+            drawing: self.drawing_at(x, y),
+            alert: self.alert_handle_at(x, y).map(|(id, _)| id),
+            table: self.panes.first().is_some_and(|p| x < p.plot.w) && self.on_table_edge(y),
+        }
     }
 
     /// A liquidation ping is sliding in or fading, or has just gone: the feed's
@@ -2607,10 +2672,19 @@ impl Chart {
 
     // ------------------------------------------------------------------ render
 
+    /// The whole chart in one frame, for a picture of it.
     pub fn render(&mut self, now: i64) -> &Frame {
+        self.draw(now, true)
+    }
+
+    /// The chart without what follows the pointer and the clock: `render_over` draws that on a layer over it.
+    pub fn render_base(&mut self, now: i64) -> &Frame {
+        self.draw(now, false)
+    }
+
+    fn draw(&mut self, now: i64, whole: bool) -> &Frame {
         self.dirty = false;
         self.settle_live(now);
-        self.last_second = now.div_euclid(1000);
         let mut frame = std::mem::take(&mut self.frame);
         frame.begin(self.width, self.height, self.dpr, self.theme.background);
         // A background in two colours: the theme's at the top, fading to this one at the foot.
@@ -2618,7 +2692,7 @@ impl Chart {
         if let Some(bottom) = fade.color.filter(|_| !fade.off) {
             frame.gradient_rect(0.0, 0.0, self.width, self.height, self.theme.background, bottom);
         }
-        if self.width >= 40.0 && self.height >= 60.0 {
+        if self.fits() {
             // Profiles first: the time scale is warped to their widths.
             self.refresh_tpo();
             self.layout();
@@ -2626,14 +2700,11 @@ impl Chart {
                 let message = self.message.clone().unwrap_or_else(|| "Loading…".to_string());
                 frame.text(self.width / 2.0, self.height / 2.0, message, self.theme.text, Align::Center, Baseline::Middle, self.theme.font_px, None, None);
             } else {
-                self.paint(&mut frame, now);
-                self.request_history_if_near_start();
-                // The market just left, held until the next one's candles land.
-                if self.loading {
-                    frame.clip(None);
-                    frame.rect(0.0, 0.0, self.width, self.height, self.theme.background.with_alpha(170));
-                    frame.text(self.width / 2.0, self.height / 2.0, "Loading…".to_string(), self.theme.text, Align::Center, Baseline::Middle, self.theme.font_px, None, None);
+                self.kept = self.paint(&mut frame);
+                if whole {
+                    self.paint_over(&mut frame, now);
                 }
+                self.request_history_if_near_start();
             }
         }
         if self.axis_left {
@@ -2641,6 +2712,37 @@ impl Chart {
         }
         self.frame = frame;
         &self.frame
+    }
+
+    /// Room enough for a chart.
+    fn fits(&self) -> bool {
+        self.width >= 40.0 && self.height >= 60.0
+    }
+
+    /// The crosshair, the scales and the countdown, over the chart as last drawn.
+    pub fn render_over(&mut self, now: i64) -> &Frame {
+        self.moved = false;
+        self.last_second = second_of(now);
+        let mut f = std::mem::take(&mut self.over);
+        f.begin(self.width, self.height, self.dpr, self.theme.background);
+        if self.fits() && self.total_bars() > 0 && !self.panes.is_empty() {
+            self.paint_over(&mut f, now);
+        }
+        if self.axis_left {
+            f.swap_sides(self.plot_width());
+        }
+        self.over = f;
+        &self.over
+    }
+
+    /// `render_over`'s frame as it was last drawn, for a hit of the feed moving over it.
+    pub fn over(&self) -> &Frame {
+        &self.over
+    }
+
+    /// `render_feed`'s, as it was last drawn.
+    pub fn feed(&self) -> &Frame {
+        &self.feed
     }
 
     /// The liquidation feed's layer, over the chart as last drawn: hits land
@@ -2651,7 +2753,7 @@ impl Chart {
         self.feed_dirty = false;
         let mut f = std::mem::take(&mut self.feed);
         f.begin(self.width, self.height, self.dpr, self.theme.background);
-        if self.width >= 40.0 && self.height >= 60.0 && self.total_bars() > 0 && !self.loading && !self.panes.is_empty() && !self.hidden.contains("liquidations") {
+        if self.fits() && self.total_bars() > 0 && !self.loading && !self.panes.is_empty() && !self.hidden.contains("liquidations") {
             self.paint_feed(&mut f, now);
         }
         if self.axis_left {
@@ -3041,8 +3143,16 @@ impl Chart {
         }
     }
 
-    fn paint(&self, f: &mut Frame, now: i64) {
+    /// The last price line's colour under a candle: the candle's, or the theme's own for the last price; readable
+    /// on the chart either way, for white candles on a white chart left both line and badge unseen.
+    fn last_color(&self, b: &Bar) -> Color {
+        let (key, usual) = if b.close >= b.open { ("lastUp", self.theme.bull) } else { ("lastDown", self.theme.bear) };
+        self.styles.of("price", key).color.unwrap_or(usual).with_alpha(255).readable_on(self.theme.background)
+    }
+
+    fn paint(&self, f: &mut Frame) -> Kept {
         let t = &self.theme;
+        let pointed = self.pointed();
         let n = self.total_bars();
         let (i0, i1) = self.visible_indices(1.0);
         let (from, to) = self.time.visible();
@@ -3126,8 +3236,7 @@ impl Chart {
         if let (true, Some(profiles)) = (tpo, self.tpo_profiles.as_ref()) {
             let edge_x = |e: f64| self.time.edge_x(e) as f32;
             let y = |p: f64| price.scale.y(p) as f32;
-            let hovered = self.tpo_hovered().filter(|_| self.tool.is_none() && matches!(self.drag, Drag::None)).map(|(k, _)| k);
-            let view = tpo::View { plot: price.plot, column: self.time.bar_spacing as f32, char_width: self.char_width, theme: t, edge_x: &edge_x, y: &y, bars: &self.bars, hovered, decimals: self.precision() };
+            let view = tpo::View { plot: price.plot, column: self.time.bar_spacing as f32, char_width: self.char_width, theme: t, edge_x: &edge_x, y: &y, bars: &self.bars, hovered: pointed.profile, decimals: self.precision() };
             tpo_tags = tpo::paint(f, &view, profiles, &self.tpo_settings);
         }
         let ribbon_style = |bullish: bool| self.styles.of("ribbon", if bullish { "bull" } else { "bear" });
@@ -3272,7 +3381,7 @@ impl Chart {
                 self.footprint.iter().filter(|bar| bar.time <= newest).filter_map(|bar| time_to_logical(&self.times, bar.time as f64).map(|l| (l, bar))).collect();
             footprint::paint(f, &view, &placed, self.footprint_options, self.footprint_step(&price));
             // Its top edge lights up when it is about to be taken, or is held.
-            if let Some(top) = self.table_top().filter(|_| matches!(self.drag, Drag::Table { .. }) || self.crosshair.is_some_and(|(x, y)| x < price.plot.w && self.tool.is_none() && self.on_table_edge(y))) {
+            if let Some(top) = self.table_top().filter(|_| matches!(self.drag, Drag::Table { .. }) || pointed.table) {
                 f.hline(price.plot.x, price.plot.right(), top, 1.0, t.text.with_alpha(170));
             }
         }
@@ -3411,7 +3520,6 @@ impl Chart {
 
         // ---- flow marks: a minute that ran hard one way, where it traded
         if self.flow_shown() && !self.flow.is_empty() {
-            let hovered = self.crosshair.filter(|_| self.tool.is_none()).and_then(|(x, y)| self.flow_at(x, y)).map(|(i, _, _)| i);
             for (i, mark) in self.flow.iter().enumerate() {
                 let Some((x, y)) = self.flow_xy(mark, &price) else { continue };
                 if x < -FLOW_MAX_RADIUS || x > plot_w + FLOW_MAX_RADIUS {
@@ -3422,7 +3530,7 @@ impl Chart {
                     continue;
                 }
                 let base = own.color.unwrap_or(if mark.usd > 0.0 { t.study_up } else { t.study_down });
-                let on = hovered == Some(i);
+                let on = pointed.flow == Some(i);
                 let r = self.flow_radius(mark);
                 // A clear body and a crisp edge: a faint disc alone sank into the candles under it.
                 f.circle(x, y, r, base.faded(if on { 200 } else { 115 }));
@@ -3454,18 +3562,11 @@ impl Chart {
             }
         }
         let last = self.bar(n - 1).unwrap(); // n > 0
-        // The candle's colour, or the theme's own for the last price; readable on the chart
-        // either way: white candles on a white chart left both line and badge unseen.
-        let (last_up, last_down, last_line) = (self.styles.of("price", "lastUp"), self.styles.of("price", "lastDown"), self.styles.of("price", "lastLine"));
-        let candle_color = |b: &Bar| if b.close >= b.open { last_up.color.unwrap_or(t.bull) } else { last_down.color.unwrap_or(t.bear) }.with_alpha(255).readable_on(t.background);
-        let last_color = candle_color(&last);
         let last_y = price.scale.y(last.close) as f32;
-        if !last_line.off && !self.apart {
-            f.dashed_line(0.0, last_y, plot_w, last_y, 1.0, last_color, 2.0, 2.0);
+        if !self.styles.of("price", "lastLine").off && !self.apart {
+            f.dashed_line(0.0, last_y, plot_w, last_y, 1.0, self.last_color(&last), 2.0, 2.0);
         }
 
-        // The drawing under the pointer, for what shows only on hover.
-        let hovered = self.crosshair.filter(|_| self.tool.is_none()).and_then(|(x, y)| self.drawing_at(x, y));
         let mut drawing_tags = Vec::new();
         // Trading lines' tags that would cover each other: stacked, each joined to its line by a bend.
         // Only those lines are placed for it, a first time (`stack_tags` says what each tag holds). Tags of
@@ -3555,7 +3656,7 @@ impl Chart {
                 }
                 _ => {}
             }
-            placed.hovered = placed.shape.id.is_some() && placed.shape.id == hovered;
+            placed.hovered = placed.shape.id.is_some() && placed.shape.id == pointed.drawing;
             f.clip(Some(placed.plot));
             drawings::paint(f, &placed, placed.plot, t);
             drawing_tags.extend(drawings::profile_tags(&placed, t));
@@ -3572,7 +3673,7 @@ impl Chart {
         // however faint the line, so the level can always be found and read.
         let held_alert = match self.drag {
             Drag::Alert { id, .. } => Some(id),
-            _ => self.crosshair.filter(|_| self.tool.is_none()).and_then(|(x, y)| self.alert_handle_at(x, y)).map(|(id, _)| id),
+            _ => pointed.alert,
         };
         for a in &self.alerts {
             let y = f.snap(price.scale.y(a.price) as f32);
@@ -3590,6 +3691,24 @@ impl Chart {
                 f.circle(plot_w - 10.0, y, 3.0, t.background);
             }
         }
+
+        drawing_tags.extend(tpo_tags.iter().map(|l| (l.price, l.color)));
+        drawing_tags.extend(self.alerts.iter().map(|a| (a.price, a.color.unwrap_or(t.alert))).filter(|_| self.styles.number("chart", "labels", 0.0) as u32 & NO_ALERTS == 0));
+        Kept { pointed, times: time_marks, guides, tags: drawing_tags, volume: volume_scale }
+    }
+
+    /// What follows the pointer and the clock, and the scales, whose labels make room for both: over the chart as
+    /// `paint` left it (`kept`).
+    fn paint_over(&self, f: &mut Frame, now: i64) {
+        let t = &self.theme;
+        let Kept { times, guides, tags, volume, .. } = &self.kept;
+        let n = self.total_bars();
+        let price = self.panes[0];
+        let plot_w = price.plot.w;
+        let avail = self.time_axis_top();
+        let tpo = self.tpo().is_some() && self.tpo_profiles.is_some();
+        let last = self.bar(n - 1).unwrap(); // n > 0
+        let last_y = price.scale.y(last.close) as f32;
 
         // ---- crosshair
         let hover = self.crosshair.filter(|(x, y)| *x >= 0.0 && *x < plot_w && *y >= 0.0 && *y < avail && !matches!(self.drag, Drag::Separator { .. } | Drag::Table { .. }));
@@ -3646,12 +3765,10 @@ impl Chart {
         }
         let p = self.precision();
         let shown = self.last_shown();
-        drawing_tags.extend(tpo_tags.iter().map(|l| (l.price, l.color)));
-        drawing_tags.extend(self.alerts.iter().filter(|_| labels & NO_ALERTS == 0).map(|a| (a.price, a.color.unwrap_or(t.alert))));
-        for (level, color) in drawing_tags {
+        for &(level, color) in tags {
             tag(&mut badges, 0, price.scale.y(level) as f32, self.price_text(level, 0.0), (color.with_alpha(255), None), None, false);
         }
-        if let Some((floor, h, most, up, down)) = volume_scale {
+        if let Some((floor, h, most, up, down)) = *volume {
             // A low bar's tag stays whole above the time axis, and the old one clear of the live one.
             let mut live = f32::MAX;
             let on = self.both_labels(self.labelled("volume", false, labels), self.labelled("volume", true, labels), shown + 1 < n);
@@ -3694,12 +3811,12 @@ impl Chart {
         // the last bar on screen's close too, outlined in its candle's colour.
         let [last_label, edge_label] = self.both_labels(labels & NO_LAST == 0, labels & NO_EDGE == 0, shown + 1 < n);
         if let Some(b) = self.bar(shown).filter(|_| edge_label) {
-            tag(&mut badges, 0, price.scale.y(b.close) as f32, self.price_text(b.close, 0.0), (candle_color(&b), None), None, true);
+            tag(&mut badges, 0, price.scale.y(b.close) as f32, self.price_text(b.close, 0.0), (self.last_color(&b), None), None, true);
         }
         if last_label {
-            tag(&mut badges, 0, last_y, self.price_text(last.close, 0.0), (last_color, None), None, false);
+            tag(&mut badges, 0, last_y, self.price_text(last.close, 0.0), (self.last_color(&last), None), None, false);
         }
-        if !self.replay && !self.apart && self.countdown && labels & NO_COUNTDOWN == 0 {
+        if self.counting() {
             let close_at = self.timeframe.end(self.timeframe.align(now));
             tag(&mut badges, 0, if last_label { last_y + badge_h } else { last_y }, format_countdown(close_at - now), (t.countdown_background, Some(t.countdown_text)), None, false);
         }
@@ -3821,16 +3938,22 @@ impl Chart {
                 f.text(x, avail + TIME_AXIS_HEIGHT / 2.0, text, t.text, Align::Left, Baseline::Middle, font, None, Some(time_axis));
             }
         }
-        for (x, label) in time_marks.into_iter().filter(|_| labels & NO_TIMES == 0) {
+        for &(x, ref label) in times.iter().filter(|_| labels & NO_TIMES == 0) {
             if cross_label.as_ref().is_some_and(|(cx, _, w)| (cx - x).abs() < w / 2.0 + self.char_width * 3.0) {
                 continue;
             }
-            f.text(x, avail + TIME_AXIS_HEIGHT / 2.0, label, t.text, Align::Center, Baseline::Middle, font, None, Some(time_axis));
+            f.text(x, avail + TIME_AXIS_HEIGHT / 2.0, label.clone(), t.text, Align::Center, Baseline::Middle, font, None, Some(time_axis));
         }
         if let Some((x, text, w)) = cross_label {
             let left = (x - w / 2.0).within(0.0, (plot_w - w).max(0.0));
             f.crisp_rect(left, avail + 1.0, w, TIME_AXIS_HEIGHT - 2.0, t.label_background);
             f.text(left + w / 2.0, avail + TIME_AXIS_HEIGHT / 2.0, text, t.countdown_text.readable_on(t.label_background), Align::Center, Baseline::Middle, font, None, None);
+        }
+        // The market just left, held until the next one's candles land.
+        if self.loading {
+            f.clip(None);
+            f.rect(0.0, 0.0, self.width, self.height, t.background.with_alpha(170));
+            f.text(self.width / 2.0, self.height / 2.0, "Loading…".to_string(), t.text, Align::Center, Baseline::Middle, font, None, None);
         }
     }
 
@@ -4854,6 +4977,8 @@ impl Chart {
     }
 
     pub fn pointer_move(&mut self, x: f32, y: f32) {
+        // With nothing in hand, it moves the crosshair alone.
+        let alone = self.tool.is_none() && matches!(self.drag, Drag::None | Drag::Held);
         // A pinned crosshair goes by the finger's motion, once it is more than a tap's.
         if let Drag::Nudge { start, last, moved } = self.drag {
             if !moved && (x - start.0).hypot(y - start.1) <= self.slop() {
@@ -4953,7 +5078,8 @@ impl Chart {
             }
         }
         self.cursor = self.cursor_for(x, y);
-        self.touch();
+        self.moved = true;
+        self.dirty |= !alone;
     }
 
     pub fn pointer_down(&mut self, x: f32, y: f32, button: u16) {
@@ -4963,6 +5089,7 @@ impl Chart {
         self.span = None;
         if self.pinned && self.tool != Some(DrawingKind::Brush) && matches!(self.zone(x, y), Zone::Plot(_)) {
             self.drag = Drag::Nudge { start: (x, y), last: (x, y), moved: false };
+            self.moved = true;
             return;
         }
         let free = self.tool.is_none();
@@ -5127,10 +5254,11 @@ impl Chart {
         if !self.pinned {
             self.crosshair = None;
         }
+        self.moved = true;
+        self.dirty |= !matches!(self.drag, Drag::None) || self.tool.is_some();
         if !matches!(self.drag, Drag::Brush { .. }) {
             self.drag = Drag::None;
         }
-        self.touch();
     }
 
     // ------------------------------------------------------------ in step with others
@@ -5146,7 +5274,7 @@ impl Chart {
     pub fn set_linked_crosshair(&mut self, time: Option<i64>) {
         if self.linked_cross != time {
             self.linked_cross = time;
-            self.touch();
+            self.moved = true;
         }
     }
 
@@ -7030,6 +7158,56 @@ mod tests {
         assert_eq!(boxed("pct/lower=30;pct/upper=70"), [false, true, true, false], "where the reader put them");
         assert_eq!(boxed("pct/guides=,,1"), [false; 4], "none without the lines");
         assert_eq!(boxed("pct/guideTags=,,1"), [false; 4], "the lines alone");
+    }
+
+    #[test]
+    fn a_pointer_moving_and_a_second_gone_by_redraw_their_own_layer_alone() {
+        let now = 1_800_000_000_500;
+        let mut c = chart();
+        c.set_studies("rsi:14");
+        let flat = |f: &Frame| (f.positions.clone(), f.colors.clone(), f.texts.clone());
+        // The chart and the layer over it, one after the other, are the whole of it in one frame.
+        let whole = |c: &mut Chart, now: i64| {
+            let (mut p, mut k, mut t) = flat(c.render_base(now));
+            let over = flat(c.render_over(now));
+            p.extend(over.0);
+            k.extend(over.1);
+            t.extend(over.2);
+            assert!((p, k, t) == flat(c.render(now)));
+        };
+        whole(&mut c, now);
+        assert!(!c.needs_render(now) && !c.needs_over(now), "nothing to draw");
+        c.pointer_move(200.0, 120.0);
+        assert!(!c.needs_render(now) && c.needs_over(now), "the crosshair alone");
+        whole(&mut c, now);
+        // Onto an alert, which is drawn whole while the pointer is on it, along it, and off again.
+        let price = c.price_at_y(200.0);
+        c.set_alerts(vec![AlertLine::at(1, price)]);
+        whole(&mut c, now);
+        for (x, y, chart) in [(300.0, 200.0, true), (320.0, 200.0, false), (320.0, 100.0, true), (330.0, 100.0, false)] {
+            c.pointer_move(x, y);
+            assert_eq!(c.needs_render(now), chart, "at {x}, {y}");
+            whole(&mut c, now);
+        }
+        // Another chart's crosshair, and the pointer gone.
+        c.pointer_leave();
+        assert!(!c.needs_render(now) && c.needs_over(now));
+        whole(&mut c, now);
+        c.set_linked_crosshair(Some(c.candles()[400].open_time));
+        assert!(!c.needs_render(now) && c.needs_over(now));
+        whole(&mut c, now);
+        // The countdown, a second on; and nothing at all where none is written.
+        assert!(!c.needs_over(now + 400));
+        assert!(!c.needs_render(now + 1000) && c.needs_over(now + 1000));
+        whole(&mut c, now + 1000);
+        c.set_styles("chart/labels=2");
+        whole(&mut c, now + 1000);
+        assert!(!c.needs_render(now + 9000) && !c.needs_over(now + 9000));
+        // A tool in hand draws what it is placing.
+        c.set_tool(Some(DrawingKind::Trendline));
+        whole(&mut c, now);
+        c.pointer_move(210.0, 130.0);
+        assert!(c.needs_render(now));
     }
 
     #[test]

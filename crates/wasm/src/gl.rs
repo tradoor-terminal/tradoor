@@ -214,6 +214,7 @@ pub fn fill_triangles(ctx: &web_sys::OffscreenCanvasRenderingContext2d, frame: &
         }
         let (first, last) = (batch.first as usize, (batch.first + batch.count) as usize);
         let mut run: Option<&[u8]> = None;
+        let mut second = false;
         for v in (first..last).step_by(3) {
             if v + 2 >= last {
                 break;
@@ -230,6 +231,17 @@ pub fn fill_triangles(ctx: &web_sys::OffscreenCanvasRenderingContext2d, frame: &
             }
             let at = |i: usize| (f64::from(p[i * 2]), f64::from(p[i * 2 + 1]));
             let (a, b, d) = (at(v), at(v + 1), at(v + 2));
+            // The two halves of an upright rectangle, as `Frame::rect` gives them: one call in place of eight.
+            // The crosshair alone is hundreds of dashes.
+            if second {
+                second = false;
+                continue;
+            }
+            if v + 5 < last && c[v * 4 + 12..v * 4 + 16] == *color && a.1 == b.1 && a.0 == d.0 && b.0 > a.0 && d.1 > a.1 && at(v + 3) == b && at(v + 4) == (b.0, d.1) && at(v + 5) == d {
+                ctx.rect(a.0, a.1, b.0 - a.0, d.1 - a.1);
+                second = true;
+                continue;
+            }
             // Every triangle turned the same way: a run is filled as one path by
             // the nonzero rule, where two that overlap turning opposite ways cancel
             // out. A line's joints are squares turning against it, and a brush

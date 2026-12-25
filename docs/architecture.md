@@ -87,11 +87,15 @@ row.
    into a `Frame`: one vertex buffer of triangles in draw order with clip
    batches, and a list of text commands. The worker uploads it in two buffer
    writes and replays the text on the 2D canvas. Nothing is drawn unless
-   something changed or the countdown needs its next second. The liquidation
-   feed is a third canvas over the chart, a 2D one drawn from a frame of its
-   own: a hit sliding in or fading redraws those few rows, never the candles
-   and studies under them — in a cascade, hits arrive faster than the price
-   moves. A chart
+   something changed. What moves over the chart is a third canvas, a 2D one:
+   the crosshair, the scales and the countdown (`render_over`), then the
+   liquidation feed (`render_feed`). A pointer moving or a second gone by
+   redraws that layer alone, whatever the candles and studies under it cost;
+   the chart (`render_base`) is drawn again only where the pointer comes onto
+   something drawn another way for it (`Pointed`: a drawing, an alert, a TPO
+   profile, a flow mark, the footprint table's edge). A hit sliding in or
+   fading redraws its pane of the layer — in a cascade, hits arrive faster than
+   the price moves. `render` draws it all in one frame, for a picture. A chart
    not seen — its tab switched away, or the workspace under the journal or
    training — keeps its market live and draws nothing, and with no chart
    seen the worker's frame loop stops. Studies are worked out over every bar

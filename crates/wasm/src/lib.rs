@@ -54,10 +54,12 @@ pub struct ChartEngine {
     chart: Chart,
     gl: gl::Surface,
     text: text::TextLayer,
-    /// The liquidation feed, on a 2D canvas over the other two.
-    feed: text::TextLayer,
-    /// The feed's canvas holds nothing: an empty feed is not wiped and drawn again with every frame.
+    /// What moves over the chart, on a 2D canvas over the other two: the crosshair, the scales and the countdown, then the liquidation feed.
+    over: text::TextLayer,
+    /// No hit of the feed was on it as last drawn: with none to show either, it is left as it is.
     feed_blank: bool,
+    /// When a frame was last asked for.
+    asked: i64,
     /// The size it is shown at, to go back to after drawing a picture larger.
     size: (f32, f32, f32),
 }
@@ -67,14 +69,14 @@ impl ChartEngine {
     #[wasm_bindgen(constructor)]
     /// `flat` draws shapes with the 2D canvas even where WebGL2 is there — the
     /// path older iPhones take, forced so it can be looked at anywhere.
-    pub fn new(gl_canvas: web_sys::OffscreenCanvas, text_canvas: web_sys::OffscreenCanvas, feed_canvas: web_sys::OffscreenCanvas, tf: &str, flat: bool) -> Result<ChartEngine, JsValue> {
+    pub fn new(gl_canvas: web_sys::OffscreenCanvas, text_canvas: web_sys::OffscreenCanvas, over_canvas: web_sys::OffscreenCanvas, tf: &str, flat: bool) -> Result<ChartEngine, JsValue> {
         let mut chart = Chart::new(timeframe(tf)?);
         let text = text::TextLayer::new(text_canvas)?;
-        let feed = text::TextLayer::new(feed_canvas)?;
+        let over = text::TextLayer::new(over_canvas)?;
         chart.set_char_width(text.char_width(chart.theme().font_px));
         let gl = if flat { gl::Surface::Flat(gl::Flat::new(gl_canvas)?) } else { gl::Surface::new(gl_canvas)? };
         chart.set_smooth_lines(matches!(gl, gl::Surface::Gpu(_)));
-        Ok(Self { chart, gl, text, feed, size: (0.0, 0.0, 1.0), feed_blank: false })
+        Ok(Self { chart, gl, text, over, size: (0.0, 0.0, 1.0), feed_blank: false, asked: 0 })
     }
 
     /// The shapes' GPU context is back after the browser took it away: made
@@ -172,7 +174,7 @@ impl ChartEngine {
     /// Exchange `index`'s mark, drawn on the feed rows of hits from there.
     pub fn set_mark(&mut self, index: u8, box_size: f32, spec: &str) {
         self.text.set_mark(index, box_size, spec);
-        self.feed.set_mark(index, box_size, spec);
+        self.over.set_mark(index, box_size, spec);
         self.chart.touch();
     }
 
@@ -255,7 +257,7 @@ impl ChartEngine {
         // Bold text is wider: the layout's character width is measured again either way.
         if ok && (key == "fontPx" || key == "fontBold") {
             self.text.bold = self.chart.theme().font_bold;
-            self.feed.bold = self.text.bold;
+            self.over.bold = self.text.bold;
             let width = self.text.char_width(self.chart.theme().font_px);
             self.chart.set_char_width(width);
         }
@@ -457,27 +459,42 @@ impl ChartEngine {
         self.chart.precision() as u32
     }
 
-    /// Draw what changed since the last frame: the chart, the liquidation feed
-    /// over it, or both. Returns whether the chart was drawn.
-    pub fn draw(&mut self, now: f64) -> bool {
+    /// Draw what changed since the last frame: the chart, or only what moves over it.
+    /// Returns 2 for the chart, 1 for the crosshair or the countdown alone, else 0.
+    pub fn draw(&mut self, now: f64) -> u8 {
         let now = now as i64;
+        // Frames stop while the page is away or the computer asleep, and a browser may have let the pictures go.
+        if now - self.asked > 1000 {
+            self.chart.touch();
+        }
+        self.asked = now;
         let chart = self.chart.needs_render(now);
         if chart {
-            let frame = self.chart.render(now);
+            let frame = self.chart.render_base(now);
             self.gl.draw(frame);
             self.text.draw(frame);
         }
-        // Over a chart drawn anew, whose panes may have moved, or as a hit moves.
-        if chart || self.chart.needs_feed(now) {
-            let frame = self.chart.render_feed(now);
-            let blank = frame.vertex_count() == 0 && frame.texts.is_empty() && frame.icons.is_empty();
-            // No hit to show, and none shown: the canvas is left as it is rather than wiped and drawn again.
-            if !(blank && self.feed_blank) {
-                self.feed.draw_layer(frame, true);
+        // Over a chart drawn anew, whose panes may have moved, too.
+        let over = chart || self.chart.needs_over(now);
+        if over {
+            self.chart.render_over(now);
+        }
+        if over || self.chart.needs_feed(now) {
+            let blank = {
+                let feed = self.chart.render_feed(now);
+                feed.vertex_count() == 0 && feed.texts.is_empty() && feed.icons.is_empty()
+            };
+            if over {
+                self.over.draw_layer(self.chart.over(), true);
+                if !blank {
+                    self.over.draw_layer(self.chart.feed(), false);
+                }
+            } else if !(blank && self.feed_blank) {
+                self.over.draw_feed(self.chart.over(), self.chart.feed());
             }
             self.feed_blank = blank;
         }
-        chart
+        u8::from(chart) + u8::from(over)
     }
 
     pub fn take_events(&mut self) -> Array {
