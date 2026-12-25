@@ -758,8 +758,11 @@ mod tests {
         for x in &EXCHANGES {
             let limits = crate::limits::Limits::default();
             let order = signed(x, "POST", x.routes.iter().find(|(m, _)| *m == "POST").unwrap().1);
+            let from = Instant::now();
             let took = (0..10_000).filter(|_| room(&limits, x, &order, "greedy")).count();
-            assert!((90..=121).contains(&took), "{}: {took}", x.name);
+            // What came back while it asked: on a busy computer that is a second's worth.
+            let came_back = from.elapsed().as_secs_f64() * SIGNED.per_min / 60.0;
+            assert!(took >= 90 && took as f64 <= SIGNED.burst + came_back + 1.0, "{}: {took}", x.name);
             if x.path_room.is_none() {
                 assert!(room(&limits, x, &order, "somebody"), "{}", x.name);
             }

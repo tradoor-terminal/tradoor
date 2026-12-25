@@ -13,15 +13,16 @@ pub fn nice_step(raw: f64) -> f64 {
 }
 
 /// Round numbers spaced about `gap` pixels apart. On a log axis they are placed
-/// evenly in log space and rounded to two significant figures.
-pub fn price_ticks(scale: &PriceScale, gap: f64) -> Vec<f64> {
+/// evenly in log space and rounded to two significant figures. Never nearer than
+/// `least`, the step the labels are written to: closer, one was written again and again.
+pub fn price_ticks(scale: &PriceScale, gap: f64, least: f64) -> Vec<f64> {
     let (p_top, p_bottom) = (scale.price(scale.top), scale.price(scale.top + scale.height));
     let (lo, hi) = (p_bottom.min(p_top), p_bottom.max(p_top));
     let count = (scale.height / gap).floor().max(1.0);
     let mut out = Vec::new();
     match scale.mode {
         ScaleMode::Normal => {
-            let step = nice_step((hi - lo) / count);
+            let step = nice_step((hi - lo) / count).max(least);
             let mut v = (lo / step).ceil() * step;
             while v <= hi && out.len() < 64 {
                 out.push(if v.abs() < step * 1e-9 { 0.0 } else { v });
@@ -143,12 +144,16 @@ mod tests {
     fn ticks_cover_the_visible_range() {
         let mut s = PriceScale::new(ScaleMode::Normal, 0.0, 400.0, (0.0, 0.0));
         s.fit(64_010.0, 64_950.0);
-        let ticks = price_ticks(&s, 48.0);
+        let ticks = price_ticks(&s, 48.0, 0.0);
         assert!(ticks.len() >= 4 && ticks.len() <= 9, "{ticks:?}");
         assert!(ticks.windows(2).all(|w| w[1] > w[0]));
+        // A coin of eleven decimals over two of its steps: a label a step, not one written three times.
+        let mut s = PriceScale::new(ScaleMode::Normal, 0.0, 400.0, (0.0, 0.0));
+        s.fit(6.13e-9, 6.15e-9);
+        assert_eq!((price_ticks(&s, 48.0, 0.0).len() > 4, price_ticks(&s, 48.0, 1e-11).len() <= 3), (true, true));
         let mut l = PriceScale::new(ScaleMode::Log, 0.0, 400.0, (0.0, 0.0));
         l.fit(1.0, 100_000.0);
-        assert!(price_ticks(&l, 48.0).len() >= 5);
+        assert!(price_ticks(&l, 48.0, 0.0).len() >= 5);
         assert_eq!(step_decimals(&[0.001, 0.002]), 3);
     }
 

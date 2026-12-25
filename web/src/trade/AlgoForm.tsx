@@ -8,6 +8,7 @@ import { setDraft } from './chart-live';
 import { toast } from '../lib/toasts';
 import { runAlgo, stopAlgo, trade } from './client';
 import { coins, price } from './format';
+import { inFull } from './price-text';
 import { baseOf, isSpot, type AlgoSpec, type AlgoState, type BoundsAction } from './protocol';
 import { tl, tlf } from '../lib/i18n';
 import { Slider } from './Slider';
@@ -32,7 +33,7 @@ function Field(props: { label: string; tip?: string; value: string; set: (v: str
   const fit = (v: number, r: Slide) => Math.min(r.max, Math.max(r.min, Math.round(v / r.step) * r.step));
   const toPos = (v: number, r: Slide) => Math.min(1, Math.max(0, r.log ? Math.log(Math.max(v, r.min) / r.min) / Math.log(r.max / r.min) : (v - r.min) / (r.max - r.min)));
   const fromPos = (f: number, r: Slide) => fit(r.log ? r.min * (r.max / r.min) ** f : r.min + (r.max - r.min) * f, r);
-  const say = (v: number) => String(Number(v.toFixed(6)));
+  const say = (v: number) => inFull(Number(v.toFixed(6)));
   return (
     <label class="om-field" classList={{ slid: !!props.slide }} data-tip={props.tip}>
       <span>{tl(props.label)}</span>
@@ -125,7 +126,7 @@ export function AlgoForm(props: { kind: AlgoKind; account: string; coin: string;
       const end = i === 0 ? 'from' : i === n - 1 ? 'to' : undefined;
       return { price: px, label: end || n <= 12 ? `Scale ${i + 1}/${n}${sz > 0 ? ` · ${coins(sz, props.szDecimals)}` : ''}` : '', tone: 'entry' as const, field: end };
     });
-    setDraft(draftKey, { account: a, coin: props.coin, lines, move: (field, px) => (field === 'from' ? setFrom : setTo)(String(Number(px.toPrecision(6)))) });
+    setDraft(draftKey, { account: a, coin: props.coin, lines, move: (field, px) => (field === 'from' ? setFrom : setTo)(inFull(Number(px.toPrecision(6)))) });
   });
   onCleanup(() => setDraft(draftKey, null));
 
@@ -136,8 +137,8 @@ export function AlgoForm(props: { kind: AlgoKind; account: string; coin: string;
     const ref = buy ? b.bid : b.ask;
     const a = buy ? ref * (1 - offset) : ref * (1 + offset);
     const z = buy ? ref * (1 - offset - range) : ref * (1 + offset + range);
-    setFrom(String(Number(a.toPrecision(6))));
-    setTo(String(Number(z.toPrecision(6))));
+    setFrom(inFull(Number(a.toPrecision(6))));
+    setTo(inFull(Number(z.toPrecision(6))));
   };
 
   const spec = (buy: boolean): AlgoSpec | string => {

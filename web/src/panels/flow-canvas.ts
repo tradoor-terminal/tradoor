@@ -6,7 +6,7 @@
  */
 import { onCleanup } from 'solid-js';
 import { watchPixels } from '../lib/pixel-size';
-import { banded, type Band } from '../lib/format';
+import { banded, decimalsOf, type Band } from '../lib/format';
 import type { SizeUnit } from '../workspace/model';
 
 export interface Canvas {
@@ -94,10 +94,7 @@ export const sized = (qty: number, price: number, unit: SizeUnit): number => (un
 
 /** Decimals a price needs at this step: `0.5` one, `0.01` two, `5` none. */
 export function stepDecimals(step: number): number {
-  const s = String(Number(step.toPrecision(8)));
-  const dot = s.indexOf('.');
-  if (s.includes('e-')) return Number(s.split('e-')[1]);
-  return dot === -1 ? 0 : s.length - dot - 1;
+  return decimalsOf(Number(step.toPrecision(8)));
 }
 
 /** The filter's choices, in dollars. */

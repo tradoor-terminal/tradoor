@@ -3,7 +3,7 @@
  * of its own, loaded by the chart worker the first time a chart pages back
  * through an exchange — every visitor's worker would carry it otherwise.
  */
-import { held, months, monthAfter, monthOf, STORABLE, touch, type Held } from './candle-store';
+import { forget, held, months, monthAfter, monthOf, STORABLE, touch, type Held } from './candle-store';
 import { keepSettings, makeRoom, storeMonth } from './candle-keep';
 import type { Cols } from './history';
 
@@ -70,6 +70,11 @@ export async function read(key: string, before: number, want: number, decode: (b
     const [record] = await months(key, m, m);
     if (!record) break;
     const cols = decode(await inflate(record.data));
+    // Up to 2026-12-25 a price under 0.0000001 was kept as 0 (tdc-write scaleOf): let go of, and fetched again.
+    if (cols.close[0] === 0) {
+      await forget(h.market);
+      return null;
+    }
     parts.unshift(cols);
     rows += cols.time.length;
     first = m;

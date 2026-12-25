@@ -72,6 +72,17 @@ Deno.test('the fewest decimals that hold every value whole', () => {
   assertEquals(scaleOf([1, 2], [0.5]), 1, 'every column counts');
 });
 
+Deno.test('a price of many zeros is kept, never as 0', () => {
+  assertEquals(scaleOf([6.13e-9, 6.15e-9]), 11);
+  assertEquals(scaleOf([5.49e-8], [5.51e-8]), 10);
+  assertEquals(scaleOf([2.2631e-10]), 14);
+  assertEquals(scaleOf([4.0077e-6, 4.007215e-6]), 12);
+  const t = Date.UTC(2026, 10, 1);
+  const c = bars([[t, 6.13e-9, 6.2e-9, 6.11e-9, 6.151e-9, 1e9, 5e8], [t + 60_000, 6.151e-9, 6.16e-9, 6.1e-9, 6.12e-9, 2e9, 1e9]]);
+  const back = decode(encodeTdc('1m', c)!).cols;
+  assertEquals([back.open, back.high, back.low, back.close].map((k) => k.map((v) => Number(v.toPrecision(8)))), [c.open, c.high, c.low, c.close]);
+});
+
 Deno.test('candles written as the codec writes them read back to the same figures', () => {
   const t = Date.UTC(2026, 10, 1);
   const c = bars([

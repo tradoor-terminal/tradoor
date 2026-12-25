@@ -16,7 +16,7 @@ import type { CandleSeries, Cols } from './history';
 import type { SecondBar, SecondsIn, SecondsOut } from './seconds-worker';
 import type { SocketState, StreamListener } from './streams';
 import { KEYS } from './cols';
-import { decimalsOf, MAX_PRICE_DECIMALS } from '../lib/format';
+import { decimalsOf, mostDecimals } from '../lib/format';
 import { MAX_BARS } from '../lib/tape';
 
 /** Seconds held per market at most: about two days. Past it the oldest go. */
@@ -340,7 +340,7 @@ async function priceStep(minutes: CandleSeries): Promise<number> {
   for (let i = Math.max(0, c.time.length - 500); i < c.time.length; i += 1) {
     digits = Math.max(digits, decimalsOf(c.open[i]!), decimalsOf(c.high[i]!), decimalsOf(c.low[i]!), decimalsOf(c.close[i]!));
   }
-  return 10 ** -Math.min(digits, MAX_PRICE_DECIMALS);
+  return 10 ** -Math.min(digits, mostDecimals(c.close[c.time.length - 1] ?? 0));
 }
 
 /** A market's ticks or ranges, shared by every chart of the same ones. `minutes`: its minute bars, which a range's price step is read off. */

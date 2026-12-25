@@ -51,6 +51,12 @@ body {
 }
 /* A button's words are never selected, nor a checkbox's label or the order panels' words (Trade, Positions): a press held on one, on a phone above all, picked its text and brought up the copy menu. */
 button, [role^='menuitem'], [role='tab'], [role='option'], label:has(> input[type='checkbox']), label:has(> input[type='radio']), .tradepanel { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+/* By touch, nothing around a chart is: a finger held on one for its crosshair made an iPhone select the
+   nearest words it could, the version in the corner. What is read at length still is. */
+@media (pointer: coarse) {
+  .shell { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  .dialog, .journal, .msgr-text { user-select: text; -webkit-user-select: text; -webkit-touch-callout: default; }
+}
 /* What is typed in stays selectable, inside a bar that is not. */
 input, textarea, [contenteditable='true'] { user-select: text; -webkit-user-select: text; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; }
@@ -643,6 +649,8 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 .toolbar.fold4 .tb-word { display: none; }
 .toolbar.fold4 > select { max-width: 78px; }
 .toolbar.fold5 .sep, .toolbar.fold5 .live .state { display: none; }
+/* A price of eleven decimals lost its last at a phone's edge. */
+.toolbar.fold5 .live .num.long { font-size: .59375rem; }
 .menu.fp-menu { min-width: 0; width: 214px; max-width: calc(100% - 8px); }
 .tb.chart-type { gap: 6px; }
 .menu.type-menu { min-width: 168px; padding: 3px 0; }
@@ -838,6 +846,8 @@ input.box:focus { border-color: var(--primary); outline: 0; }
   /* The symbol, then the four prices at the legend's own size, then the bar's change; its volume sits by the Volume row. */
   .legend .line { gap: 1px 8px; }
   .legend .line .ohlc { order: 1; flex-basis: 100%; gap: 8px; }
+  /* Four prices of ten decimals ran under the axis: two by two. */
+  .legend .line .ohlc.long { display: grid; grid-template-columns: auto auto; justify-content: start; gap: 1px 10px; }
   .legend .line .chg { order: 2; flex-basis: 100%; }
 }
 .rangebar { display: flex; align-items: center; gap: 1px; flex: 0 0 22px; height: 22px; padding: 0 4px; border-top: 1px solid var(--border); background: var(--surface-2); font-size: .6875rem; white-space: nowrap; overflow: hidden; }

@@ -11,6 +11,7 @@
  * sides of a spot order take coins.
  */
 import { baseOf, freeFor, isSpot, LEFT, spotPair, SPOT_QUOTE, VENUE_INFO, type AccountRef, type Fill, type FundingPay, type Guards, type Holding, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position, type Tif, type Venue } from '../protocol';
+import { decimalsOf } from '../../lib/format';
 import { positionFills } from '../position-fills';
 import { midOf, reprice } from '../reprice';
 import { childOf, emptyState, Follows, guard, isPartial, marketBound, NO_SUCH, notNow, num, partialSize, Reading, SPOT_REDUCE, SPOT_UNREAD, spotRefusal, throttle, tpslOf, unanswered, USDC_UNREAD, type Candle, type Child, type ChildNow, type Conn, type Env, type Hub, type Look } from './common';
@@ -33,9 +34,9 @@ export interface Market extends MarketInfo {
 }
 
 /** A number as an exchange takes it: a plain decimal string, never an exponent. */
-export const fixed = (v: number, decimals: number): string => v.toFixed(Math.max(0, Math.min(12, decimals)));
-/** The decimals a step is written with: 3 for 0.001, none for 10. */
-export const decimals = (step: number): number => (step.toFixed(12).replace(/0+$/, '').split('.')[1] ?? '').length;
+export const fixed = (v: number, decimals: number): string => v.toFixed(Math.max(0, Math.min(20, decimals)));
+/** The decimals a step is written with: 3 for 0.001, none for 10, 13 for BABYDOGE's on Bybit spot, whose prices went as "0". */
+export const decimals = (step: number): number => (step > 0 && step < 1e-9 ? decimalsOf(Number(step.toPrecision(6))) : (step.toFixed(12).replace(/0+$/, '').split('.')[1] ?? '').length);
 /** Coins on the market's grid: rounded down, never more than asked. */
 export const onStep = (m: Market, size: number): number => num(fixed(Math.floor(size / m.step + 1e-9) * m.step, m.szDecimals));
 /** What goes on again of an order taken off to move it, by what its cancel says had filled: 0, too little for an order of its own. */

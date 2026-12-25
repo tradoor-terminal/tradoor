@@ -30,7 +30,7 @@ type FpKit = typeof import('../lib/fp-kit');
 let kitLoaded: FpKit | null = null;
 import { FOOTPRINT_EXTRAS, FOOTPRINT_MODES } from '../workspace/model';
 import { useDismiss } from '../lib/dismiss';
-import { decimalsOf, formatPrice, marketPrice, MAX_PRICE_DECIMALS } from '../lib/format';
+import { decimalsOf, formatPrice, marketPrice, mostDecimals } from '../lib/format';
 import type { LastPrice } from '../lib/last-price';
 import { Icon, type IconName } from '../lib/icons';
 import { readJson, readPref, writePref } from '../lib/prefs';
@@ -2834,7 +2834,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                 {(l) => (
                   <>
                     {/* Each figure apart from its letter, coloured as its bar: run together, O3.2316H… was hard to read. */}
-                    <span class="num ohlc" classList={{ bull: l().up, bear: !l().up }}>
+                    <span class="num ohlc" classList={{ bull: l().up, bear: !l().up, long: l().ohlc.length > 50 }}>
                       <For each={l().ohlc.split(/\s+/)}>
                         {(part) => (
                           <span>
@@ -3478,7 +3478,7 @@ function LiveBadge(props: { market: string; live: LiveStatus; relayed: boolean; 
     const p = props.price;
     if (!p || !Number.isFinite(p.price)) return '';
     // The chart's own precision stands, even past the cap that keeps float noise out.
-    digits = Math.max(p.precision, Math.min(MAX_PRICE_DECIMALS, Math.max(digits, decimalsOf(p.price))));
+    digits = Math.max(p.precision, Math.min(mostDecimals(p.price), Math.max(digits, decimalsOf(p.price))));
     return marketPrice(props.market, p.price, digits);
   };
   const state = () => (props.replay ? REPLAY_BADGE : LIVE[props.live]);
@@ -3491,7 +3491,7 @@ function LiveBadge(props: { market: string; live: LiveStatus; relayed: boolean; 
       <Show when={props.relayed}>
         <span class="state dim">RELAY</span>
       </Show>
-      <span class="num" classList={{ bull: direction() > 0, bear: direction() < 0, muted: direction() === 0 }}>
+      <span class="num" classList={{ bull: direction() > 0, bear: direction() < 0, muted: direction() === 0, long: text().length > 12 }}>
         {text()}
       </span>
     </span>

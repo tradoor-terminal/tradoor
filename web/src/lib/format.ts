@@ -2,33 +2,34 @@
  *  so precision comes from the value or the instrument, never a constant. */
 import { inBillions } from './markets';
 
-export const MAX_PRICE_DECIMALS = 8;
+/** The most decimals a price of this size is written with. Eight keep a computed one's
+ *  float noise out; one under 0.0001 has seven figures: a coin at 0.00000000615 read
+ *  as 0.00000001 everywhere. As crates/core has it. */
+export const mostDecimals = (v: number): number => (v > 0 && v < 1e-4 ? 7 - Math.ceil(Math.log10(v)) : 8);
 
 /** Decimals a number actually carries, including below 1e-6 where JavaScript
  *  switches to exponent notation. */
 export function decimalsOf(v: number): number {
-  if (!Number.isFinite(v)) return 0;
-  const s = String(Math.abs(v));
-  const e = s.indexOf('e');
-  const mantissa = e === -1 ? s : s.slice(0, e);
-  const dot = mantissa.indexOf('.');
-  const inMantissa = dot === -1 ? 0 : mantissa.length - dot - 1;
-  return e === -1 ? inMantissa : Math.max(0, inMantissa - Number(s.slice(e + 1)));
+  const [mantissa, e = 0] = String(v).split('e');
+  return Math.max(0, (mantissa!.split('.')[1] ?? '').length - +e);
 }
+
+/** A number as a field holds it, never an exponent: JavaScript writes 6.15e-9 for anything under 0.000001. */
+export const inFull = (v: number): string => (String(v).includes('e-') ? v.toFixed(Math.min(20, decimalsOf(v))) : String(v));
 
 function bucket(abs: number): number {
   if (abs === 0 || abs >= 1000) return 2;
   if (abs >= 1) return 4;
   if (abs >= 0.01) return 5;
   if (abs >= 0.0001) return 6;
-  return MAX_PRICE_DECIMALS;
+  return Math.max(8, mostDecimals(abs) - 4);
 }
 
 /** Decimals for one quoted price when the instrument's precision is not known.
  *  Only for traded prices: computed values carry float noise. */
 export function priceDecimals(v: number | null | undefined): number {
   if (v === null || v === undefined || !Number.isFinite(v)) return 2;
-  return Math.min(MAX_PRICE_DECIMALS, Math.max(bucket(Math.abs(v)), decimalsOf(v)));
+  return Math.min(mostDecimals(Math.abs(v)), Math.max(bucket(Math.abs(v)), decimalsOf(v)));
 }
 
 /** Decimals for a price worked out or dragged rather than quoted, where the

@@ -11,7 +11,7 @@ import { toast } from '../lib/toasts';
 import { cancel, closePrefs, exits, flatten, order } from './client';
 import { fromRight, litShare, shareOf } from './dialog-fit';
 import { coins, pct, price, usd } from './format';
-import { unread } from './price-text';
+import { inFull, unread } from './price-text';
 import { exitPnl, roiText, roiTyped } from './liq';
 import { baseOf, isExit, LEFT, VENUE_INFO, type AccountRef, type OpenOrder, type Position } from './protocol';
 import { Slider } from './Slider';
@@ -71,26 +71,25 @@ function Card(props: { title: string; at: Anchor; onClose: () => void; children:
 
 /** The position at a glance: how much, where it began, where it is, where it would be liquidated. */
 function Facts(props: { p: Position; mark: number; liq: number | null; dec: number }) {
+  const said = () => [`${props.p.size > 0 ? '' : '−'}${coins(props.p.size, props.dec)}`, price(props.p.entry), price(props.mark), props.liq ? price(props.liq) : '—'];
   return (
-    <div class="om-dlg-facts num">
+    // Four long ones (a coin of eleven decimals, held in billions) go two by two: in one row they left the panel.
+    <div class="om-dlg-facts num" classList={{ two: said().join('').length > 38 }}>
       <span>
         <i>{tl('Size')}</i>
-        <b classList={{ bull: props.p.size > 0, bear: props.p.size < 0 }}>
-          {props.p.size > 0 ? '' : '−'}
-          {coins(props.p.size, props.dec)}
-        </b>
+        <b classList={{ bull: props.p.size > 0, bear: props.p.size < 0 }}>{said()[0]}</b>
       </span>
       <span>
         <i>{tl('Entry')}</i>
-        <b>{price(props.p.entry)}</b>
+        <b>{said()[1]}</b>
       </span>
       <span>
         <i>{tl('Mark')}</i>
-        <b>{price(props.mark)}</b>
+        <b>{said()[2]}</b>
       </span>
       <span>
         <i>{tl('Liq.')}</i>
-        <b class="warn">{props.liq ? price(props.liq) : '—'}</b>
+        <b class="warn">{said()[3]}</b>
       </span>
     </div>
   );
@@ -111,7 +110,7 @@ function Part(props: { qty: string; set: (v: string) => void; size: number; dec:
       <div class="om-dlg-chips">
         <For each={props.shares}>
           {(f) => (
-            <button classList={{ on: lit() === f }} disabled={!(shareOf(props.size, f, props.dec) > 0)} onClick={() => (setPicked(f), props.set(String(shareOf(props.size, f, props.dec))))}>
+            <button classList={{ on: lit() === f }} disabled={!(shareOf(props.size, f, props.dec) > 0)} onClick={() => (setPicked(f), props.set(inFull(shareOf(props.size, f, props.dec))))}>
               {f * 100}%
             </button>
           )}
@@ -131,7 +130,7 @@ export function TpslDialog(props: { a: AccountRef; p: Position; mark: number; li
   const size = () => Math.abs(p().size);
   const own = (tp: boolean) => props.orders.find((o) => o.coin === p().coin && isExit(o) && /take profit/i.test(o.kind) === tp && (o.positionTpsl || Math.abs(o.size - size()) < 1e-9));
   const [part, setPart] = createSignal(false);
-  const [qty, setQty] = createSignal(String(Number((size() / 2).toFixed(props.dec))));
+  const [qty, setQty] = createSignal(inFull(Number((size() / 2).toFixed(props.dec))));
   const shown = () => (part() ? Math.min(size(), n(qty())) : size());
   const signed = () => (p().size > 0 ? shown() : -shown());
   /** The margin behind what is closed: the position's, in proportion. */
@@ -153,14 +152,14 @@ export function TpslDialog(props: { a: AccountRef; p: Position; mark: number; li
   /** One side's fields: its price and its ROI, kept in step, and a slider of ROI. */
   const side = (tp: boolean) => {
     const was = own(tp)?.trigger ?? null;
-    const [px, setPx] = createSignal(was ? String(was) : '');
+    const [px, setPx] = createSignal(was ? inFull(was) : '');
     const [roi, setRoi] = createSignal(was ? roiText(tp, roiAt(was)) : '');
     const fromPrice = (v: string) => (setPx(v), setRoi(n(v) > 0 ? roiText(tp, roiAt(n(v))) : ''));
     const fromRoi = (v: string) => {
       setRoi(v);
       const r = roiTyped(tp, v);
       const to = r === null ? 0 : priceAt(r);
-      setPx(to > 0 ? String(Number(to.toPrecision(6))) : '');
+      setPx(to > 0 ? inFull(Number(to.toPrecision(6))) : '');
     };
     /** How far along its slider it is, in percent: a TP's gain, a stop's loss; nothing on the other side of the entry. */
     const along = () => Math.max(0, (roiTyped(tp, roi()) ?? 0) * (tp ? 100 : -100));
@@ -218,7 +217,7 @@ export function TpslDialog(props: { a: AccountRef; p: Position; mark: number; li
     <Card title={tlf('{0} take profit and stop', p().coin)} at={props.at} onClose={props.onClose}>
       <Facts p={p()} mark={props.mark} liq={props.liq} dec={props.dec} />
       <div class="om-dlg-tabs">
-        <button classList={{ on: !part() }} onClick={() => (setPart(false), tp.fromPrice(tp.was ? String(tp.was) : ''), sl.fromPrice(sl.was ? String(sl.was) : ''))} data-tip="The position's own: they close all of it, however it grows or shrinks, and replace those it had">
+        <button classList={{ on: !part() }} onClick={() => (setPart(false), tp.fromPrice(tp.was ? inFull(tp.was) : ''), sl.fromPrice(sl.was ? inFull(sl.was) : ''))} data-tip="The position's own: they close all of it, however it grows or shrinks, and replace those it had">
           {tl('Entire')}
         </button>
         {/* A part's are new orders beside the position's own: their boxes start empty. */}
@@ -236,10 +235,10 @@ export function TpslDialog(props: { a: AccountRef; p: Position; mark: number; li
               <h4>{tl(s.tp ? 'Take profit' : 'Stop loss')}</h4>
               {/* The stop moved to where the position came in: at the entry, or where closing makes nothing after fees. */}
               <Show when={!s.tp}>
-                <button class="om-dlg-mini" data-tip="Stop at the entry price" onClick={() => s.fromPrice(String(p().entry))}>
+                <button class="om-dlg-mini" data-tip="Stop at the entry price" onClick={() => s.fromPrice(inFull(p().entry))}>
                   {tl('Entry')}
                 </button>
-                <button class="om-dlg-mini" data-tip="Stop where closing makes nothing, after the fees in and out" onClick={() => s.fromPrice(String(Number(breakEven().toPrecision(6))))}>
+                <button class="om-dlg-mini" data-tip="Stop where closing makes nothing, after the fees in and out" onClick={() => s.fromPrice(inFull(Number(breakEven().toPrecision(6))))}>
                   B/E
                 </button>
               </Show>
@@ -252,8 +251,8 @@ export function TpslDialog(props: { a: AccountRef; p: Position; mark: number; li
                   inputmode="decimal"
                   value={s.px()}
                   onInput={(e) => s.fromPrice(e.currentTarget.value)}
-                  {...pickPrice((v) => s.fromPrice(String(Number(v.toPrecision(6)))))}
-                  onFocus={() => (setFocus(s.tp ? 'tp' : 'sl'), pickPrice((v) => s.fromPrice(String(Number(v.toPrecision(6))))).onFocus())}
+                  {...pickPrice((v) => s.fromPrice(inFull(Number(v.toPrecision(6)))))}
+                  onFocus={() => (setFocus(s.tp ? 'tp' : 'sl'), pickPrice((v) => s.fromPrice(inFull(Number(v.toPrecision(6))))).onFocus())}
                 />
                 <Show when={s.px()}>
                   <button class="tb" data-tip="Take it off" onClick={(e) => (e.preventDefault(), s.fromPrice(''))}>
@@ -309,8 +308,8 @@ export function CloseDialog(props: { a: AccountRef; p: Position; mark: number; l
   const p = () => props.p;
   const size = () => Math.abs(p().size);
   const [limit, setLimit] = createSignal(false);
-  const [px, setPx] = createSignal(String(props.mark || ''));
-  const [qty, setQty] = createSignal(String(Number((size() / 2).toFixed(props.dec))));
+  const [px, setPx] = createSignal(props.mark ? inFull(props.mark) : '');
+  const [qty, setQty] = createSignal(inFull(Number((size() / 2).toFixed(props.dec))));
   const [busy, setBusy] = createSignal(false);
   const shown = () => Math.min(size(), n(qty()));
   const at = () => (limit() ? n(px()) : props.mark);
@@ -339,7 +338,7 @@ export function CloseDialog(props: { a: AccountRef; p: Position; mark: number; l
       <Show when={limit()}>
         <label class="om-dlg-box">
           <span>{tl('Limit price')}</span>
-          <input class="num" inputmode="decimal" value={px()} onInput={(ev) => setPx(ev.currentTarget.value)} {...pickPrice((v) => setPx(String(Number(v.toPrecision(6)))))} />
+          <input class="num" inputmode="decimal" value={px()} onInput={(ev) => setPx(ev.currentTarget.value)} {...pickPrice((v) => setPx(inFull(Number(v.toPrecision(6)))))} />
         </label>
       </Show>
       <Part qty={qty()} set={setQty} size={size()} dec={props.dec} coin={baseOf(p().coin)} shares={[...closePrefs().parts.filter((x) => x > 0 && x < 100).map((x) => x / 100), 1]} />

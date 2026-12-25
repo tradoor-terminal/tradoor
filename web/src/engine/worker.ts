@@ -9,7 +9,7 @@ import secondsUrl from './seconds.ts?worker&url';
 import keptUrl from './kept.ts?worker&url';
 import ratioUrl from './ratio.ts?worker&url';
 import treeUrl from './start-tree.ts?worker&url';
-import { decimalsOf, MAX_PRICE_DECIMALS } from '../lib/format';
+import { decimalsOf, mostDecimals } from '../lib/format';
 import { demoHit } from '../lib/demo';
 import { same } from '../lib/same';
 import { errorText } from '../lib/error-text';
@@ -188,12 +188,8 @@ function barCols(bars: readonly Bar[]): Cols {
 
 /** The decimals an instrument trades at, read off its recent prices. */
 function precisionOf(c: Cols): number {
-  let digits = 2;
-  for (let i = Math.max(0, c.time.length - 500); i < c.time.length; i += 1) {
-    digits = Math.max(digits, decimalsOf(c.open[i]!), decimalsOf(c.high[i]!), decimalsOf(c.low[i]!), decimalsOf(c.close[i]!));
-    if (digits >= MAX_PRICE_DECIMALS) return MAX_PRICE_DECIMALS;
-  }
-  return digits;
+  const prices = KEYS.slice(1, 5).flatMap((key) => [...c[key].slice(-500)]);
+  return Math.min(mostDecimals(c.close.at(-1)!), Math.max(2, ...prices.map(decimalsOf)));
 }
 
 /** Bars as the engine takes them: a column each, in the order of KEYS. */
@@ -267,7 +263,8 @@ function combiner(timeframe: string, history: Cols): (k: KlineMsg) => KlineMsg |
       if (p.low < low) low = p.low;
       volume += p.volume;
     }
-    return { kind: 'kline', openTime: open, open: first.open, high, low, close: last.close, volume, lastTradeId: 0, closed: false };
+    // The last part's close, and its last trade: without that, every trade already in it was counted once more.
+    return { ...last, openTime: open, open: first.open, high, low, volume, closed: false };
   };
 }
 

@@ -4,7 +4,7 @@
 use tradoor_core::num::Within;
 use tradoor_core::chart::{cut_front, engine_series_with, EngineSeries};
 use tradoor_core::indicators::Series;
-use tradoor_core::format::{format_billions, format_compact, format_countdown, format_price, format_turnover, price_precision};
+use tradoor_core::format::{format_billions, format_compact, format_countdown, format_price, format_turnover, format_volume, price_precision, three_figures};
 use tradoor_core::live::LiveBar;
 use tradoor_core::indicators::profile::value_area;
 use tradoor_core::indicators::bar_delta;
@@ -1794,7 +1794,7 @@ impl Chart {
 
     /// The exchange's tick decimals, when known; otherwise read off the prices.
     pub fn set_price_decimals(&mut self, decimals: Option<usize>) {
-        self.precision_override = decimals.map(|d| d.clamp(0, 10));
+        self.precision_override = decimals.map(|d| d.min(16));
         self.touch();
     }
 
@@ -1806,6 +1806,11 @@ impl Chart {
 
     pub fn precision(&self) -> usize {
         self.precision_override.unwrap_or(self.precision)
+    }
+
+    /// The step a pane's labels are written to: the price's own, or 0 where they take the decimals they need.
+    fn least_step(&self, group: Group) -> f64 {
+        if group == Group::Price && !self.billions { 10f64.powi(-(self.precision() as i32)) } else { 0.0 }
     }
 
     pub fn set_price_billions(&mut self, billions: bool) {
@@ -3016,7 +3021,7 @@ impl Chart {
             let axes = self.styles.number("chart", "gridAxes", 0.0);
             for pane in self.panes.iter().filter(|p| !p.over && axes != 2.0) {
                 f.clip(Some(pane.plot));
-                for v in ticks::price_ticks(&pane.scale, 30.0) {
+                for v in ticks::price_ticks(&pane.scale, 30.0, self.least_step(pane.group)) {
                     f.hline(0.0, plot_w, pane.scale.y(v) as f32, 1.0, color);
                 }
             }
@@ -3077,8 +3082,9 @@ impl Chart {
         let dpr = f.dpr;
         let (body_dev, wick) = candle_widths(self.time.bar_spacing, dpr);
         let body = body_dev / dpr;
-        // The newest volume bar on screen, tagged on the axis as a study's last value is.
-        let mut volume_tag: Option<(f32, f64, Color)> = None;
+        // The volume's figures on the axis, as a price's are: the live bar's filled and, scrolled
+        // back, the last one on screen's outlined.
+        let mut volume_tags: Vec<(f32, f64, Color, bool)> = Vec::new();
         if !tpo && !foot && !self.hidden.contains("volume") {
             let k = self.per_column(dpr);
             let max_vol = self.joined_bar(i0, i1).map_or(0.0, |b| b.volume);
@@ -3095,9 +3101,19 @@ impl Chart {
                     let base = if b.close >= b.open { up } else { down };
                     let x = f.snap(self.time.x(i as f64) as f32);
                     marks.add(f, x, y, floor, body, if b.live { base.with_alpha(0x25) } else { base });
-                    volume_tag = Some((y, b.volume, base.with_alpha(255)));
                 }
                 marks.done(f);
+                let shown = self.last_shown();
+                let old = shown + 1 < n;
+                for (i, outline) in [(n - 1, false), (shown, true)] {
+                    if if outline { !old || self.styles.of("price", "edgeValues").off } else { self.apart } {
+                        continue;
+                    }
+                    if let Some(b) = self.bar(i) {
+                        let y = floor - h * (b.volume / max_vol).min(1.0) as f32;
+                        volume_tags.push((y, b.volume, if b.close >= b.open { up } else { down }.with_alpha(255), outline));
+                    }
+                }
             }
         }
         // A line through the closes in place of the candles, where the chart asks for one.
@@ -3580,10 +3596,16 @@ impl Chart {
             let bg = a.color.unwrap_or(t.alert).with_alpha(255);
             badges.push(Badge { pane: 0, y: price.scale.y(a.price) as f32, text: self.price_text(a.price, 0.0), bg, fg: bg.contrast_text(), mark: None, outline: false });
         }
-        if let Some((y, volume, bg)) = volume_tag {
-            // A low bar's tag stays whole above the time axis.
-            let y = y.min(price.plot.bottom() - badge_h / 2.0);
-            badges.push(Badge { pane: 0, y, text: tradoor_core::format::format_volume(volume), bg, fg: bg.contrast_text(), mark: None, outline: false });
+        // The lowest first: it stays whole above the time axis, and the other above it.
+        if volume_tags.len() == 2 && volume_tags[0].0 < volume_tags[1].0 {
+            volume_tags.swap(0, 1);
+        }
+        let mut lowest = price.plot.bottom() - badge_h / 2.0;
+        for (y, volume, color, outline) in volume_tags {
+            let y = y.min(lowest);
+            lowest = y - badge_h;
+            let (bg, fg) = if outline { (color.readable_on(t.background), color.readable_on(t.background)) } else { (color, color.contrast_text()) };
+            badges.push(Badge { pane: 0, y, text: format_volume(volume), bg, fg, mark: None, outline });
         }
         // Scrolled back, a study's value at the plot's right edge is written too, outlined;
         // a series shifted on into the future is read as far as the plot shows it.
@@ -3625,14 +3647,14 @@ impl Chart {
         for (pi, pane) in self.panes.iter().enumerate().filter(|(_, p)| !p.over) {
             let axis = Rect { x: plot_w, y: pane.plot.y, w: self.axis_width, h: pane.plot.h };
             // A label every 30 to 60 pixels, as dense as the badges between them allow.
-            let ticks = ticks::price_ticks(&pane.scale, 30.0);
+            let ticks = ticks::price_ticks(&pane.scale, 30.0, self.least_step(pane.group));
             let decimals = match pane.group {
                 Group::Price => p,
                 Group::Pct | Group::Stoch => 2,
                 _ => ticks::step_decimals(&ticks).max(2),
             };
             let step = if ticks.len() > 1 { (ticks[1] - ticks[0]).abs() } else { 0.0 };
-            let label = |v: f64| if pane.group == Group::Price && self.billions { format_billions(v, step) } else if matches!(pane.group, Group::Oi | Group::Delta | Group::Cvd | Group::Volume) || matches!(pane.group, Group::Formula(_)) && v.abs() >= 1e4 { if v.abs() < 1.0 && v != 0.0 { tradoor_core::format::format_volume(v) } else { format_compact(v) } } else { format_price(v, Some(decimals)) };
+            let label = |v: f64| if pane.group == Group::Price && self.billions { format_billions(v, step) } else if matches!(pane.group, Group::Oi | Group::Delta | Group::Cvd | Group::Volume) || matches!(pane.group, Group::Formula(_)) && v.abs() >= 1e4 { if v.abs() < 1.0 && v != 0.0 { format_volume(v) } else { format_compact(v) } } else { format_price(v, Some(decimals)) };
             for v in ticks {
                 let y = pane.scale.y(v) as f32;
                 let near_badge = badges.iter().any(|b| b.pane == pi && (b.y - y).abs() < badge_h);
@@ -4381,7 +4403,7 @@ impl Chart {
             ohlc: format!("O{}  H{}  L{}  C{}", fp(b.open), fp(b.high), fp(b.low), fp(b.close)),
             change: format!("{sign}{} ({sign}{}%)", fp(diff), tradoor_core::format::fixed(pct, 2)),
             up: diff >= 0.0,
-            volume: format!("Vol {}", tradoor_core::format::format_volume(b.volume)),
+            volume: format!("Vol {}", format_volume(b.volume)),
             values,
             cursor: self
                 .crosshair
@@ -4408,21 +4430,18 @@ impl Chart {
         match group {
             Group::Price => self.price_text(v, 0.0),
             // Under one coin as figures, not 0.00: a tick bar trades a few thousandths.
-            Group::Oi | Group::Delta | Group::Cvd | Group::Volume if v.abs() < 1.0 => tradoor_core::format::format_volume(v),
-            Group::Oi | Group::Delta | Group::Cvd | Group::Volume => format_compact(v),
+            Group::Volume => format_volume(v),
+            Group::Oi | Group::Delta | Group::Cvd if v.abs() < 1.0 => format_volume(v),
+            Group::Oi | Group::Delta | Group::Cvd => format_compact(v),
             // A formula's own pane holds whatever it works out: decimals by its size, read with no logarithm.
             // Ten thousand and up as 85.34K, 420.8M, 1.49B: a CVD in dollars runs to ten digits.
             Group::Formula(_) if v.abs() >= 1e4 => format_compact(v),
             Group::Formula(_) => {
                 let a = v.abs();
-                format_price(v, Some(if a >= 100.0 { 2 } else if a >= 1.0 { 3 } else if a >= 0.01 { 4 } else { 6 }))
+                format_price(v, Some(if a >= 100.0 { 2 } else if a >= 1.0 { 3 } else if a >= 0.01 { 4 } else { three_figures(a, 6) }))
             }
             // Two decimals, or three figures under one: a MACD on a two-cent coin is 0.0000312, not 0.00.
-            _ => {
-                let a = v.abs();
-                let d = if a >= 1.0 || a == 0.0 || !a.is_finite() { 2 } else { ((-a.log10()).floor() as usize + 3).clamp(2, 8) };
-                format_price(v, Some(d))
-            }
+            _ => format_price(v, Some(three_figures(v, 2))),
         }
     }
 
@@ -5389,7 +5408,7 @@ impl Chart {
         } else {
             let (i0, i1) = self.visible_indices(0.0);
             let (lo, hi) = self.pane_extent(group, i0, i1);
-            (hi.abs().max(lo.abs()).max(hi - lo) * 1e-4).max(1e-12)
+            (hi.abs().max(lo.abs()).max(hi - lo) * 1e-4).max(1e-15)
         };
         self.set_manual(pane, |scale| {
             let (lo, hi) = scale.range;
@@ -6807,12 +6826,36 @@ mod tests {
     fn the_newest_volume_is_tagged_on_the_axis_as_an_indicator_is_and_goes_with_it() {
         let mut c = chart();
         let newest = c.candles.last().map(|b| b.volume).unwrap();
-        let text = tradoor_core::format::format_volume(newest);
+        let text = format_volume(newest);
         let right = c.panes[0].plot.right();
         let tagged = |c: &mut Chart| c.render(1_800_000_000_000).texts.iter().any(|t| t.text == text && t.x > right);
         assert!(tagged(&mut c), "the newest bar's volume on the price axis");
         c.set_hidden("volume");
         assert!(!tagged(&mut c), "Volume off, its tag goes too");
+    }
+
+    #[test]
+    fn scrolled_back_the_live_volume_stays_and_the_old_one_is_outlined() {
+        let mut c = chart();
+        let b = candles(501)[500];
+        c.set_live(Some(LiveBar { open_time: b.open_time, open: b.open, high: b.high, low: b.low, close: b.close, volume: 101_680.0, closed: false }));
+        let texts = |c: &mut Chart, text: &str| {
+            let right = c.panes[0].plot.right();
+            c.render(1_800_000_000_000).texts.iter().filter(|t| t.x > right && t.text == text).map(|t| (t.y, t.color)).collect::<Vec<_>>()
+        };
+        assert_eq!(texts(&mut c, "101.68K").len(), 1, "at the end: the live one alone");
+        c.pointer_down(300.0, 200.0, 0);
+        c.pointer_move(700.0, 200.0);
+        c.pointer_up(700.0, 200.0);
+        let shown = c.last_shown();
+        assert!(shown < 499);
+        let old = format_volume(c.bar(shown).unwrap().volume);
+        let (live, old) = (texts(&mut c, "101.68K"), texts(&mut c, &old));
+        assert_eq!((live.len(), old.len()), (1, 1));
+        // Filled, words stand out of the colour; outlined, they are the colour. Never one over the other.
+        assert!(live[0].1 != old[0].1 && (live[0].0 - old[0].0).abs() >= c.theme.font_px + 5.9, "{live:?} {old:?}");
+        c.set_styles("price/edgeValues=,1,1");
+        assert_eq!(texts(&mut c, "101.68K").len(), 1);
     }
 
     #[test]

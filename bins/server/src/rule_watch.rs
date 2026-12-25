@@ -424,7 +424,7 @@ fn decimals_of(close: f64) -> u8 {
         c if c >= 10.0 => 3,
         c if c >= 1.0 => 4,
         c if c >= 0.01 => 6,
-        _ => 8,
+        c => tradoor_core::format::three_figures(c, 8) as u8,
     }
 }
 

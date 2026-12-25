@@ -1563,7 +1563,7 @@ export class BitgetConn implements Conn {
 }
 
 /** A number as Bitget takes it: a plain decimal string, never an exponent. */
-export const fixed = (v: number, decimals: number) => v.toFixed(Math.max(0, Math.min(12, decimals)));
+export const fixed = (v: number, decimals: number) => v.toFixed(Math.max(0, Math.min(20, decimals)));
 
 /**
  * A key made on Bitget's API page, pasted: kept once Bitget takes a login

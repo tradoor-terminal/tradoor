@@ -73,6 +73,7 @@ details.om-howto a { color: var(--text); }
 .om-field { display: flex; align-items: center; gap: 6px; }
 .om-field > span:first-child { flex: 0 0 58px; color: var(--muted); white-space: nowrap; text-box: trim-both cap alphabetic; }
 .om-field select { height: 24px; min-width: 0; }
+.om-field > .om-input + select { max-width: 45%; }
 /* Centred by eye, not by box: this font draws its letters about 2px high in their line, so a checkbox,
    a badge's border or a button's middle looked low beside them. Labels and badges are trimmed to the
    capitals (text-box), a checkbox lifted, a text button's padding moved up (it lays out with flex,
@@ -150,9 +151,15 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 .om-box-seg button.on { border-color: var(--muted); background: var(--surface-3); color: var(--text); }
 .om-box-acts { display: flex; align-items: center; gap: 6px; }
 .om-box-save { display: inline-flex; align-items: center; height: 24px; padding: 0 14px; background: var(--primary); color: var(--bg); font-weight: 700; }
-.om-sized { display: grid; grid-template-columns: auto 1fr; gap: 8px 10px; margin: 0; padding: 8px 9px; border: 1px solid var(--border); }
+/* A line each: the label, its value at the end. Too long for one line (a price of many decimals, a coin of a long
+   name), the value goes under its label: as columns it pushed every value out of the box. */
+.om-sized { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 0; padding: 8px 9px; border: 1px solid var(--border); }
+.om-sized > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 10px; min-width: 0; }
+.om-amt { display: inline-flex; gap: 1ch; min-width: 0; max-width: 100%; vertical-align: middle; }
+.om-amt > span { flex: none; text-box: trim-both cap alphabetic; }
+.om-amt > span + span { flex: 0 1 auto; min-width: 0; overflow-x: clip; text-overflow: ellipsis; }
 .om-sized dt { color: var(--muted); white-space: nowrap; text-box: trim-both cap alphabetic; }
-.om-sized dd { margin: 0; text-align: right; color: var(--text); white-space: nowrap; text-box: trim-both cap alphabetic; }
+.om-sized dd { margin: 0 0 0 auto; max-width: 100%; text-align: right; color: var(--text); white-space: nowrap; text-box: trim-both cap alphabetic; }
 /* The size's share: a line with a ring at each quarter, the theme's colour up to the handle, its share in a
    bubble over it. Only the theme's own colours, so it follows every theme. The whole height takes the pointer. */
 .om-slide { position: relative; flex: 1; min-width: 120px; height: 20px; margin: 6px 8px 0; cursor: pointer; touch-action: none; outline: none; user-select: none; }
@@ -755,6 +762,8 @@ a.om-wallet { text-decoration: none; }
 .om-dlg-head { display: flex; align-items: center; justify-content: space-between; }
 .om-dlg-head b { font-size: .8125rem; }
 .om-dlg-facts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+.om-dlg-facts.two { grid-template-columns: auto auto; justify-content: space-between; }
+.om-dlg-facts.two span:nth-child(2) { text-align: right; }
 .om-dlg-facts span { display: flex; flex-direction: column; gap: 2px; }
 .om-dlg-facts span:last-child { text-align: right; }
 .om-dlg-facts i { font-style: normal; color: var(--dim); }
@@ -816,6 +825,12 @@ a.om-wallet { text-decoration: none; }
 .om-bk-legs { display: flex; flex-wrap: wrap; gap: 5px 10px; }
 .om-bk-sum > .bull { color: var(--bull); }
 .om-bk-sum > .bear { color: var(--bear); }
+/* A leg whose figures leave its name no room: the name on a line of its own, its three figures under it. */
+.om-bk-sum.two { grid-template-columns: auto auto auto; justify-content: space-between; }
+.om-bk-sum.two > .h.l { display: none; }
+.om-bk-sum.two > .om-bk-leg { grid-column: 1 / -1; }
+.om-bk-sum.two > .om-bk-leg:not(:nth-child(5)) { margin-top: 4px; }
+.om-bk-sum.two > :is(.h.l + .h, .om-bk-leg + span) { text-align: left; }
 .om-bk-sum > .om-bk-say { grid-column: 1 / -1; text-align: left; white-space: normal; color: var(--muted); text-box: none; line-height: 1.35; }
 .om-bk-sum > .om-bk-say.bad { color: var(--warn, #e0a030); }
 .om-bk-open { display: flex; flex-direction: column; border: 1px solid var(--border); }
@@ -874,7 +889,9 @@ a.om-wallet { text-decoration: none; }
   /* The coin line stays in its half of the card: the account's name gives way first, to an ellipsis. */
   .om-positions td.om-coin .om-coinline, .om-orders td.om-coin .om-coinline { min-width: 0; max-width: 100%; }
   .om-coinline > :not(.om-owner) { flex: none; }
-  .om-coinline > .om-owner { min-width: 0; }
+  .om-coinline > .om-owner { flex-shrink: 1000; min-width: 0; }
+  /* Then the coin's own, where it alone is longer than the half (1000000BABYDOGEUSDT). */
+  .om-coinline > :first-child { flex: 0 1 auto; min-width: 0; overflow-x: clip; text-overflow: ellipsis; }
   .om-positions td.om-pnl { order: -1; justify-content: flex-end; font-size: .75rem; }
   .om-orders td.om-time { order: -1; justify-content: flex-end; }
   .om-orders.om-balances td { height: auto; }

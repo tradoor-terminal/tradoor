@@ -16,7 +16,8 @@ import { VenueLogo } from '../trade/venue-logo';
 import { Icon } from '../lib/icons';
 import { setDraft, type DraftLine } from '../trade/chart-live';
 import { pickPrice, pricePick, setPricePick } from '../app/ui';
-import { unread } from '../trade/price-text';
+import { Amount } from '../trade/Amount';
+import { inFull, unread } from '../trade/price-text';
 import { OrderBoxes } from '../trade/OrderBoxes';
 import { boxStop, boxWorth, limitFill, type OrderBox } from '../trade/order-boxes';
 import { createEffect, createMemo, createSignal, For, lazy, on, onCleanup, onMount, Show, untrack } from 'solid-js';
@@ -275,7 +276,7 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
   const pickScaler = () => (setAlgo(null), setBasket(false), setScaler(true), writePref(algoKey, JSON.stringify('scaler')));
   const info = () => (coin() ? known()?.get(coin()!) : undefined);
   /** A price clicked on the chart, to the decimals the coin takes. */
-  const picked = (set: (v: string) => void) => pickPrice((p) => set(String(Number(p.toFixed(info()?.pxDecimals ?? 4)))));
+  const picked = (set: (v: string) => void) => pickPrice((p) => set(inFull(Number(p.toFixed(info()?.pxDecimals ?? 4)))));
   const dec = () => info()?.szDecimals ?? 4;
   /** Spot's ticks are finer than the six digits prices show in, and its best bid and ask read as one: to the tick here. */
   const quoted = (v: number | undefined) => (spot() && v ? formatPrice(v, info()?.pxDecimals) : price(v));
@@ -357,7 +358,7 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
   /** All of the coin that is free, as the size: a sell of everything. */
   const sizeAllOwned = () => {
     const n = Math.floor(free(baseOf(coin()!)) * 10 ** dec() + 1e-9) / 10 ** dec();
-    if (n > 0) (setUnit('coin'), setAmount(String(n)));
+    if (n > 0) (setUnit('coin'), setAmount(inFull(n)));
   };
   /** The size as a share of that: the slider's place. The slider sets it on the same scale, so the two agree. */
   const shareNow = () => (topWorth() > 0 ? Math.min(1, worth() / topWorth()) : 0);
@@ -377,7 +378,7 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
     const px = refPrice();
     setUnit(to);
     if (!(n > 0) || !(px > 0)) return setAmount('');
-    setAmount(to === 'coin' ? String(Math.floor((n / px) * 10 ** dec() + 1e-9) / 10 ** dec()) : String(Math.round(n * px * 100) / 100));
+    setAmount(to === 'coin' ? inFull(Math.floor((n / px) * 10 ** dec() + 1e-9) / 10 ** dec()) : String(Math.round(n * px * 100) / 100));
   };
   /** The saved order in the ticket (trade/OrderBoxes): its size filled in, its stop set by the side pressed. A size
    *  put in by hand lets it go, its stop with it. */
@@ -416,7 +417,7 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
     const top = topWorth();
     if (!(top > 0) || !(px > 0)) return;
     const worth = top * f;
-    setAmount(unit() === 'coin' ? String(Number((worth / px).toFixed(dec()))) : String(Math.floor(worth * 100) / 100));
+    setAmount(unit() === 'coin' ? inFull(Number((worth / px).toFixed(dec()))) : String(Math.floor(worth * 100) / 100));
   };
 
   // A limit's price is set once, when the tab or the coin changes, to the middle of the book, and then
@@ -428,12 +429,12 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
     const m = mid();
     if (!(m > 0)) return;
     filledFor = at;
-    setLimitPx(String(Number(m.toPrecision(6))));
+    setLimitPx(inFull(Number(m.toPrecision(6))));
   });
 
   // What the ticket would place, previewed on the coin's chart while it is filled in: its entry,
   // and its take profit and stop with what each makes or loses. A line dragged moves its field.
-  const fixPx = (p: number) => String(Number(p.toFixed(info()?.pxDecimals ?? 4)));
+  const fixPx = (p: number) => inFull(Number(p.toFixed(info()?.pxDecimals ?? 4)));
   createEffect(() => {
     const c = coin();
     const lines: DraftLine[] = [];
@@ -685,7 +686,7 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
           <label class="om-field">
             <span>{tl('Price')}</span>
             <input class="om-input num" inputmode="decimal" placeholder={tl('Price')} value={limitPx()} onInput={(e) => setLimitPx(e.currentTarget.value)} {...picked(setLimitPx)} data-tip="Type it, or click the chart for a price" />
-            <button class="tb" data-tip="The middle of the book" onClick={() => mid() > 0 && setLimitPx(String(Number(mid().toPrecision(6))))}>
+            <button class="tb" data-tip="The middle of the book" onClick={() => mid() > 0 && setLimitPx(inFull(Number(mid().toPrecision(6))))}>
               {tl('Mid')}
             </button>
           </label>
@@ -702,39 +703,53 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
         <div class="om-sizing" classList={{ boxed: !algo() && !spot() }}>
           <Slider value={shareNow()} set={share} disabled={spot() ? !(topWorth() > 0) : !freeFor(state(), coin())} marks always tip={spot() ? 'Of the USDT you have free to buy with: drag, click, or the mouse wheel (Shift 5%)' : 'Of the margin available, times the leverage: drag, click, or the mouse wheel (Shift 5%)'} />
           <dl class="om-sized num">
-            <dt>{tl('Qty')}</dt>
-            <dd>{size() > 0 ? `${coins(sent(), dec())} ${baseOf(coin()!)}` : '—'}</dd>
-            <dt>{tl('Value')}</dt>
-            <dd>{size() > 0 ? usd(sent() * refPrice()) : '—'}</dd>
+            <div>
+              <dt>{tl('Qty')}</dt>
+              <dd>{size() > 0 ? <Amount n={coins(sent(), dec())} of={baseOf(coin()!)} /> : '—'}</dd>
+            </div>
+            <div>
+              <dt>{tl('Value')}</dt>
+              <dd>{size() > 0 ? usd(sent() * refPrice()) : '—'}</dd>
+            </div>
             <Show
               when={!spot()}
               fallback={
                 <>
-                  <dt data-tip="Your USDT free to buy with. Click it to use all of it">{tl('To buy with')}</dt>
-                  <dd>
-                    <button disabled={!(free('USDT') > 0)} onClick={() => share(1)}>
-                      {state()?.holdings ? `${coins(free('USDT'), 2)} USDT` : '—'}
-                    </button>
-                  </dd>
-                  <dt data-tip="What you own of the coin and may sell. Click it to sell all of it">{tl('To sell')}</dt>
-                  <dd>
-                    <button disabled={!(free(baseOf(coin()!)) > 0)} onClick={sizeAllOwned}>
-                      {state()?.holdings ? `${coins(free(baseOf(coin()!)), dec())} ${baseOf(coin()!)}` : '—'}
-                    </button>
-                  </dd>
+                  <div>
+                    <dt data-tip="Your USDT free to buy with. Click it to use all of it">{tl('To buy with')}</dt>
+                    <dd>
+                      <button disabled={!(free('USDT') > 0)} onClick={() => share(1)}>
+                        {state()?.holdings ? `${coins(free('USDT'), 2)} USDT` : '—'}
+                      </button>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt data-tip="What you own of the coin and may sell. Click it to sell all of it">{tl('To sell')}</dt>
+                    <dd>
+                      <button disabled={!(free(baseOf(coin()!)) > 0)} onClick={sizeAllOwned}>
+                        {state()?.holdings ? <Amount n={coins(free(baseOf(coin()!)), dec())} of={baseOf(coin()!)} /> : '—'}
+                      </button>
+                    </dd>
+                  </div>
                 </>
               }
             >
-            <dt data-tip="What the order holds of your account: its value over the leverage">{tl('Margin')}</dt>
-            <dd>{size() > 0 && (data()?.leverage ?? 0) > 0 ? usd((sent() * refPrice()) / data()!.leverage) : '—'}</dd>
-            <dt data-tip="Where this order would be liquidated, opened alone at its price, with the margin mode and leverage set here. Your other positions on the account move it, so it is an estimate">
-              {tl('Est. liq. long')}
-            </dt>
-            <dd class="om-liq">{liqText(true)}</dd>
-            <dt data-tip="Where this order would be liquidated, opened alone at its price, with the margin mode and leverage set here. Your other positions on the account move it, so it is an estimate">
-              {tl('Est. liq. short')}
-            </dt>
-            <dd class="om-liq">{liqText(false)}</dd>
+            <div>
+              <dt data-tip="What the order holds of your account: its value over the leverage">{tl('Margin')}</dt>
+              <dd>{size() > 0 && (data()?.leverage ?? 0) > 0 ? usd((sent() * refPrice()) / data()!.leverage) : '—'}</dd>
+            </div>
+            <div>
+              <dt data-tip="Where this order would be liquidated, opened alone at its price, with the margin mode and leverage set here. Your other positions on the account move it, so it is an estimate">
+                {tl('Est. liq. long')}
+              </dt>
+              <dd class="om-liq">{liqText(true)}</dd>
+            </div>
+            <div>
+              <dt data-tip="Where this order would be liquidated, opened alone at its price, with the margin mode and leverage set here. Your other positions on the account move it, so it is an estimate">
+                {tl('Est. liq. short')}
+              </dt>
+              <dd class="om-liq">{liqText(false)}</dd>
+            </div>
             </Show>
           </dl>
           <Show when={!algo() && !spot()}>

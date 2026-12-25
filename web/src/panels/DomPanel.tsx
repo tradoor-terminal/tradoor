@@ -352,14 +352,16 @@ export function DomPanel(props: { panel: DomPanelState; trade?: DomTrade; patch?
 
     // The columns, by weight across the width.
     let list = shown();
-    const weigh = () => list.reduce((s, key) => s + COLS[key].weight, 0);
+    // A price of more than eight decimals needs more than its share: it was written over the columns beside it.
+    const weight = (key: Col) => COLS[key].weight + (key === 'price' && f && f.tick() > 0 ? Math.max(0, stepDecimals(f.tick()) - 8) * 0.18 : 0);
+    const weigh = () => list.reduce((s, key) => s + weight(key), 0);
     // Sold and Bought stay in the narrowest ladder, but make way together for a profile with its levels.
     const levelled = list.includes('total');
     for (const key of GOES) if (w < weigh() * SHARE_PX && (levelled || key !== 'sold')) list = list.filter((k) => k !== key && !(key === 'sold' && k === 'bought'));
     const total = weigh();
     let x = 0;
     const cols = list.map((key) => {
-      const cw = (w * COLS[key].weight) / total;
+      const cw = (w * weight(key)) / total;
       const out = { key, x, w: cw };
       x += cw;
       return out;

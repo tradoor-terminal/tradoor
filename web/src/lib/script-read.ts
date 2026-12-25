@@ -4,10 +4,12 @@
  * Pure, for lib/script-check.
  */
 
+import { mostDecimals } from './format';
+
 /** How many decimals a price near `close` is written with: as the server guesses it (rule_watch decimals_of). */
 export function decimalsOf(close: number): number {
   const c = Math.abs(close);
-  return c >= 1000 ? 2 : c >= 10 ? 3 : c >= 1 ? 4 : c >= 0.01 ? 6 : 8;
+  return c >= 1000 ? 2 : c >= 10 ? 3 : c >= 1 ? 4 : c >= 0.01 ? 6 : Math.max(8, mostDecimals(c) - 4);
 }
 
 /**

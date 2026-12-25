@@ -161,7 +161,7 @@ export function expand(line: string): string {
   return out;
 }
 
-const fmt = (n: number, d = 6) => Number(n.toPrecision(d)).toLocaleString('en-US', { maximumFractionDigits: 8 });
+const fmt = (n: number, d = 6) => Number(n.toPrecision(d)).toLocaleString('en-US', { maximumFractionDigits: n > 0 && n < 1e-4 ? 20 : 8 });
 
 /** Reads a line, `;` and all; what it will do, in words, or why it cannot. */
 export function read(input: string, ctx: Ctx): Read {

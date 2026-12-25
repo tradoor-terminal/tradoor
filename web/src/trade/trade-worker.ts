@@ -15,6 +15,7 @@ import { API } from './hyperliquid';
 import { Runner } from './algos';
 import { askHolder, untilAnswered, type Holder } from './holder';
 import * as keys from './keystore';
+import { spelt } from './price-text';
 import { isSpot, type AccountRef, type Activity, type FromWorker, type Network, type ToWorker, type Venue } from './protocol';
 import { fromHex, loadSigner, toHex, type Signer } from './signer';
 import type { Conn, Env, Hub } from './venues/common';
@@ -89,7 +90,7 @@ const env: Env = {
   activity(account, what) {
     const id = ++activityId;
     const t0 = performance.now();
-    return (state, detail, late) => say({ t: 'activity', activity: { id, account, at: Date.now(), what, state, detail, ms: Math.round(performance.now() - t0), ...(late ? { late } : {}) } satisfies Activity });
+    return (state, detail, late) => say({ t: 'activity', activity: { id, account, at: Date.now(), what: spelt(what), state, detail: spelt(detail), ms: Math.round(performance.now() - t0), ...(late ? { late } : {}) } satisfies Activity });
   },
   async expires(account, until) {
     const a = (await keys.listAccounts()).find((x) => x.id === account);

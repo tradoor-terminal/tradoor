@@ -21,6 +21,7 @@ import { tickerOf } from '../trade/names';
 import { Opening } from '../trade/Opening';
 import '../trade/trade.css';
 import type { PositionsPanelState } from '../workspace/model';
+import { Amount } from '../trade/Amount';
 import { AlgoList } from '../trade/AlgoForm';
 import { KillAsk } from '../trade/KillAsk';
 import { Icon } from '../lib/icons';
@@ -620,8 +621,7 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
       </Coin>
       {/* One line a cell, in the exchange's own order: size, value, entry, mark, PnL, liquidation, margin, funding. */}
       <td class="num om-size" data-l={tl('Size')} classList={{ bull: p().size > 0, bear: p().size < 0 }}>
-        {p().size < 0 ? '−' : ''}
-        {coins(Math.abs(p().size), dec(a(), p().coin))} {baseOf(p().coin)}
+        <Amount n={`${p().size < 0 ? '−' : ''}${coins(Math.abs(p().size), dec(a(), p().coin))}`} of={baseOf(p().coin)} />
       </td>
       <td class="num" data-l={tl('Position value')}>{usd(p().value)}</td>
       <td class="num" data-l={tl('Entry price')}>{price(p().entry)}</td>

@@ -232,7 +232,7 @@ impl PriceScale {
             return;
         }
         let (mut lo, mut hi) = (self.transform(min), self.transform(max));
-        if hi - lo < 1e-12 {
+        if hi - lo < 1e-15 {
             let pad = if lo == 0.0 { 1.0 } else { lo.abs() * 0.01 };
             lo -= pad;
             hi += pad;

@@ -7,6 +7,7 @@
 import type { BacktestResult, StrategyRun } from '../engine/protocol';
 import { TRADE_SIZE } from '../engine/protocol';
 import type { BacktestSettings, BacktestState, Condition, Operand, RuleSet, Rules } from './backtest-state';
+import { inFull } from './format';
 import { parseMarket, symbolOf } from './markets';
 
 export { defaultBacktest, readBacktest } from './backtest-state';
@@ -148,7 +149,8 @@ export function operandLabel(o: Operand): string {
 }
 
 const whole = (v: number, lo = 1, hi = 5000) => Math.min(hi, Math.max(lo, Math.round(v)));
-const plain = (v: number) => (Number.isFinite(v) ? String(Number(v.toFixed(8))) : '0');
+// Eight decimals drop a sum's float noise; of a coin's price under 0.0001, eight figures.
+const plain = (v: number) => (Number.isFinite(v) ? inFull(Number(Math.abs(v) < 1e-4 ? v.toPrecision(8) : v.toFixed(8))) : '0');
 
 /** Where in the rules a setting of their script came from: a set, a rule, its side, and the field. */
 export interface RulePlace {

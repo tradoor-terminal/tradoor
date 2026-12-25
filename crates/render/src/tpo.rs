@@ -954,7 +954,7 @@ fn row_size(bars: &[Candle], tick: f64, row_ticks: u32) -> f64 {
         ranges.push(day.1 - day.2);
     }
     if ranges.is_empty() {
-        return tick.max(1e-9);
+        return tick.max(1e-15);
     }
     tradoor_core::sort::heap_sort_by(&mut ranges, |a, b| a < b);
     let raw = ranges[ranges.len() / 2] / AUTO_DAY_ROWS;

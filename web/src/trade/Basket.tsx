@@ -151,6 +151,10 @@ export function Basket(props: { account: AccountRef; coin: string }) {
     for (const r of list) if (!r.problem && r.account && (need.get(purse(r.account.id, r.leg.coin)) ?? 0) > inPurse(purse(r.account.id, r.leg.coin))) r.problem = tlf('More margin than {0} has free', called(r.account));
     return list;
   });
+  /** A leg as its line reads: its side and coin, price, size and worth. */
+  const told = (r: Row) => [`${tl(r.leg.long ? 'Long' : 'Short')} ${r.leg.coin}`, r.px > 0 ? price(r.px) : '—', r.size > 0 ? coins(r.size, r.dec) : '—', r.worth > 0 ? usd(r.worth) : '—'];
+  /** Too long for one line of a narrow panel (a coin of eleven decimals, sized in billions): the figures go under the coin's name. */
+  const longLegs = () => [0, 1, 2, 3].reduce((sum, i) => sum + Math.max(0, ...rows().map((r) => told(r)[i]!.length)), 0) > 36;
   const blocker = () => (!(Number(size()) > 0) ? tl('The basket’s order value, in dollars') : (rows().find((r) => r.problem && r.leg.weight > 0)?.problem ?? null));
   const sendable = () => rows().filter((r) => r.leg.weight > 0 && r.size > 0);
 
@@ -358,16 +362,22 @@ export function Basket(props: { account: AccountRef; coin: string }) {
       <div class="om-sizing">
         <Slider value={shareNow()} set={share} disabled={!(top() > 0)} marks always tip="Of the margin available, times each leg's leverage: drag, click, or the mouse wheel (Shift 5%)" />
         <dl class="om-sized num">
-          <dt>{tl('Value')}</dt>
-          <dd>{value() > 0 ? usd(value()) : '—'}</dd>
-          <dt data-tip="What the basket holds of your accounts: each leg's value over its leverage">{tl('Margin')}</dt>
-          <dd>{margin() > 0 ? usd(margin()) : '—'}</dd>
-          <dt>{tl('Legs')}</dt>
-          <dd>{legs().length}</dd>
+          <div>
+            <dt>{tl('Value')}</dt>
+            <dd>{value() > 0 ? usd(value()) : '—'}</dd>
+          </div>
+          <div>
+            <dt data-tip="What the basket holds of your accounts: each leg's value over its leverage">{tl('Margin')}</dt>
+            <dd>{margin() > 0 ? usd(margin()) : '—'}</dd>
+          </div>
+          <div>
+            <dt>{tl('Legs')}</dt>
+            <dd>{legs().length}</dd>
+          </div>
         </dl>
       </div>
       {/* Each leg as it would go, checked: what the exchange would refuse is said before anything is sent. */}
-      <div class="om-bk-sum num">
+      <div class="om-bk-sum num" classList={{ two: longLegs() }}>
         <span class="h l">{tl('Leg')}</span>
         <span class="h">{tl('Price')}</span>
         <span class="h">{tl('Qty')}</span>
@@ -378,12 +388,12 @@ export function Basket(props: { account: AccountRef; coin: string }) {
               <span class="l om-bk-leg" classList={{ bull: r.leg.long, bear: !r.leg.long }}>
                 <Show when={r.account}>{(a) => <VenueLogo venue={a().venue} size={13} />}</Show>
                 <span>
-                  {tl(r.leg.long ? 'Long' : 'Short')} {r.leg.coin}
+                  {told(r)[0]}
                 </span>
               </span>
-              <span>{r.px > 0 ? price(r.px) : '—'}</span>
-              <span>{r.size > 0 ? coins(r.size, r.dec) : '—'}</span>
-              <span>{r.worth > 0 ? usd(r.worth) : '—'}</span>
+              <span>{told(r)[1]}</span>
+              <span>{told(r)[2]}</span>
+              <span>{told(r)[3]}</span>
               <Show when={(r.problem && r.leg.weight > 0) || r.note}>
                 <span class="om-bk-say" classList={{ bad: !!r.problem }}>
                   {r.problem ?? r.note}

@@ -1,6 +1,7 @@
 // What a fill means to the person trading, and what they asked to hear and be told about it.
 // Pure: no page, no network. trade/fill-notify holds the signals and does the sending.
 import { formatPrice } from '../lib/format';
+import { priceText } from './price-text';
 import type { SoundId } from '../lib/sound-logic';
 import { netName, type AccountRef, type AccountState, type Fill, type OpenOrder } from './protocol';
 
@@ -199,5 +200,5 @@ export function fillText(e: FillEvent, a: Pick<AccountRef, 'label' | 'venue' | '
   const long = e.buy === (e.kind === 'entry');
   const pnl = e.kind === 'entry' || Math.abs(e.pnl) < 0.005 ? '' : ` · PnL ${e.pnl > 0 ? '+' : '−'}$${formatPrice(Math.abs(e.pnl), 2)}`;
   const net = netName(a.venue, a.network);
-  return `${ICONS[e.kind]} ${KIND_NAMES[e.kind]}: ${e.coin} ${long ? 'Long' : 'Short'}\n${e.buy ? 'Bought' : 'Sold'} ${amount(e.size)} @ ${formatPrice(Number(e.price.toPrecision(6)))}${pnl} · ${a.label}${net && net !== a.label ? ` (${net})` : ''}`;
+  return `${ICONS[e.kind]} ${KIND_NAMES[e.kind]}: ${e.coin} ${long ? 'Long' : 'Short'}\n${e.buy ? 'Bought' : 'Sold'} ${amount(e.size)} @ ${priceText(e.price)}${pnl} · ${a.label}${net && net !== a.label ? ` (${net})` : ''}`;
 }

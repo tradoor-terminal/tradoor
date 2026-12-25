@@ -15,24 +15,28 @@ const STEP: Record<string, number> = { '1m': 60e3, '5m': 300e3, '15m': 900e3, '3
 /**
  * The fewest decimals, 12 at most, at which every value is a whole number and
  * the largest still fits a double exactly. What the exchange sent was decimal,
- * so one of them holds it; past 12 the bars are kept to 12.
+ * so one of them holds it; past 12 the bars are kept to 12. Prices under 0.0001
+ * go to 16 and are measured against themselves: one under 0.0000001 is as near
+ * to a whole number as float noise is, and was kept as 0.
  */
 export function scaleOf(...columns: ArrayLike<number>[]): number {
   let max = 0;
   for (const c of columns) for (let i = 0; i < c.length; i++) max = Math.max(max, Math.abs(c[i]!));
-  for (let d = 0; d <= 12; d++) {
+  const tiny = max < 1e-4;
+  const most = tiny ? 16 : 12;
+  for (let d = 0; d <= most; d++) {
     const f = 10 ** d;
     if (max * f >= Number.MAX_SAFE_INTEGER / 2) return Math.max(0, d - 1);
     let whole = true;
     for (const c of columns) {
       for (let i = 0; i < c.length && whole; i++) {
         const v = c[i]! * f;
-        whole = Math.abs(v - Math.round(v)) <= Math.max(1e-7, Math.abs(v) * 1e-12);
+        whole = Math.abs(v - Math.round(v)) <= (tiny ? Math.abs(v) * 1e-9 : Math.max(1e-7, Math.abs(v) * 1e-12));
       }
     }
     if (whole) return d;
   }
-  return 12;
+  return most;
 }
 
 class Writer {

@@ -3,7 +3,20 @@
 //! Crypto prices span 0.00000285 to 63,749 in one list, so precision is read off
 //! the instrument's own traded prices rather than pinned.
 
+/// Eight keep a computed price's float noise out; one under 0.0001 has more (`most_decimals`).
 pub const MAX_PRICE_DECIMALS: usize = 8;
+
+/// The decimals that show three figures of a value under one, `0.0000312`; `least` of any other.
+pub fn three_figures(v: f64, least: usize) -> usize {
+    let a = v.abs();
+    if a > 0.0 && a < 1.0 { (3 + (-a.log10()) as usize).clamp(least, 16) } else { least }
+}
+
+/// The most decimals a price of this size is written with: seven figures of one under
+/// 0.0001, where a coin at 0.00000000615 read as 0.00000001 on every label of its axis.
+fn most_decimals(v: f64) -> usize {
+    if v.abs() < 0.0001 { three_figures(v, 4) + 4 } else { MAX_PRICE_DECIMALS }
+}
 
 /// A decimal number, `-12.5` or `1e-7`, as a page writes one. The standard parser
 /// brings a 10 kB table to the wasm for digits nobody sends here: to 15 significant
@@ -95,12 +108,13 @@ pub fn decimals_of(v: f64) -> usize {
 /// seventeen decimals of float noise and would push everything to the cap. Two
 /// decimals is the floor.
 pub fn price_precision(values: impl IntoIterator<Item = f64>) -> usize {
-    let mut digits = 2;
+    let (mut digits, mut most) = (2, 0);
     for v in values {
         if v.is_finite() {
+            most = most.max(most_decimals(v));
             digits = digits.max(decimals_of(v));
-            if digits >= MAX_PRICE_DECIMALS {
-                return MAX_PRICE_DECIMALS;
+            if digits >= most {
+                return most;
             }
         }
     }
@@ -113,7 +127,7 @@ fn bucket(abs: f64) -> usize {
         a if a >= 1.0 => 4,
         a if a >= 0.01 => 5,
         a if a >= 0.0001 => 6,
-        _ => MAX_PRICE_DECIMALS,
+        _ => three_figures(abs, MAX_PRICE_DECIMALS),
     }
 }
 
@@ -122,7 +136,7 @@ pub fn price_decimals(v: f64) -> usize {
     if !v.is_finite() {
         return 2;
     }
-    MAX_PRICE_DECIMALS.min(bucket(v.abs()).max(decimals_of(v)))
+    most_decimals(v).min(bucket(v.abs()).max(decimals_of(v)))
 }
 
 /// `62,685.10`. `None` digits falls back to `price_decimals`, which is only safe
@@ -200,13 +214,19 @@ pub fn format_turnover(v: f64) -> String {
     banded(v, &TURNOVER)
 }
 
-/// A bar's volume: `27.4M` and `412K` as turnover, and under a thousand three
-/// figures at least, so a tick bar's 0.012 coins is not written `0`.
+const VOLUME: [Band; 5] = [[12, 12, 2, b'T'], [9, 9, 2, b'B'], [6, 6, 2, b'M'], [3, 3, 2, b'K'], [0, 0, 2, 0]];
+
+/// A bar's volume, `1.25K`, `100.68K`, `27.40M`: two decimals, so a live one is seen to move.
+/// Under a thousand no zeros on the end, and under one three figures, so a tick bar's 0.0123
+/// coins is not written `0.01`.
 pub fn format_volume(v: f64) -> String {
-    if !(v.abs() < 999.5) {
-        return format_turnover(v);
+    if !v.is_finite() {
+        return "—".to_string();
     }
-    let (mut decimals, mut scale) = (0, 1.0);
+    if v.abs() >= 999.995 {
+        return banded(v, &VOLUME);
+    }
+    let (mut decimals, mut scale) = (2, 100.0);
     while decimals < 8 && v.abs() * scale < 99.95 {
         decimals += 1;
         scale *= 10.0;
@@ -313,8 +333,12 @@ mod tests {
         assert_eq!(format_turnover(999_400.0), "999K");
         assert_eq!(format_turnover(1e15), "1000.0T");
         assert_eq!(
-            [12_345.0, 999.6, 412.4, 46.26, 5.5, 0.123, 0.002, 0.000_15, 0.0, 0.1 + 0.6].map(format_volume),
-            ["12K", "1K", "412", "46.3", "5.5", "0.123", "0.002", "0.00015", "0", "0.7"]
+            [1_250.0, 10_150.0, 100_680.0, 1_250_000.0, 64_700_000.0, 999_999.0, 999.996].map(format_volume),
+            ["1.25K", "10.15K", "100.68K", "1.25M", "64.70M", "1.00M", "1.00K"]
+        );
+        assert_eq!(
+            [999.6, 412.0, 46.268, 5.5, 0.123, 0.002, 0.000_15, 0.0, 0.1 + 0.6].map(format_volume),
+            ["999.6", "412", "46.27", "5.5", "0.123", "0.002", "0.00015", "0", "0.7"]
         );
     }
 
@@ -332,6 +356,20 @@ mod tests {
         assert_eq!(price_precision([100.0, 200.0]), 2);
         assert_eq!(price_precision([0.2612345678901234]), MAX_PRICE_DECIMALS);
         assert_eq!(price_precision([f64::NAN, 0.0062015]), 7);
+    }
+
+    #[test]
+    fn a_price_of_many_zeros_is_written_in_full() {
+        // SATS on Gate, its step 0.00000000001; PEPE on Bitget, 0.0000000001; BABYDOGE on Gate spot, thirteen decimals.
+        assert_eq!(price_precision([6.13e-9, 6.151e-9, 6.2e-9]), 12);
+        assert_eq!(price_precision([4.0077e-6, 4.008e-6]), 10);
+        assert_eq!(price_precision([2.263e-10, 2.281e-10]), 13);
+        assert_eq!(format_price(6.15e-9, Some(price_precision([6.15e-9, 6.13e-9]))), "0.00000000615");
+        assert_eq!(format_price(6.1e-9, None), "0.00000000610");
+        // One worked out keeps seven figures, not its float noise; and 0.0001 and up read as they did.
+        assert_eq!(price_precision([6.0123456789012e-9]), 15);
+        assert_eq!(price_precision([0.00012345678901]), 8);
+        assert_eq!([0.0000312, 0.5, 0.0123, 1.5, 0.0, f64::INFINITY].map(|v| three_figures(v, 2)), [7, 3, 4, 2, 2, 2]);
     }
 
     #[test]

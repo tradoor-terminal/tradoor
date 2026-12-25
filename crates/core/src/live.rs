@@ -41,11 +41,13 @@ pub struct LiveFeed {
     /// How far into the tape the bar accounts for — what tells a fresh kline from
     /// a second-old snapshot that would drag the price backwards.
     last_trade_id: i64,
+    /// The last trade the exchange's own klines say they hold, 0 where they do not say.
+    in_kline: i64,
 }
 
 impl LiveFeed {
     pub fn new(timeframe: ChartTimeframe) -> Self {
-        Self { timeframe, bar: None, last_trade_id: -1 }
+        Self { timeframe, bar: None, last_trade_id: -1, in_kline: 0 }
     }
 
     pub fn current(&self) -> Option<LiveBar> {
@@ -57,6 +59,7 @@ impl LiveFeed {
         if !k.close.is_finite() {
             return false;
         }
+        self.in_kline = self.in_kline.max(k.last_trade_id);
         let fresh = LiveBar { open_time: k.open_time, open: k.open, high: k.high, low: k.low, close: k.close, volume: k.volume, closed: k.closed };
         match self.bar {
             // The final kline for a bar the tape has already left.
@@ -78,7 +81,9 @@ impl LiveFeed {
         // Without a kline we do not know where the bar starts; an open invented
         // from the first tick seen would be fiction.
         let Some(bar) = self.bar else { return false };
-        if !price.is_finite() {
+        // Already in the last kline: the exchange's candle often comes ahead of the trades it holds, and
+        // counted again they ran a young bar's volume a third too high until the next one put it back.
+        if !price.is_finite() || (last_trade_id > 0 && last_trade_id <= self.in_kline) {
             return false;
         }
         let end = self.timeframe.end(bar.open_time);
@@ -143,6 +148,25 @@ mod tests {
         feed.apply_kline(kline(t(), 100.0, 106.0, 99.0, 106.0, 7.0, 1010, false));
         let bar = feed.current().unwrap();
         assert_eq!((bar.volume, bar.close), (7.0, 106.0));
+    }
+
+    #[test]
+    fn a_trade_the_kline_already_holds_is_not_counted_again() {
+        let mut feed = LiveFeed::new(ChartTimeframe::M15);
+        feed.apply_kline(kline(t(), 100.0, 101.0, 99.0, 100.0, 5.0, 1000, false));
+        assert!(!feed.apply_trade(t() + 1_000, 99.5, 2.0, 998));
+        assert!(!feed.apply_trade(t() + 1_000, 99.5, 2.0, 1000));
+        assert!(feed.apply_trade(t() + 1_100, 100.5, 1.0, 1001));
+        // One without a number is counted as it comes: nothing says it was.
+        assert!(feed.apply_trade(t() + 1_200, 100.6, 1.0, -1));
+        let bar = feed.current().unwrap();
+        assert_eq!((bar.volume, bar.close), (7.0, 100.6));
+
+        // An exchange whose klines name no trade numbers every trade 1: each one counts.
+        let mut feed = LiveFeed::new(ChartTimeframe::M15);
+        feed.apply_kline(kline(t(), 100.0, 101.0, 99.0, 100.0, 5.0, 0, false));
+        assert!(feed.apply_trade(t() + 1_000, 100.1, 1.0, 1) && feed.apply_trade(t() + 1_100, 100.2, 1.0, 1));
+        assert_eq!(feed.current().unwrap().volume, 7.0);
     }
 
     #[test]

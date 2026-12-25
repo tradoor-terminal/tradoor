@@ -23,6 +23,7 @@
  * They run while tradoor is open; a reload ends them, and their resting
  * orders stay on the exchange.
  */
+import { inFull, six } from './price-text';
 import { baseOf, isSpot, LEFT, SPOT_QUOTE, type AlgoSpec, type AlgoState, type Books, type Condition, type FromWorker, type Guards, type MarketInfo } from './protocol';
 import { guard, SPOT_REDUCE, TF_MS, throttle, unanswered, type Candle, type Child, type ChildNow, type Conn } from './venues/common';
 
@@ -348,7 +349,7 @@ class Chase extends Algo {
     const open = this.children[0];
     if (!bs) return void (this.state.detail = 'Waiting for a price');
     if (!this.start) this.start = bs.near;
-    if (this.small(left, bs.near) && !open) return this.finish('done', `Filled ${amt(this.state.filled)} at ${this.state.avg.toPrecision(6)}`);
+    if (this.small(left, bs.near) && !open) return this.finish('done', `Filled ${amt(this.state.filled)} at ${six(this.state.avg)}`);
     // Out of time: as asked.
     if (s.minutes > 0 && Date.now() - this.state.started > s.minutes * 60_000) return this.wind('Its time ran out');
     const price = this.target(bs.near, bs.far);
@@ -367,7 +368,7 @@ class Chase extends Algo {
       // Stopped while it was on its way: what stopping cancelled did not have it yet.
       if (!this.live) return this.off();
       this.lastMove = Date.now();
-      this.state.detail = `Resting at ${price}`;
+      this.state.detail = `Resting at ${inFull(price)}`;
       return;
     }
     const st = this.stateOf(open)!;
@@ -376,7 +377,7 @@ class Chase extends Algo {
     if (Math.abs(open.price - price) >= t * 0.999 && Date.now() - this.lastMove >= MIN_MOVE_MS) {
       if (c.childAnew) {
         this.lastMove = Date.now();
-        this.state.detail = `Following at ${price}`;
+        this.state.detail = `Following at ${inFull(price)}`;
         return this.off();
       }
       const moved: Child = { ...open, price, size: st.remaining || open.size };
@@ -388,7 +389,7 @@ class Chase extends Algo {
         return;
       }
       Object.assign(open, moved);
-      this.state.detail = `Following at ${price}`;
+      this.state.detail = `Following at ${inFull(price)}`;
     }
   }
 
@@ -513,7 +514,7 @@ class Twap extends Algo {
     const bs = sides(this.book(), s.buy);
     if (!bs) return void (this.state.detail = 'Waiting for a price');
     const left = this.remaining();
-    if (this.lot >= s.lots || this.small(left, bs.near)) return this.finish('done', `Filled ${amt(this.state.filled)} at ${this.state.avg.toPrecision(6)}`);
+    if (this.lot >= s.lots || this.small(left, bs.near)) return this.finish('done', `Filled ${amt(this.state.filled)} at ${six(this.state.avg)}`);
     if (Date.now() < this.next) return;
     // Its bounds: the middle of the book within them, or as asked.
     if (s.bounds) {
@@ -605,7 +606,7 @@ class OneShot extends Algo {
     if (this.sent) {
       // The swarm's slices filled or not: done when none is left unanswered, with what they filled.
       this.account();
-      const got = `${amt(this.state.filled)} filled${this.state.filled > 0 ? ` at ${this.state.avg.toPrecision(6)}` : ''}`;
+      const got = `${amt(this.state.filled)} filled${this.state.filled > 0 ? ` at ${six(this.state.avg)}` : ''}`;
       if (!this.children.length) this.no ? this.finish('failed', this.state.filled > 0 ? `${this.no}: ${got}` : this.no) : this.finish('done', `${this.state.lotsTotal} slices: ${got}`);
       return;
     }
@@ -637,7 +638,7 @@ class OneShot extends Algo {
     this.state.lotsDone = this.state.lotsTotal = list.length;
     if (s.kind === 'scale') {
       this.children = [];
-      return this.finish('done', `${list.length} orders placed from ${list[0]!.price} to ${list[list.length - 1]!.price}`);
+      return this.finish('done', `${list.length} orders placed from ${inFull(list[0]!.price)} to ${inFull(list[list.length - 1]!.price)}`);
     }
     this.sent = true;
     this.state.detail = `${list.length} slices sent`;

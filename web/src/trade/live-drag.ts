@@ -7,6 +7,7 @@ import { toast } from '../lib/toasts';
 import { holdMove, moveDraft } from './chart-live';
 import { exits, move, trade } from './client';
 import { tl, tlf } from '../lib/i18n';
+import { six } from './price-text';
 import { VENUE_INFO } from './protocol';
 
 type Style = Record<string, string | number | boolean>;
@@ -26,7 +27,7 @@ const words = (side: 'tp' | 'sl', px: number | null, s: Style): string => {
   const sign = pnl >= 0 ? '+' : '−';
   const margin = Number(s.margin);
   const roe = margin > 0 ? ` (${sign}${Math.abs((pnl / margin) * 100).toFixed(2)}%)` : '';
-  return `${side.toUpperCase()} ${px.toPrecision(6)} · ${tl(pnl >= 0 ? 'Expected profit' : 'Expected loss')} ${sign}$${Math.abs(pnl).toLocaleString('en-US', { maximumFractionDigits: 2 })}${roe}`;
+  return `${side.toUpperCase()} ${six(px)} · ${tl(pnl >= 0 ? 'Expected profit' : 'Expected loss')} ${sign}$${Math.abs(pnl).toLocaleString('en-US', { maximumFractionDigits: 2 })}${roe}`;
 };
 
 /** The price scale, both ways: the price at a height, and the height of a price. */
@@ -48,7 +49,7 @@ export async function scaleOf(priceAt: (y: number) => Promise<number | null>): P
 }
 
 const said = (coin: unknown, what: string, no: string | null, at: number) =>
-  toast(no ? { tone: 'warn', title: tlf('{0} not changed', coin), body: no } : { tone: 'info', title: tlf('{0} {1} set', coin, tl(what)), body: tlf('at {0}', at.toPrecision(6)) });
+  toast(no ? { tone: 'warn', title: tlf('{0} not changed', coin), body: no } : { tone: 'info', title: tlf('{0} {1} set', coin, tl(what)), body: tlf('at {0}', six(at)) });
 
 /**
  * An order's line held and dragged (the engine moves the line, and the move is sent when it is let go):
@@ -98,7 +99,7 @@ export async function dragOrder(o: { style: Style; from: number; press: number; 
     const was = Number(s.at);
     if (!px || !(was > 0)) return String(s.name);
     const d = ((px - was) / was) * 100;
-    return `${String(s.name)} ${px.toPrecision(6)} · ${d >= 0 ? '+' : '−'}${Math.abs(d).toFixed(2)}% ${tl('from where it was')}`;
+    return `${String(s.name)} ${six(px)} · ${d >= 0 ? '+' : '−'}${Math.abs(d).toFixed(2)}% ${tl('from where it was')}`;
   };
   o.show({ side: s.exit ? side : 'tp', y: o.from, from: start, text: say(Number(s.at) || null) });
   let scale: Scale | null = null;
@@ -153,7 +154,7 @@ export async function dragDraft(o: { id: number; y: number; lines: { id: number;
     moveDraft(String(s.draft), field, px);
     if (!side || !(entry > 0)) return;
     const d = ((px - entry) / entry) * 100;
-    o.show({ side, y, from: scale!.y(entry), text: `${side.toUpperCase()} ${px.toPrecision(6)} · ${d >= 0 ? '+' : '−'}${Math.abs(d).toFixed(2)}% ${tl('from the entry')}` });
+    o.show({ side, y, from: scale!.y(entry), text: `${side.toUpperCase()} ${six(px)} · ${d >= 0 ? '+' : '−'}${Math.abs(d).toFixed(2)}% ${tl('from the entry')}` });
   };
   const move = (m: PointerEvent) => {
     if (m.pointerId !== o.pointer) return;
