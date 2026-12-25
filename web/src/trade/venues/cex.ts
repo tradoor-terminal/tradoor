@@ -13,7 +13,7 @@
 import { baseOf, freeFor, isSpot, LEFT, spotPair, SPOT_QUOTE, VENUE_INFO, type AccountRef, type Fill, type FundingPay, type Guards, type Holding, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position, type Tif, type Venue } from '../protocol';
 import { positionFills } from '../position-fills';
 import { midOf, reprice } from '../reprice';
-import { childOf, emptyState, Follows, guard, isPartial, marketBound, NO_SUCH, notNow, num, partialSize, SPOT_REDUCE, SPOT_UNREAD, spotRefusal, throttle, tpslOf, unanswered, USDC_UNREAD, type Candle, type Child, type ChildNow, type Conn, type Env, type Hub, type Look } from './common';
+import { childOf, emptyState, Follows, guard, isPartial, marketBound, NO_SUCH, notNow, num, partialSize, Reading, SPOT_REDUCE, SPOT_UNREAD, spotRefusal, throttle, tpslOf, unanswered, USDC_UNREAD, type Candle, type Child, type ChildNow, type Conn, type Env, type Hub, type Look } from './common';
 import { Reach, words, type Feed } from './reach';
 
 export interface Market extends MarketInfo {
@@ -139,7 +139,8 @@ export abstract class CexHub implements Hub {
   protected async read(url: string): Promise<any> {
     const res = await this.reach.get(url);
     const body = await res.json().catch(() => null);
-    if (res.status === 451 || res.status === 403) throw new Error(`${this.name} does not serve this network (${res.status})`);
+    // By tradoor's server it is the server that was refused, not the user's connection.
+    if (res.status === 451 || res.status === 403) throw new Error(this.reach.blocked || this.reach.relayed ? `${this.name} refused tradoor's server (${res.status})` : `${this.name} does not serve this network (${res.status})`);
     if (body === null || !res.ok) throw new Error(body?.msg ?? body?.error ?? `${this.name} answered ${res.status}`);
     return body;
   }
@@ -398,6 +399,9 @@ export abstract class CexConn<H extends CexHub = CexHub> implements Conn {
   /** How many fives of seconds between two whole reads while the stream is down: more where they cost much, or the key is refused. */
   protected downEvery = 1;
   private said = new Map<string, number>();
+  private page = new Reading((why) => this.hub.env.say({ t: 'unread', account: this.ref.id, why }));
+  /** What was last complained of: why the read under way did not come, where it does not. */
+  private why = '';
   protected changed = throttle(50, () => {
     if (!this.loaded) return;
     this.state.at = Date.now();
@@ -503,8 +507,11 @@ export abstract class CexConn<H extends CexHub = CexHub> implements Conn {
       this.readAgain = false;
       if (!this.unreadUntil) this.misses = 0;
       this.unreadUntil = 0;
-      if (await this.readAll().catch(() => false)) this.loaded = true;
+      this.why = '';
+      const came = await this.readAll().catch((e) => ((this.why = words(e)), false));
+      if (came) this.loaded = true;
       else this.unread();
+      if (!this.stopped) came ? this.page.came() : this.page.failed(this.why);
       this.changed();
     } while (this.readAgain && !this.stopped);
     this.reading = false;
@@ -512,6 +519,7 @@ export abstract class CexConn<H extends CexHub = CexHub> implements Conn {
 
   /** Something the person should know, said once; again only after `every` ms, for what may come back. */
   protected complain(why: string, every = Infinity) {
+    this.why = why;
     if (/locked/.test(why) || Date.now() - (this.said.get(why) ?? -Infinity) < every) return;
     this.said.set(why, Date.now());
     this.hub.env.say({ t: 'error', message: `${this.ref.label}: ${why}` });

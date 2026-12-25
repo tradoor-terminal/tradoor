@@ -6,7 +6,7 @@
  * without an order, and a way to remove every key at once.
  */
 import { createEffect, createSignal, For, type JSX, Show } from 'solid-js';
-import { addWatch, clearPassphrase, connectApiKey, connectBybitOauth, connectHyperliquid, connectLighter, importKey, KEY_DAYS, lock, makeKeyPair, remove, removeAll, rename, setGuards, setPassphrase, trade, unlock } from './client';
+import { addWatch, clearPassphrase, connectApiKey, connectBybitOauth, connectHyperliquid, connectLighter, importKey, isRead, KEY_DAYS, lock, makeKeyPair, remove, removeAll, rename, setGuards, setPassphrase, trade, unlock } from './client';
 import { walletChoices, type WalletChoice } from './wallet';
 import { consent, oauthSetup, type OauthSetup } from './bybit-oauth';
 import { short } from './format';
@@ -100,7 +100,7 @@ export function AccountRow(props: { a: AccountRef; onPick?: (id: string) => void
           </Show>
         </div>
       </div>
-      <span class="om-acc-val num">{state() ? `$${state()!.value.toLocaleString('en-US', { maximumFractionDigits: 2 })}` : '—'}</span>
+      <span class="om-acc-val num">{isRead(a().id) ? `$${state()!.value.toLocaleString('en-US', { maximumFractionDigits: 2 })}` : '—'}</span>
       <div class="om-acc-acts">
         <Show
           when={sure()}

@@ -7,7 +7,7 @@ import { parseMarket } from '../lib/markets';
 import { readJson, writePref } from '../lib/prefs';
 import { toast } from '../lib/toasts';
 import { focusedPanel, marketOf, targetChart } from '../workspace/store';
-import { cancel, coinOfMarket, exits, flatten, follow, leverage, move, order, placeOf, runAlgo, spotMarket, spotRead, start, trade } from './client';
+import { cancel, coinOfMarket, exits, flatten, follow, leverage, move, order, pickedAccount, placeOf, runAlgo, spotMarket, spotRead, start, trade } from './client';
 import { aliases, define, expand, read, TRADING_WORDS, type Action, type Ctx } from './commands';
 import './trade.css';
 
@@ -18,7 +18,7 @@ export function context(): Ctx {
   // The account a line trades on unless it names one: the focused Trade panel's, else one on the
   // exchange the focused panel shows, else the last used. (The first in the list, a Hyperliquid
   // account, took a line typed over a Lighter ticket.)
-  const panelAccount = focus?.type === 'trade' ? (readJson(`tradePanel:${focus.id}`) as { account?: string } | null)?.account : undefined;
+  const panelAccount = focus?.type === 'trade' ? pickedAccount(focus.id) : undefined;
   const venue = focus ? parseMarket(marketOf(focus))?.venue : undefined;
   const sameVenue = trade.accounts().find((a) => a.mode === 'trade' && `${a.venue}-perp` === venue)?.id;
   return {

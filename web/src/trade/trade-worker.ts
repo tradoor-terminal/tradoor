@@ -144,6 +144,7 @@ async function attach(ref: AccountRef) {
   if (old) hub.remove(ref.id);
   const conn = (await moduleOf(ref.venue)).conn(ref, hub);
   conns.set(ref.id, conn);
+  say({ t: 'unread', account: ref.id, why: null });
   hub.add(conn);
   say({ t: 'state', account: ref.id, state: conn.state });
 }

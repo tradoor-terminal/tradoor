@@ -11,7 +11,7 @@ import { Portal } from 'solid-js/web';
 import { formatClock, formatDateTime } from '../lib/timezone';
 import { readJson, writePref } from '../lib/prefs';
 import { toast } from '../lib/toasts';
-import { cancel, closePrefs, liqOf, flatten, fundingHistory, history, openAccounts, order, placeOf, protectPrefs, trade } from '../trade/client';
+import { cancel, closePrefs, liqOf, flatten, fundingHistory, history, isRead, openAccounts, order, placeOf, protectPrefs, trade, whyUnread } from '../trade/client';
 import { distance, exitPnl, markOf } from '../trade/liq';
 import { waitingExits } from '../trade/waiting-exits';
 import { fundingWhileOpen, realizedOf } from '../trade/realized';
@@ -23,7 +23,7 @@ import '../trade/trade.css';
 import type { PositionsPanelState } from '../workspace/model';
 import { AlgoList } from '../trade/AlgoForm';
 import { CloseDialog, TpslDialog, type Anchor } from '../trade/PositionDialogs';
-import { AccountPicker, chartMarket, isTrainingPanel, useAccount, venueMarket, venueProduct } from './TradePanel';
+import { AccountPicker, chartMarket, isTrainingPanel, Unread, useAccount, venueMarket, venueProduct } from './TradePanel';
 import { lastOf, watchDay } from '../lib/day-feed';
 import { isTestnetMarket } from '../lib/markets';
 import { reprice } from '../trade/reprice';
@@ -70,6 +70,8 @@ function Coin(props: { a: AccountRef; coin: string; /** Shown for it: the market
 
 type Tab = 'positions' | 'balances' | 'orders' | 'history' | 'fills' | 'funding' | 'algos' | 'activity' | 'extra';
 const PnlCard = lazy(() => import('../trade/PnlCard').then((m) => ({ default: m.PnlCard })));
+/** Drawn from what was read of the accounts; the others ask, or tell of tradoor's own. */
+const FROM_STATE = new Set<Tab>(['positions', 'balances', 'orders', 'fills']);
 const TABS: { id: Tab; label: string }[] = [
   { id: 'positions', label: 'Positions' },
   { id: 'balances', label: 'Balances' },
@@ -170,7 +172,7 @@ export default function PositionsPanel(props: { panel: PositionsPanelState; extr
   createEffect(
     on(fillFocus, (f) => {
       if (!f) return;
-      if (chosen() && chosen() !== f.account) pick(f.account);
+      if (chosen() && chosen() !== f.account) pick(f.account, true);
       pickTab('fills');
       setFillViewSignal('fills');
       setLit(new Set(f.tids.map((t) => `${f.account}|${t}`)));
@@ -186,6 +188,8 @@ export default function PositionsPanel(props: { panel: PositionsPanelState; extr
   createEffect(() => !trading() && setConfirm(false));
   const worthOf = (a: AccountRef) => (trade.states()[a.id]?.value ?? 0) + (VENUE_INFO[a.venue].spotApart ? (trade.states()[a.id]?.holdings ?? []).reduce((s, h) => s + h.value, 0) : 0);
   const total = () => shown().reduce((s, a) => s + worthOf(a), 0);
+  // Not read, an account holds nothing here: that is not to be taken for an empty one.
+  const blank = () => FROM_STATE.has(tab()) && shown().length > 0 && !shown().some((a) => isRead(a.id));
   const running = () => trade.algos().filter((x) => (x.status === 'running' || x.status === 'paused') && shown().some((a) => a.id === x.spec.account)).length;
   return (
     <div class="panelcol tradepanel">
@@ -215,7 +219,7 @@ export default function PositionsPanel(props: { panel: PositionsPanelState; extr
         <span class="spacer" />
         <Show when={trade.accounts().length && !training}>
           <span class="num dim om-total" data-tip="What the accounts shown are worth together">
-            {usd(total())}
+            {shown().some((a) => isRead(a.id)) ? usd(total()) : '—'}
           </span>
           <AccountPicker all value={chosen()} onPick={pick} />
         </Show>
@@ -250,19 +254,23 @@ export default function PositionsPanel(props: { panel: PositionsPanelState; extr
       <Show when={trade.ready() || (training && trade.accounts().length > 0)} fallback={<Opening />}>
         <Show when={trade.accounts().length} fallback={<p class="empty">{tl('Add an account in a Trade panel (its Accounts button) to see its positions here.')}</p>}>
           <div class="om-table">
-            <Show when={tab() === 'positions'}>
+            <For each={shown()}>{(a) => <Unread account={a} />}</For>
+            <Show when={blank() && !shown().some((a) => whyUnread(a.id))}>
+              <p class="empty">{tl('Reading…')}</p>
+            </Show>
+            <Show when={tab() === 'positions' && !blank()}>
               <Positions list={positions()} many={many()} />
             </Show>
-            <Show when={tab() === 'balances'}>
+            <Show when={tab() === 'balances' && !blank()}>
               <Balances list={holdings()} many={many()} reading={shown().some((a) => spotOn(a) && a.mode === 'trade' && !trade.states()[a.id]?.holdings)} />
             </Show>
-            <Show when={tab() === 'orders'}>
+            <Show when={tab() === 'orders' && !blank()}>
               <Orders list={orders()} many={many()} />
             </Show>
             <Show when={tab() === 'history'}>
               <History accounts={shown()} many={many()} />
             </Show>
-            <Show when={tab() === 'fills'}>
+            <Show when={tab() === 'fills' && !blank()}>
               <div class="om-fillview" role="tablist">
                 <button role="tab" aria-selected={fillView() === 'trades'} classList={{ on: fillView() === 'trades' }} data-tip="A row a trade: from the position opening to its closing, however many fills it took" onClick={() => setFillView('trades')}>
                   <span>{tl('Closed trades')}</span>

@@ -27,7 +27,7 @@ import { baseOf, isSpot, isUsdc, kindOf, LEFT, spotPair, usdcPerp, type AccountR
 import { midOf, reprice } from '../reprice';
 import { alive } from './alive';
 import { carry, hmac256b64, queryOf } from './rest';
-import { emptyState, ENDED, Follows, guard, isPartial, marketBound, NO_SUCH, notNow, num, ownFault, partialSize, SPOT_REDUCE, SPOT_UNREAD, spotRefusal, USDC_UNREAD, throttle, TF_MS, type Candle, type Child, type ChildNow, type Conn, type Env, type Hub, type Look } from './common';
+import { emptyState, ENDED, Follows, guard, isPartial, marketBound, NO_SUCH, notNow, num, ownFault, partialSize, Reading, SPOT_REDUCE, SPOT_UNREAD, spotRefusal, USDC_UNREAD, throttle, TF_MS, type Candle, type Child, type ChildNow, type Conn, type Env, type Hub, type Look } from './common';
 import { Kids, noneOr, OrderLists, Turns, type Asked } from './lists';
 
 export const BITGET: Record<Network, { ws: string; app: string }> = {
@@ -591,6 +591,7 @@ export class BitgetConn implements Conn {
   private spotKnown = false;
   /** tradoor's market orders on spot, sent as limits that fill at once or not at all. */
   private atMarket = new Set<string>();
+  private page = new Reading((why) => this.hub.env.say({ t: 'unread', account: this.ref.id, why }));
   private changed = throttle(50, () => {
     this.state.at = Date.now();
     this.hub.env.say({ t: 'state', account: this.ref.id, state: this.state });
@@ -774,6 +775,8 @@ export class BitgetConn implements Conn {
     if (!spotFills.error) this.readFills((spotFills.data?.list ?? []).map((f: any) => ({ ...f, category: 'spot' })));
     if (positions && !positions.error && this.turns.positions.takes(n.positions)) this.readPositions(((positions.data?.list ?? []) as any[]).map(restPosition), ['perp']);
     this.readAssets(assets, n.balance);
+    const no = [orders, positions, assets].find((r) => r?.error)?.error;
+    if (!this.stopped) no ? this.page.failed(no) : this.page.came();
     // A part left unread stays so until something is said of it: read again, unless it is being read every 3 s.
     if (![orders, exits, fills, settings, spotOrders, spotFills, usdcOrders, usdcExits, usdcFills, usdcHeld].some((r) => r?.error && notNow(r.error))) this.unread = 0;
     else if (!this.again && !this.poller && !this.stopped)

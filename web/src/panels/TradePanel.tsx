@@ -32,7 +32,7 @@ import { Basket, Hedge } from '../trade/Basket';
 import { Scaler } from '../trade/Scaler';
 import { ConditionsEditor, useConditions } from '../trade/Conditions';
 import { formatPrice } from '../lib/format';
-import { accountPicked, askAddAccount, coinOfMarket, follow, leverage, openAccounts, order, pickedAccount, placeOf, runAlgo, spotMarket, spotOfMarket, spotRead, trade, unlock } from '../trade/client';
+import { askAddAccount, coinOfMarket, follow, isRead, leverage, openAccounts, order, pickAccount, pickedAccount, placeOf, runAlgo, spotMarket, spotOfMarket, spotRead, trade, turnedAway, unlock, whyUnread } from '../trade/client';
 import { coins, pct, price, short, usd } from '../trade/format';
 import { fillEstimate } from '../trade/fill-estimate';
 import { countdown, fundingNow, type FundingNow } from '../trade/funding-now';
@@ -48,19 +48,26 @@ import { doc, focusPanel, marketOf, setPanelMarket, update, setDockOpen } from '
 import { MarketButton } from './common';
 import { tl, tlf, tlx } from '../lib/i18n';
 
-/** The account a panel trades with, kept in this browser as the accounts are. */
 /** The ticket's "Only when…": off until the conditions wait on the server, not in an open tab. */
 const ONLY_WHEN = false;
 
 /** Training's panels: they trade its account and no other. */
 export const isTrainingPanel = (panelId: string): boolean => panelId.startsWith('training-');
 
+/** The account a panel trades with, or shows (trade/picks). One since removed is none. */
 export function useAccount(panelId: string, onlyTrading = false) {
-  const key = `tradePanel:${panelId}`;
   const fixed = isTrainingPanel(panelId) ? PAPER_ID : null;
   // A workspace panel never trades training's account, even one that picked it before training kept to itself.
-  const [chosen, setChosen] = createSignal<string>(fixed ?? untrack(() => pickedAccount(panelId)));
-  const pick = (id: string) => fixed || (setChosen(id), writePref(key, JSON.stringify({ account: id })), accountPicked());
+  const chosen = createMemo(() => {
+    const id = fixed ?? pickedAccount(panelId);
+    return !fixed && trade.ready() && !trade.accounts().some((a) => a.id === id) ? '' : id;
+  });
+  /** `alone`: for this panel, the ticket left as it is. */
+  const pick = (id: string, alone = false) => {
+    if (fixed) return;
+    const panels = Object.values(doc.panels).filter((p) => p.type === 'trade' || p.type === 'positions');
+    pickAccount(panelId, id, panels.map((p) => p.id), !alone && trade.accounts().find((a) => a.id === id)?.mode === 'trade');
+  };
   const account = createMemo<AccountRef | undefined>(() => {
     const list = trade.accounts();
     if (fixed) return list.find((a) => a.id === fixed);
@@ -168,7 +175,7 @@ function AccountSwitcher(props: { value: AccountRef | undefined; onPick(id: stri
                       {(a) => (
                         <button role="option" aria-selected={props.value?.id === a.id} classList={{ cur: props.value?.id === a.id }} onClick={() => (props.onPick(a.id), setOpen(null))}>
                           <span class="grow">{a.label}</span>
-                          <span class="dim num">{trade.states()[a.id] ? usd(trade.states()[a.id]!.value) : a.mode === 'watch' ? tl('watch') : ''}</span>
+                          <span class="dim num">{isRead(a.id) ? usd(trade.states()[a.id]!.value) : whyUnread(a.id) ? tl('not loaded') : a.mode === 'watch' ? tl('watch') : '…'}</span>
                         </button>
                       )}
                     </For>
@@ -220,6 +227,22 @@ function AccountLine(props: { account: AccountRef; inline?: boolean }) {
         <span class="badge">{tl('watch')}</span>
       </Show>
     </div>
+  );
+}
+
+/** Why an account is not to be seen: without it, its zeros read as an empty account. */
+export function Unread(props: { account: AccountRef }) {
+  // Two accounts may go by one name: with its exchange's, where the name does not say it.
+  const name = () => (props.account.label.includes(VENUE_NAME[props.account.venue]) ? props.account.label : `${VENUE_NAME[props.account.venue]} · ${props.account.label}`);
+  return (
+    <Show when={whyUnread(props.account.id)}>
+      {(why) => (
+        <div class="om-unread" role="status">
+          <VenueLogo venue={props.account.venue} size={14} />
+          <span>{turnedAway(why()) ? tlf('{0} does not serve the country this connection comes from. If a VPN is on, turn it off.', VENUE_NAME[props.account.venue]) : tlf('{0} did not load: {1}', name(), tl(why()))}</span>
+        </div>
+      )}
+    </Show>
   );
 }
 
@@ -622,7 +645,10 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
       <Show when={locked()}>
         <Unlock />
       </Show>
-      <Show when={coin()} fallback={<p class="empty">{known() && !spotComing() ? tlf(wantsSpot() ? '{0} has no {1} spot market to trade.' : '{0} has no {1} perpetual to trade.', VENUE_NAME[a().venue], symbolOf(props.market)) : trade.down()[placeOf(a())] ? tlf('{0} is not answering ({1}). Trying again every 15 seconds…', `${VENUE_NAME[a().venue]}${a().network === 'testnet' ? ' testnet' : ''}`, trade.down()[placeOf(a())]) : tlf("Reading {0}'s markets…", VENUE_NAME[a().venue])}</p>}>
+      <Show when={!trade.down()[placeOf(a())]}>
+        <Unread account={a()} />
+      </Show>
+      <Show when={coin()} fallback={<p class="empty">{known() && !spotComing() ? tlf(wantsSpot() ? '{0} has no {1} spot market to trade.' : '{0} has no {1} perpetual to trade.', VENUE_NAME[a().venue], symbolOf(props.market)) : turnedAway(trade.down()[placeOf(a())]) ? tlf('{0} does not serve the country this connection comes from. If a VPN is on, turn it off.', VENUE_NAME[a().venue]) : trade.down()[placeOf(a())] ? tlf('{0} is not answering ({1}). Trying again every 15 seconds…', `${VENUE_NAME[a().venue]}${a().network === 'testnet' ? ' testnet' : ''}`, trade.down()[placeOf(a())]) : tlf("Reading {0}'s markets…", VENUE_NAME[a().venue])}</p>}>
         <div class="om-quote">
           <AccountLine account={a()} inline />
           <ProductPick />

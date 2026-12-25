@@ -9,6 +9,7 @@
 import { createSignal } from 'solid-js';
 // It tells the worker, too, when the page is back in view: its lines are tested then (venues/alive.ts).
 import '../engine/reach';
+import { mobile } from '../app/ui';
 import { parseMarket } from '../lib/markets';
 import { authHeaders, session } from '../lib/owner';
 import { readJson, writePref } from '../lib/prefs';
@@ -24,8 +25,12 @@ import { mayHold } from './holder';
 import { cutShort, watchLeaving } from './algo-notice';
 import { noteFills } from './fill-notify';
 import { coinOfMarket, spotOfMarket } from './names';
+import { createPicks } from './picks';
 import { DEFAULT_GUARDS, isSpot, PAPER_ID, spotOn, spotPair, VENUE_INFO, type AccountRef, type AccountState, type Activity, type AlgoSpec, type AlgoState, type Books, type FromWorker, type FundingPay, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position, type ToWorker, type VaultState, type Venue } from './protocol';
 import { personalSign, signTyped, walletAccount, walletById, walletError } from './wallet';
+
+/** Which account each Trade and Positions panel is on. */
+export const { pickedAccount, pickAccount } = createPicks(mobile);
 
 const COUNT_KEY = 'tradeAccounts';
 /** Read by components/AnnouncementPopup, which loads none of this. */
@@ -43,6 +48,22 @@ const [books, setBooks] = createSignal<Partial<Record<Place, Books>>>({});
 const [markets, setMarkets] = createSignal<Partial<Record<Place, Map<string, MarketInfo>>>>({});
 /** Why an exchange's markets have not come, by place, while it will not start. */
 const [down, setDown] = createSignal<Partial<Record<Place, string>>>({});
+/** Why an account could not be read, by its id, while it is so. */
+const [unread, setUnread] = createSignal<Record<string, string>>({});
+/** The same for the page to say: a key for spot alone is refused the futures, and its spot is read all the same. */
+export const whyUnread = (id: string): string | undefined => {
+  const a = accounts().find((x) => x.id === id);
+  // An exchange that will not start has none of its accounts attached: its reason is theirs.
+  const why = unread()[id] ?? (a && down()[placeOf(a)]);
+  return why && states()[id]?.holdings && /futures/.test(why) ? undefined : why;
+};
+/** The exchange turns this connection's country away: a VPN's, more often than not, which is the user's to switch off. */
+export const turnedAway = (why: string | undefined): boolean => /does not serve this network/.test(why ?? '');
+/** Whether an account's figures are known: until it is read, and where it cannot be, they are zeros, which is not what it holds. */
+export const isRead = (id: string): boolean => {
+  const s = states()[id];
+  return !!s?.at && !(whyUnread(id) && !s.value);
+};
 /** The last ping to each exchange's socket, ms. */
 const [rtts, setRtts] = createSignal<Partial<Record<Place, number>>>({});
 const [activity, setActivity] = createSignal<Activity[]>([]);
@@ -57,16 +78,6 @@ let cut: AlgoState[] = [];
 /** Each ladder's book: its top levels, by place and coin. */
 export type Depth = { bids: [number, number][]; asks: [number, number][] };
 const [depths, setDepths] = createSignal<Partial<Record<Place, Record<string, Depth>>>>({});
-
-const [picks, setPicks] = createSignal(0);
-/** A panel picked another account: what counts by it reads the pick again. */
-export const accountPicked = (): void => void setPicks((n) => n + 1);
-/** The account picked in a Trade or Positions panel; '' for none. Training's own is no workspace panel's to pick. */
-export function pickedAccount(panelId: string): string {
-  picks();
-  const id = String((readJson(`tradePanel:${panelId}`) as { account?: string } | null)?.account ?? '');
-  return id === PAPER_ID ? '' : id;
-}
 
 function readGuards(): Guards {
   const g = readJson(GUARDS_KEY) as Partial<Guards> | null;
@@ -142,6 +153,9 @@ export function start(): Worker {
         if (held(m.state) !== before) sendFollow();
         return;
       }
+      case 'unread':
+        setUnread(({ [m.account]: _, ...rest }) => (m.why ? { ...rest, [m.account]: m.why } : rest));
+        return;
       case 'link':
         setLinks((l) => ({ ...l, [`${m.venue}:${m.network}`]: m.link }));
         return;

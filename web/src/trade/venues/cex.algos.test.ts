@@ -5,6 +5,7 @@
  *
  * Longer: `deno test … cex.algos.test.ts -- runs=60 only=okx kind=bad`.
  */
+import './alone.ts';
 import { Runner } from '../algos.ts';
 import { DEFAULT_GUARDS, type AlgoSpec, type AlgoState } from '../protocol.ts';
 import { NAMES } from './cex.harness.ts';

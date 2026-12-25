@@ -5,6 +5,7 @@
  * seconds, its old price dropped, and an order waiting on it is told to be
  * checked, never sent again.
  */
+import './alone.ts';
 import { assert, assertEquals, assertMatch } from 'jsr:@std/assert';
 import { FakeTime } from 'jsr:@std/testing@1/time';
 import { wake } from '../../engine/reach.ts';

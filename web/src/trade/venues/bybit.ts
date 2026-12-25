@@ -31,7 +31,7 @@ const WORDS: Record<string, string> = {
   '10005': 'This API key may not do this: give it Orders and Positions, read and write, on Bybit',
   '10006': 'Too many requests at once for Bybit: wait a moment',
   '10009': 'Bybit does not serve this network',
-  '10010': 'This API key is bound to another IP address',
+  '10010': 'This API key is bound to another IP address: on Bybit, take its IP addresses off',
   '10016': ownFault('Bybit'),
   '10018': 'Too many requests from this network for Bybit: wait a moment',
   '10024': 'Bybit does not offer this where the account is',

@@ -25,7 +25,7 @@ import { PARTNER } from '../partner';
 import { baseOf, isSpot, LEFT, type AccountRef, type Fill, type FundingPay, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position } from '../protocol';
 import { midOf, reprice } from '../reprice';
 import { alive } from './alive';
-import { emptyState, ENDED, Follows, guard, isPartial, NO_SUCH, notNow, num, partialSize, SPOT_UNREAD, throttle, TF_MS, tpslOf, type Candle, type Child, type ChildNow, type Conn, type Env, type Hub, type Look } from './common';
+import { emptyState, ENDED, Follows, guard, isPartial, NO_SUCH, notNow, num, partialSize, Reading, SPOT_UNREAD, throttle, TF_MS, tpslOf, type Candle, type Child, type ChildNow, type Conn, type Env, type Hub, type Look } from './common';
 import { became, GateSpot, GateSpotHub, spotWords } from './gate-spot';
 import { Kids, OrderLists, Turns, type Asked } from './lists';
 import { carry, hmac512hex, queryOf, sha512hex } from './rest';
@@ -419,6 +419,7 @@ export class GateConn implements Conn {
   /** Hedge mode (Gate's dual): a coin's long and short held apart, each closed by its side. */
   private dual = false;
   private available = 0;
+  private page = new Reading((why) => this.hub.env.say({ t: 'unread', account: this.ref.id, why }));
   private changed = throttle(50, () => {
     this.state.at = Date.now();
     this.hub.env.say({ t: 'state', account: this.ref.id, state: this.state });
@@ -603,6 +604,8 @@ export class GateConn implements Conn {
     const [orders, fills, triggers] = await Promise.all([this.rest('GET', '/orders', { status: 'open', limit: 100 }), this.rest('GET', '/my_trades', { limit: 100 }), this.readTriggerOrders(), this.readAccount()]);
     if (!orders.error) this.readOrders(orders.data ?? [], asked, true);
     if (!fills.error) this.readFills(fills.data ?? []);
+    const no = orders.error ?? fills.error;
+    if (!this.stopped) no ? this.page.failed(no) : this.page.came();
     // A part left unread stays so until something is said of it: read again, unless it is being read every 3 s.
     if (![orders.error, fills.error, triggers].some((no) => no && notNow(no))) this.unread = 0;
     else if (!this.again && !this.poller && !this.stopped)

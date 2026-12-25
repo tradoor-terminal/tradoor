@@ -6,6 +6,7 @@
  *
  * Longer: `deno test … cex.stress.test.ts -- runs=60 steps=80 only=okx`.
  */
+import './alone.ts';
 import { DEFAULT_GUARDS } from '../protocol.ts';
 import { NAMES, type Name } from './cex.harness.ts';
 import { DIALECTS } from './cex.dialects.ts';

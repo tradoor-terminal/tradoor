@@ -263,6 +263,9 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 .om-add { display: flex; flex-direction: column; gap: 7px; padding-top: 6px; border-top: 1px solid var(--border); }
 .om-add h3 { margin: 0; font-size: .75rem; }
 .om-unlock { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid color-mix(in oklab, var(--warn) 45%, transparent); background: color-mix(in oklab, var(--warn) 8%, transparent); }
+.om-unread { display: flex; align-items: center; gap: 8px; padding: 9px 8px; border: 1px solid color-mix(in oklab, var(--warn) 45%, transparent); background: color-mix(in oklab, var(--warn) 8%, transparent); font-size: .6875rem; line-height: 1.45; }
+.om-unread > span { min-width: 0; overflow-wrap: anywhere; text-box: trim-both cap alphabetic; }
+.om-table > .om-unread { margin: 8px; }
 .om-who { color: var(--muted); max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
 .om-refresh { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-bottom: 1px solid var(--border); font-size: .6875rem; }
 .om-more { margin: 0; padding: 4px 6px; font-size: .6875rem; }

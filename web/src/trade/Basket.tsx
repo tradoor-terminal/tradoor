@@ -11,7 +11,7 @@ import { createEffect, createMemo, createResource, createSignal, For, Index, onC
 import { setDraft } from './chart-live';
 import { readJson, writePref } from '../lib/prefs';
 import { toast } from '../lib/toasts';
-import { coinOfMarket, follow, guardsFor, order, placeOf, trade, type Place } from './client';
+import { coinOfMarket, follow, guardsFor, isRead, order, placeOf, trade, type Place } from './client';
 import { setOverlay } from '../app/ui';
 import { Icon } from '../lib/icons';
 import { coins, price, usd } from './format';
@@ -257,7 +257,7 @@ export function Basket(props: { account: AccountRef; coin: string }) {
     const left: OpenLeg[] = [];
     await Promise.all(
       b.legs.map(async (l) => {
-        if (!trade.states()[l.account]) return void (left.push(l), errors.push(tlf('{0}: its account has not loaded yet', l.coin)));
+        if (!isRead(l.account)) return void (left.push(l), errors.push(tlf('{0}: its account has not loaded yet', l.coin)));
         const o = closeOrder(l, heldOf(l.account, l.coin, l.buy));
         if (!o) return;
         const no = await order(l.account, { coin: l.coin, buy: o.buy, size: o.size, kind: 'market', reduceOnly: o.reduceOnly });

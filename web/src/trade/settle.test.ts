@@ -30,6 +30,12 @@ Deno.test('settle returns the earlier state when only the time moved', () => {
   assertStrictEquals(settle(prev, state({ at: 2 })), prev);
 });
 
+Deno.test('an account read for the first time is taken, empty as it may be', () => {
+  const prev = state({ at: 0 });
+  const next = state({ at: 2 });
+  assertStrictEquals(settle(prev, next), next);
+});
+
 Deno.test('settle keeps unchanged lists and takes changed numbers', () => {
   const prev = state();
   const next = settle(prev, state({ value: 11, at: 2 }));

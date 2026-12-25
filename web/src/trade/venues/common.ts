@@ -138,6 +138,33 @@ export interface ChildNow {
 export const emptyState = (): AccountState => ({ value: 0, marginUsed: 0, notional: 0, withdrawable: 0, positions: [], orders: [], fills: [], assetData: {}, at: 0 });
 
 /**
+ * Whether an account's reads come through, told to the page each time that changes: figures never read are zeros
+ * there, which is not what the account holds. One read before may miss two reads in a row unsaid, a moment's trouble
+ * on the line; locked keys have the ticket's own word.
+ */
+export class Reading {
+  private ever = false;
+  private misses = 0;
+  private told: string | null = null;
+  constructor(private say: (why: string | null) => void) {}
+
+  came(): void {
+    this.ever = true;
+    this.misses = 0;
+    this.tell(null);
+  }
+  failed(why: string): void {
+    if (/locked/.test(why) || (++this.misses < 3 && this.ever)) return;
+    this.tell(why || 'no answer came');
+  }
+  private tell(why: string | null) {
+    if (why === this.told) return;
+    this.told = why;
+    this.say(why);
+  }
+}
+
+/**
  * An error that leaves it open whether the exchange took the order: no answer came, or the exchange does not know
  * itself. Such an order is kept and looked for, as one placed, until the account shows it or the wait runs out:
  * sent again unseen, a TWAP slice or a chase's order whose answer was lost could fill twice.

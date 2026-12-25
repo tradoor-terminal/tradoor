@@ -27,9 +27,9 @@ export function keepItems<T extends object>(prev: T[], next: T[], key: (x: T) =>
   return same ? prev : out;
 }
 
-/** `next` with what is unchanged taken from `prev`; `prev` itself when nothing but the time changed. */
+/** `next` with what is unchanged taken from `prev`; `prev` itself when nothing but the time changed. Read for the first time, an empty account is news: it is known to be empty. */
 export function settle(prev: AccountState | undefined, next: AccountState, sameFills = false): AccountState {
-  if (!prev) return next;
+  if (!prev || (!prev.at && next.at)) return next;
   const out: AccountState = {
     ...next,
     positions: keepItems(prev.positions, next.positions, (p) => p.coin),
