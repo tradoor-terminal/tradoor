@@ -285,10 +285,6 @@ fn figures(v: f64, most: usize) -> String {
 }
 
 /// A delta, with the sign either way.
-fn signed(v: f64) -> String {
-    signed_in(v, 3)
-}
-
 /// Tight, a rise goes without its plus: the cell's colour already says which way.
 fn signed_in(v: f64, most: usize) -> String {
     if v > 0.0 && most >= 3 { format!("+{}", figures(v, most)) } else { figures(v, most) }
@@ -298,14 +294,11 @@ fn signed_in(v: f64, most: usize) -> String {
 /// `step` — the same for every bar on screen.
 pub fn paint(f: &mut Frame, view: &View<'_>, bars: &[(f64, &Bar)], options: Options, step: f64) {
     let t = view.theme;
-    // Zoomed out, a cell is a few pixels of colour: two halves or a bar's
-    // length cannot be told apart there, so they read as the delta.
+    // The mode the reader chose holds at every zoom: zoomed out, a column
+    // only drops its outlines and whatever figures no longer fit.
     let compact = compact(view.bar_spacing);
     let outlined = slot(0.0, view.bar_spacing).width >= OUTLINE_FROM;
-    let mode = match options.mode {
-        Mode::Split | Mode::Cluster if compact => Mode::BidAsk,
-        mode => mode,
-    };
+    let mode = options.mode;
     let weight = |buy: f64, sell: f64| match mode {
         Mode::Split => buy.max(sell),
         Mode::Delta | Mode::Ladder | Mode::BidAsk => (buy - sell).abs(),
@@ -386,11 +379,10 @@ pub fn paint(f: &mut Frame, view: &View<'_>, bars: &[(f64, &Bar)], options: Opti
                 Mode::Split => {
                     f.rect(s.cells, top, half - 0.5, drawn, t.study_down.with_alpha(alpha(*sell)));
                     f.rect(s.cells + half + 0.5, top, half - 0.5, drawn, t.study_up.with_alpha(alpha(*buy)));
-                    let (sold, bought) = (short(*sell), short(*buy));
-                    if let Some(size) = fit(&sold, half - pad) {
+                    if let Some((sold, size)) = pick(*sell, false, half - pad, 1) {
                         f.text(s.cells + half - pad, middle, sold, ink(t.study_down, alpha(*sell)), Align::Right, Baseline::Middle, size, None, Some(above));
                     }
-                    if let Some(size) = fit(&bought, half - pad) {
+                    if let Some((bought, size)) = pick(*buy, false, half - pad, 1) {
                         f.text(s.cells + half + pad, middle, bought, ink(t.study_up, alpha(*buy)), Align::Left, Baseline::Middle, size, None, Some(above));
                     }
                 }
@@ -416,8 +408,9 @@ pub fn paint(f: &mut Frame, view: &View<'_>, bars: &[(f64, &Bar)], options: Opti
                     let total = buy + sell;
                     let (bar, fill) = (s.cells_width * (total / loudest).within(0.0, 1.0) as f32, alpha(total));
                     f.rect(s.cells, top, bar, drawn, side.with_alpha(fill));
-                    let text = short(total);
-                    if let Some((on, size)) = on_or_past(view, &text, bar, s.cells_width, row) {
+                    let fits = room_for_text && s.cells_width >= NARROWEST_NUMBER;
+                    let text = [3, 2, 1].into_iter().filter(|_| fits).map(|most| figures(total, most)).find_map(|text| on_or_past(view, &text, bar, s.cells_width, row).map(|at| (text, at)));
+                    if let Some((text, (on, size))) = text {
                         let (from, color) = if on { (s.cells, ink(side, fill)) } else { (s.cells + bar, t.background.ink()) };
                         f.text(from + pad, middle, text, color, Align::Left, Baseline::Middle, size, None, Some(above));
                     }
@@ -738,7 +731,7 @@ mod tests {
         assert_eq!(short(0.004), "0.004", "a few thousandths of a coin still says something");
         assert_eq!(short(0.0004), "0");
         assert_eq!(short(-3.0), "-3.00", "a delta that lost its minus would say the opposite");
-        assert_eq!(signed(3.0), "+3.00");
+        assert_eq!(signed_in(3.0, 3), "+3.00");
         assert_eq!(figures(4_420_000.0, 2), "4.4M", "two figures where three do not fit");
         assert_eq!(figures(26_700_000.0, 2), "27M");
         assert_eq!(figures(763_000.0, 2), "763K", "a whole number keeps its figures");
@@ -961,8 +954,9 @@ mod tests {
             let busy = Bar { time: 0, levels: (0..20).map(|i| (100.0 + f64::from(i), if i % 3 == 0 { 30.0 } else { 1.0 }, 2.0)).collect(), ..Default::default() };
             paint(&mut f, &view, &[(0.0, &busy)], Options { mode, value_area: true, stats: false, profile: false }, 1.0);
             assert!(f.texts.is_empty(), "{mode:?}: no numbers on a few pixels");
-            // A cell is two triangles; an outline would add four thin rectangles more.
-            assert_eq!(f.colors.len() / 4, busy.levels.len() * 6, "{mode:?}: one cell a level, every outline dropped");
+            // A cell is two triangles, two for Split's halves; an outline would add four thin rectangles more.
+            let cells = if mode == Mode::Split { 2 } else { 1 };
+            assert_eq!(f.colors.len() / 4, busy.levels.len() * 6 * cells, "{mode:?}: its own cells, every outline dropped");
         }
     }
 
