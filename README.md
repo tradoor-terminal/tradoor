@@ -490,6 +490,8 @@ sudo certbot --nginx -d tradoor.example.com
 
 `docker compose exec recorder tradoor-recorder --check` lists the markets that are not kept current, and those whose backfill stored nothing.
 
+`docker compose run --rm server tradoor-backfill bitget-perp --mend --count` says how many minutes are missing from inside an exchange's stored files; without `--count` they are asked for again and filled in. It can be stopped at any time and run again to go on.
+
 Migrations run when the server starts. To update, load a new image and run `docker compose up -d`. Without Docker, `deploy/systemd` runs the binaries directly.
 
 </details>

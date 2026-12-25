@@ -497,6 +497,13 @@ impl From<reqwest::Error> for Error {
     }
 }
 
+/// How many requests like `url` this process may send its exchange a minute, where that counts them.
+pub fn requests_per_minute(url: &str) -> Option<f64> {
+    let url = reqwest::Url::parse(url).ok()?;
+    let bucket = bucket(url.host_str()?)?;
+    Some(book().1.budget(bucket) / weight(bucket, url.path(), url.query().unwrap_or(""), &[]).max(1.0))
+}
+
 /// Send a request within this process's share of its exchange's allowance,
 /// waiting up to the role's patience for room.
 pub async fn send(request: reqwest::RequestBuilder) -> Result<reqwest::Response, Error> {

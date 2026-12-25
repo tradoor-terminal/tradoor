@@ -7,6 +7,7 @@
 //! separately, so the three bases cannot disagree with each other.
 #![forbid(unsafe_code)]
 
+mod mend;
 mod stale;
 
 use std::collections::HashMap;
@@ -22,6 +23,7 @@ use tradoor_venues::kline::to_ticks;
 use tradoor_venues::source::{kline_source, native_name, served_since, Keeps, Request};
 use tradoor_venues::{binance, gate, Exchange, MarketRef, OwnedKline, Venue};
 
+pub use mend::Mended;
 pub use stale::{stale_markets, Stale};
 
 const MINUTE: i64 = 60_000;
@@ -605,8 +607,7 @@ impl Ingest {
             month = next_month(month);
         }
 
-        let bases: &[Interval] = if keeps.is_some() { &KEPT_AS_SERVED } else { &[Interval::H1, Interval::D1] };
-        for &base in bases {
+        for &base in Self::rolled_up(market) {
             self.roll_up(market, base, from, today, now, &mut stats)?;
         }
 
@@ -778,6 +779,11 @@ impl Ingest {
             }
         }
         Ok(TickCandles::merge(&parts)?)
+    }
+
+    /// The lengths rolled up from a market's minutes.
+    fn rolled_up(market: &MarketRef) -> &'static [Interval] {
+        if kline_source(market.venue).is_some_and(|s| s.keeps.is_some()) { &KEPT_AS_SERVED } else { &[Interval::H1, Interval::D1] }
     }
 
     /// Hours and days from the stored minutes: a year file per closed year, a

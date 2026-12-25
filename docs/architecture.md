@@ -130,9 +130,14 @@ again on that socket.
 Minutes are the source of truth: Binance's monthly and daily archives
 (checksum-verified) first, then REST for what the archives do not have yet.
 Hours and days are rolled up from stored minutes. Only closed periods are
-written, so a file never changes after it exists — which is what lets
-browsers and CDNs cache them for a year. Gaps the exchange cannot fill are
-recorded in `data_gap`.
+written, so a file does not change after it exists, and the page asks for each
+by what is in it (`?v=` and its hash): browsers and CDNs cache them for a year.
+Gaps the exchange cannot fill are recorded in `data_gap`.
+
+`tradoor-backfill bitget-perp --mend` asks again for minutes missing from inside
+the files (bars a reader once left out), and writes those files, and the hours
+and days over them, anew. Bars already held are never changed. With `--count` it
+only says how many there are and how long asking takes.
 
 A backfill with `--track` hands a market to the recorder even when it failed, if
 anything of it is stored: charts read what is stored, and only the recorder adds
