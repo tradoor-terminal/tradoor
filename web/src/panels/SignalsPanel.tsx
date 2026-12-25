@@ -216,27 +216,37 @@ export function SignalsPanel(props: { panel: SignalsPanelState }) {
           onChange={(view) => patchPanel(props.panel.id, { view })}
         />
         <span class="sep" />
-        <Segmented items={SIDES.map((s) => ({ id: s.value, label: tl(s.label), tip: s.tip }))} value={props.panel.side} onChange={(side) => patchPanel(props.panel.id, { side })} />
+        {/* Narrow, Bear and Bull are their arrows, as on the rows. */}
+        <Segmented
+          class="sig-sides"
+          items={SIDES.map((s) => ({
+            id: s.value,
+            label: s.value === 'all' ? tl(s.label) : <><span class="mark">{s.value === 'bear' ? '▼' : '▲'}</span><span class="word">{tl(s.label)}</span></>,
+            tip: s.tip,
+          }))}
+          value={props.panel.side}
+          onChange={(side) => patchPanel(props.panel.id, { side })}
+        />
         <span class="spacer" />
-        <button class="tb sig-popups" classList={{ on: popups() }} data-tip="A notice on screen as each new signal comes, in this browser" onClick={togglePopups}>
-          <span>{tl('Pop-ups')}</span>
-          <span class="num">{tl(popups() ? 'on' : 'off')}</span>
+        {/* One bell for every way a signal reaches you: the toolbar has little room. */}
+        <button
+          class="tb"
+          classList={{ on: popups() || state()?.notify || state()?.notifyTouch || state()?.notifyLimits }}
+          data-tip="How new signals reach you: on screen here, Telegram, Discord"
+          aria-label={tl('How new signals reach you')}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => setTelegramMenu((v) => !v)}
+        >
+          <Icon name="alarm" size={12} />
         </button>
-        <Show when={state()?.telegram}>
-          <button
-            class="tb"
-            classList={{ on: state()?.notify || state()?.notifyTouch || state()?.notifyLimits }}
-            data-tip="What reaches you on Telegram and Discord"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={() => setTelegramMenu((v) => !v)}
-          >
-            <Icon name="alarm" size={12} />
-            <span>{tl('Telegram')}</span>
-          </button>
-        </Show>
       </div>
       <Show when={telegramMenu()}>
         <div class="menu sig-tg" onPointerDown={(e) => e.stopPropagation()}>
+          <button classList={{ cur: popups() }} data-tip="A notice on screen as each new signal comes, in this browser" onClick={togglePopups}>
+            <span>{tl('Pop-ups on screen')}</span>
+            <span class="num">{tl(popups() ? 'on' : 'off')}</span>
+          </button>
+          <Show when={state()?.telegram}>
           <button classList={{ cur: state()?.notify }} data-tip="Once per scan, the patterns scoring 70 or more whose Stochastic RSI turned" onClick={() => void setNotify({ notify: !state()?.notify })}>
             <span>{tl('When a pattern scoring 70+ turns')}</span>
             <span class="num">{tl(state()?.notify ? 'on' : 'off')}</span>
@@ -253,6 +263,7 @@ export function SignalsPanel(props: { panel: SignalsPanelState }) {
             <span>{tl('Limit entry for a bearish 55+ with Δ div')}</span>
             <span class="num">{tl(state()?.notifyLimits ? 'on' : 'off')}</span>
           </button>
+          </Show>
         </div>
       </Show>
       <Show when={props.panel.view === 'record'}>
