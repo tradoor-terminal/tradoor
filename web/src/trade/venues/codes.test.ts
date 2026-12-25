@@ -85,7 +85,7 @@ test('Bybit: `Referer` in an order’s own header over its socket, `X-Referer` o
         }) as typeof fetch;
         await make(r);
         for (const h of heads) assertEquals([h.Referer, Object.keys(h)], ['Mm001358', ['X-BAPI-TIMESTAMP', 'X-BAPI-RECV-WINDOW', 'Referer']], `${way} ${i}`);
-        const posts = sent.filter((s) => (way === 'relay' ? s.body.method : s.method) === 'POST');
+        const posts = sent.filter((s) => (way === 'relay' ? s.body?.method : s.method) === 'POST');
         for (const s of posts) {
           if (way === 'relay') assertEquals([s.url, Object.keys(s.body.headers).filter((k) => /referer/i.test(k)), 'partner' in s.body], ['/api/trade/bybit', [], false], `${way} ${i}`);
           else assertEquals([new URL(s.url).host, s.headers['X-Referer']], ['api.bybit.com', 'Mm001358'], `${way} ${i}`);
