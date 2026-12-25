@@ -241,6 +241,11 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
   // In chart mode the chart takes clicks as orders from the start: no button to find first.
   onMount(() => mode() === 'chart' && arm(true));
   onCleanup(() => armed() && setPricePick(null));
+  /** Which of a side's two clicks is its ladder's first order, the one nearer the price; from the price, the first distance. */
+  const nearOf = (side: Side): 0 | 1 => {
+    const e = mode() === 'chart' ? ends()[side] : undefined;
+    return e && fromPicks(mid(), e[0], e[1]).near !== e[0] ? 1 : 0;
+  };
   const clearChart = () => (setPicks([]), setEnds({}), setNote(null));
   /** A finger's ✕ on the chart: that side's ladder, or its one click, taken away; the other side stays. */
   const dropSide = (side: string) => {
@@ -344,8 +349,11 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
       l.rungs.forEach((r, i) => {
         const end = n > 1 && (i === 0 || i === n - 1);
         const label = phone ? (i > 0 ? (end ? '↕' : '') : n === 1 ? `${side} ${usd(r.usd)}` : `↕ ${side} ×${n} ${usd(l.usd)} · avg ${price(l.avg)}`) : n === 1 ? `${side} · ${usd(r.usd)} · ${coins(r.size, dec())}` : end || n <= 12 ? `${side} ${i + 1}/${n} · ${usd(r.usd)}` : '';
-        // A chart click's order drags; so do a scaled side's two ends, and a priced side's first and last.
-        const field = n === 1 ? `pick:${r.price}` : i === 0 ? `${l.buy ? 'buy' : 'sell'}:near` : i === n - 1 ? `${l.buy ? 'buy' : 'sell'}:far` : undefined;
+        // A chart click's order drags; so do a scaled side's two ends, and a priced side's first and last. Each named by
+        // its place in what it moves, not by its price or which is nearer: dragged past the other end, it is still itself.
+        const own = l.buy ? 'buy' : 'sell';
+        const pick = n === 1 && mode() === 'chart' ? picks().indexOf(r.price) : -1;
+        const field = pick >= 0 ? `pick:${pick}` : i === 0 ? `${own}:${nearOf(own)}` : i === n - 1 ? `${own}:${1 - nearOf(own)}` : undefined;
         // A long ladder's middle orders keep their prices off the axis: stacked there they would push the
         // average's and the stop's off the bottom of the scale. A phone's axis is short: only the ends there.
         lines.push({ price: r.price, label, tone: l.buy ? 'buy' : 'sell', field, tag: (n <= 7 && !phone) || end, ...(i === 0 && !hovers ? { drop: `${tl(side)} ×${n}` } : {}) });
@@ -362,28 +370,19 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
   });
   onCleanup(() => setDraft(draftKey, null));
 
-  /** A preview line let go: the setting it came from follows. */
+  /** A preview line dragged: the setting it came from follows, and the preview with it. */
   const move = (field: string, px: number) => {
     const ref = mid();
     if (!(ref > 0)) return;
-    if (field.startsWith('pick:')) {
-      const was = Number(field.slice(5));
-      return setPicks((l) => l.map((p) => (p === was ? round().px(px) : p)));
-    }
-    const [side, end] = field.split(':') as [Side, 'near' | 'far'];
+    const [side, place] = field.split(':') as [Side | 'pick', string];
+    if (side === 'pick') return void setPicks((l) => l.map((p, i) => (i === Number(place) ? round().px(px) : p)));
     if (mode() === 'chart') {
       const e = ends()[side];
-      if (!e) return;
-      const { near } = fromPicks(ref, e[0], e[1]);
-      const nearIs0 = e[0] === near;
-      const at = end === 'near' ? (nearIs0 ? 0 : 1) : nearIs0 ? 1 : 0;
-      const next: [number, number] = [...e];
-      next[at] = round().px(px);
-      return setEnds({ ...ends(), [side]: next });
+      return void (e && setEnds({ ...ends(), [side]: place === '0' ? [round().px(px), e[1]] : [e[0], round().px(px)] }));
     }
     // From the price: the first order's distance is the offset, the last's the last.
     const away = Math.max(0, side === 'buy' ? (1 - px / ref) * 100 : (px / ref - 1) * 100);
-    (end === 'near' ? setOffset : setLast)(Number(away.toFixed(2)));
+    (place === '0' ? setOffset : setLast)(Number(away.toFixed(2)));
   };
 
   /** Sends the ladders' orders, each with its own stop when asked; or the stops alone, for a position open. */

@@ -1109,11 +1109,8 @@ table.venues tr.off td { color: var(--dim); }
 .live-x:hover { background: var(--surface-3); }
 /* A finger's width of it, whatever is drawn. */
 @media (pointer: coarse) { .live-x::after { content: ''; position: absolute; inset: -12px; } }
-/* A preview's sides, each with a ✕ for a finger (the Scale tab's ladders). */
-.draft-drops { position: absolute; z-index: 6; display: flex; gap: 8px; }
-.draft-drops button { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 10px; border: 1px solid currentColor; border-radius: 4px; background: var(--surface); color: var(--bull); font-size: .6875rem; white-space: nowrap; }
-.draft-drops button.sell { color: var(--bear); }
-.draft-drops span { text-box: trim-both cap alphabetic; }
+/* A ladder's, for a finger, on the line it starts from (the Scale tab's preview). */
+.draft-x { width: 24px; height: 24px; transform: translateY(-50%); }
 /* The band from the entry to where the TP or SL is dragged, its line and words at the dragged edge. */
 .live-ghost { position: absolute; left: 0; z-index: 6; height: 0; border-top: 1px dashed currentColor; background: color-mix(in srgb, currentColor 14%, transparent); pointer-events: none; }
 .live-ghost.down { border-top: 0; border-bottom: 1px dashed currentColor; }

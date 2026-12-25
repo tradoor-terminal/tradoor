@@ -81,6 +81,7 @@ const REPLAY_STEPS = [
   { label: '1D', ms: 86_400_000 },
 ];
 const LiveEntry = lazy(() => import('../trade/LiveEntry'));
+const DraftCross = lazy(() => import('../trade/DraftCross'));
 /** Under one chart here, or along the workspace's foot (workspace/Layout). */
 export const Minimap = lazy(() => import('../workspace/Minimap').then((m) => ({ default: m.Minimap })));
 const PhoneDesktops = lazy(() => import('../components/Desktops').then((m) => ({ default: m.PhoneDesktops })));
@@ -751,9 +752,16 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
     const cur = legend()?.cursor;
     return cur && cur.price > 0 && Math.abs(cur.y - y) < 1 ? Promise.resolve(cur.price) : priceAtY(y);
   };
-  /** A preview's line held: a ticket's TP or SL gets the band an order's does, as it is dragged (live-drag). */
-  const draftBand = (h: { id: number; y: number }, press: number) =>
-    void liveDragOf().then((m) => void (held && m.dragDraft({ ...h, lines: liveList(), last: price()?.price, press, top: box.getBoundingClientRect().top, priceAt: priceAtY, show: setExitDrag })));
+  /** A preview's line is under the pointer that is down: its drag is the page's (live-drag), and the chart hears nothing of it. */
+  let draftHeld = false;
+  const takeDraft = (h: { id: number; y: number }, press: number, pointer: number) => {
+    draftHeld = true;
+    // Its lines are drawn again as it goes: no line is the engine's to drag meanwhile.
+    ladderPress.on = true;
+    setGrabbing(true);
+    pricePick()?.hover?.(null);
+    void liveDragOf().then((m) => void (draftHeld && m.dragDraft({ ...h, lines: liveList(), last: price()?.price, pointer, press, top: box.getBoundingClientRect().top, priceAt: priceAtY, show: setExitDrag, begun: () => (onLive = true) })));
+  };
   /** An order's, a position's or a preview's line under the pointer: it moves when held (a position's draws out
    *  a TP or an SL), so the pointer is a hand. */
   const overLiveLine = () => {
@@ -912,20 +920,22 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
     for (const kind of ['down', 'hold', 'up'] as const) finger(kind, { x: at.x, y: h.y });
     return true;
   };
-  /** A preview's sides a finger can take off the chart: it has no right-click. */
-  const drops = createMemo(() => [...liveById().values()].map((s) => s.style).filter((s) => s.drop));
+  /** The previews' lines a finger's ✕ goes beside: it has no right-click to take them off the chart with. */
+  const drops = createMemo(() => [...liveById().values()].filter((s) => s.style.drop));
   /** `draft`: a finger just down where a preview's line moves a field (the Scale tab's ends, a ticket's TP or SL).
-   *  The engine has not had the press yet: it gets it now, with the line near the finger picked first, so the
-   *  finger drags it at once, as a drawing's handle; with none near, the press pans as ever. */
+   *  The engine has not had the press yet: with a line near the finger the page drags it at once, as a drawing's
+   *  handle; with none near, the engine gets the press now, and it pans as ever. */
   const pickUp = (at: { x: number; y: number }, draft = false) =>
     void liveDragOf().then(async (m) => {
       const priceAt = priceAtY;
       const lh = await m.lineAt(at.y, liveList(), priceAt, draft);
       const ls = lh && liveShape(lh.id)?.style;
       if (draft && fingers.size === 1) {
-        if (lh) dropHold(), unpin(), send({ t: 'selected', id: sid, value: (picked = lh.id) });
-        finger('down', at);
-        return lh && draftBand(lh, at.y);
+        if (!lh) return finger('down', at);
+        dropHold();
+        unpin();
+        exitFinger = true;
+        return takeDraft(lh, at.y, [...fingers.keys()][0]!);
       }
       if (!lh || !ls || fingers.size !== 1 || holding() === null) return;
       if (ls.live === 'entry') {
@@ -991,7 +1001,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   /** The finger lifted was a hold: its crosshair stays to be read, so the
    *  pointerleave that follows a lifted finger is not passed on. */
   let keepCrosshair = false;
-  /** A finger setting a take profit or stop from the position's line: its moves and lift are that drag's alone. */
+  /** A finger setting a take profit or stop from the position's line, or dragging a preview's: its moves and lift are that drag's alone. */
   let exitFinger = false;
   /** The last press was a finger's: the long press that would open the
    *  browser's menu is a hold here instead. */
@@ -1034,7 +1044,8 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   createEffect(() => {
     const pick = pricePick();
     const at = legend()?.cursor?.price;
-    if (!pick?.hover) return;
+    // Nor while a line of it is dragged: it is where the pointer is already.
+    if (!pick?.hover || grabbing()) return;
     if (at && at > 0) (pickHover = true), pick.hover(at);
     else if (pickHover && !held) (pickHover = false), pick.hover(null);
   });
@@ -2371,10 +2382,9 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
               held = false;
               return startExitDrag(e, 'auto', lh);
             }
-            // The engine drags only a line already picked, so an order's or a preview's is picked as it is
-            // pressed (sent before the press itself) and let go again when the button is: no dot stays on it.
-            if ((ls?.live === 'order' || ls?.live === 'draft') && lh) send({ t: 'selected', id: sid, value: (picked = lh.id) });
-            if (ls?.live === 'draft' && lh && onLive) draftBand(lh, local(e).y);
+            // The engine drags only a line already picked, so an order's is picked as it is pressed (sent
+            // before the press itself) and let go again when the button is: no dot stays on it.
+            if (ls?.live === 'order' && lh) send({ t: 'selected', id: sid, value: (picked = lh.id) });
             if (ls?.live === 'order' && lh) {
               setGrabbing(true);
               const top = box.getBoundingClientRect().top;
@@ -2387,6 +2397,8 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             setHolding(null);
             dropHold();
             keepCrosshair = false;
+            draftHeld = false;
+            if (ls?.live === 'draft' && ls.field && lh && e.button === 0) return takeDraft(lh, local(e).y, e.pointerId);
             if (e.pointerType === 'touch') {
               fingers.set(e.pointerId, local(e));
               if (fingers.size === 1) {
@@ -2466,10 +2478,10 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             if (e.pointerType === 'touch' && exitFinger) {
               exitFinger = false;
               keepCrosshair = false;
-              lift(e);
-              return;
-            }
-            if (e.pointerType === 'touch' && lift(e)) return;
+              // A preview's line tapped, not dragged: the tap is a price's, as one beside it is.
+              if (lift(e) || !draftHeld) return;
+            } else if (e.pointerType === 'touch' && lift(e)) return;
+            draftHeld = false;
             if (e.button !== 2) pointer('up', e);
             const p = local(e);
             // A fill's mark clicked (not dragged): its trades, in the Positions panel's Trades tab.
@@ -2505,7 +2517,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
               // all its own, and pin no crosshair: the chart pans on to where the other end goes.
               if (touch && !pick.ladder) void tapOrder(p).then((order) => void (order || take()));
               else void take().then(() => touch && unpin());
-            } else if (touch && tapped) void tapOrder(p);
+            } else if (touch && tapped && !onLive) void tapOrder(p);
             if (replayPicking() && e.button === 0 && replayPress && Math.hypot(p.x - replayPress.x, p.y - replayPress.y) <= REPLAY_CLICK_SLOP && p.x >= plotLeft() && p.x < plotRight()) replayFrom(p.x);
           }}
           onPointerCancel={(e) => {
@@ -2517,6 +2529,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             setHolding(null);
             keepCrosshair = false;
             exitFinger = false;
+            draftHeld = false;
             if (e.pointerType !== 'touch' || !lift(e)) pointer('leave', e);
           }}
           onPointerLeave={(e) => {
@@ -2720,16 +2733,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             )}
           </Show>
           <Show when={drops().length}>
-            <div class="draft-drops" style={{ right: `${(box?.clientWidth ?? 0) - plotRight() + 6}px`, top: `${priceBottom() - 38}px` }} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}>
-              <For each={drops()}>
-                {(s) => (
-                  <button class={String(s.side)} aria-label={`${tl('Clear')} ${s.drop}`} onClick={() => void import('../trade/chart-live').then((m) => m.dropDraft(String(s.draft), String(s.side)))}>
-                    <Icon name="close" size={11} />
-                    <span>{s.drop}</span>
-                  </button>
-                )}
-              </For>
-            </div>
+            <DraftCross lines={drops()} priceAt={priceAtY} left={bandSpan().left} right={bandSpan().left + bandSpan().w} top={priceTop()} bottom={priceBottom()} />
           </Show>
           <Show when={exitDrag()}>
             {(d) => (

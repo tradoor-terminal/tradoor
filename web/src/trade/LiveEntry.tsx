@@ -13,16 +13,23 @@ import type { DrawingShape } from '../engine/protocol';
 import { toast } from '../lib/toasts';
 import { tl, tlf } from '../lib/i18n';
 import { cancel, closePrefs, flatten, trade } from './client';
+import { press } from './press';
 import { LEFT } from './protocol';
 
 type Shape = Pick<DrawingShape, 'points' | 'label' | 'style'>;
 
 /** The position's tag as the engine draws it (crates/render drawings, `compact`): monospace at the chart's text size,
  *  0.6 of it a character, 7 px either side (5 for a TP's or SL's lighter tag), and a point half its height long. */
-const tagWidth = (text: string, faint = false): number => {
-  const font = Number(doc.theme.fontPx ?? 11);
+export const tagWidth = (text: string, faint = false, size?: unknown): number => {
+  // A phone's tags are set smaller (chart-live's `fit`): drawn a point over it, as the chart's own size is over theirs.
+  const font = size === undefined ? Number(doc.theme.fontPx ?? 11) : Number(size) + 1;
   return text.length * font * 0.6 + (faint ? 10 : 14) + (font + (faint ? 5 : 8)) / 2;
 };
+
+/** Two strokes, not a ✕ glyph: a font puts its glyph where it likes, this sits in the box's exact middle. */
+export const Cross = () => (
+  <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><path d="M1 1l6 6M7 1L1 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
+);
 
 /** An order's name at the right end of its line, by the price axis (`labelRight`): its words at the chart's text size less one, and 6 px either side. */
 const nameWidth = (text: string): number => text.length * (Number(doc.theme.fontPx ?? 11) - 1) * 0.6 + 12;
@@ -47,11 +54,11 @@ export default function LiveEntry(props: {
   // The handles go just past the tag's point: after it, or before it when the tag is mirrored at the right.
   // Where the line leaves no room for them (a short span on a narrow chart), they go on the tag's other side.
   const before = (w = HANDLES) => {
-    const room = props.plotRight - props.plotLeft - 12 - tagWidth(props.shape?.label ?? '', st()?.faint === true) - 6 >= w;
+    const room = props.plotRight - props.plotLeft - 12 - tagWidth(props.shape?.label ?? '', st()?.faint === true, st()?.textSize) - 6 >= w;
     return (props.shape?.style?.flip === true) === room;
   };
   const left = (w = HANDLES) => {
-    const tag = 12 + tagWidth(props.shape?.label ?? '', st()?.faint === true) + 6;
+    const tag = 12 + tagWidth(props.shape?.label ?? '', st()?.faint === true, st()?.textSize) + 6;
     return props.shape?.style?.flip === true ? (before(w) ? props.plotRight - tag : props.plotRight - 6) : before(w) ? props.plotLeft + 6 : props.plotLeft + tag;
   };
   // An order's ✕ beside its name, as the position's buttons are beside its tag: after a TP's or SL's tag,
@@ -59,7 +66,7 @@ export default function LiveEntry(props: {
   // The grip in the middle of the line as drawn: a tagged line (a position's, a TP's) starts at its tag's point.
   const gripX = () => {
     const s = st();
-    const tag = s?.compact === true && props.shape?.label ? 12 + tagWidth(props.shape.label, s.faint === true) : 0;
+    const tag = s?.compact === true && props.shape?.label ? 12 + tagWidth(props.shape.label, s.faint === true, s.textSize) : 0;
     return s?.flip === true ? (props.plotLeft + props.plotRight - tag) / 2 : (props.plotLeft + tag + props.plotRight) / 2;
   };
   const crossAt = () => (st()?.labelRight ? { x: props.plotRight - nameWidth(props.shape?.label ?? '') - 4, before: true } : { x: left(CROSS), before: before(CROSS) });
@@ -90,6 +97,7 @@ export default function LiveEntry(props: {
     const no = orders.length ? await cancel(account, orders.map((o) => ({ coin: o.coin, oid: o.oid }))) : 'That order is gone';
     toast(no ? { tone: 'warn', title: tlf('{0} not changed', s.coin), body: no } : { tone: 'info', title: tlf('{0} {1} cancelled', s.coin, tl(name() || 'order')), body: '' });
   };
+  const cross = press(() => void drop());
   return (
     <>
       <Show when={props.grip}>
@@ -98,9 +106,8 @@ export default function LiveEntry(props: {
         </div>
       </Show>
       <Show when={st()?.live === 'order'}>
-        <button class="live-x" style={{ left: `${crossAt().x}px`, top: `${props.y - 9}px`, color: String(st()?.color ?? 'currentColor'), transform: crossAt().before ? 'translateX(-100%)' : undefined }} data-tip={name() === 'TP' ? 'Cancel the take profit' : name() === 'SL' ? 'Cancel the stop' : 'Cancel the order'} onPointerEnter={props.onEnter} onPointerLeave={props.onLeave} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()} onClick={() => void drop()}>
-          {/* Two strokes, not a ✕ glyph: a font puts its glyph where it likes, this sits in the box's exact middle. */}
-          <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><path d="M1 1l6 6M7 1L1 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
+        <button class="live-x" style={{ left: `${crossAt().x}px`, top: `${props.y - 9}px`, color: String(st()?.color ?? 'currentColor'), transform: crossAt().before ? 'translateX(-100%)' : undefined }} data-tip={name() === 'TP' ? 'Cancel the take profit' : name() === 'SL' ? 'Cancel the stop' : 'Cancel the order'} onPointerEnter={props.onEnter} onPointerLeave={props.onLeave} onPointerDown={cross.down} onPointerUp={cross.up} onClick={cross.click}>
+          <Cross />
         </button>
       </Show>
       <Show when={st()?.live === 'entry'}>

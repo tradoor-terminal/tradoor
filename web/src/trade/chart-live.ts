@@ -78,7 +78,7 @@ export function holdMove(oid: string, price: number | null): void {
   redraw?.();
 }
 
-/** A preview line let go somewhere: its form's field takes the price. */
+/** A preview's line moved, at each step of its drag: its form's field takes the price. */
 export function moveDraft(key: string, field: string, price: number): void {
   drafts()[key]?.move?.(field, price);
 }
