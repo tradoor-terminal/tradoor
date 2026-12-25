@@ -1,0 +1,23 @@
+/* The price scale's menu: its Labels, Lines and Crosshair button lists beside it, or folded out under their rows. */
+.scale-menu:has(.scale-sub.inline) { max-height: 100%; overflow-y: auto; }
+.scale-fold { position: relative; }
+.scale-fold > button .dim { display: inline-flex; align-items: center; transform: rotate(90deg); }
+.scale-fold.right > button .dim { transform: rotate(-90deg); }
+.scale-fold > button[aria-expanded='true'] .dim { transform: none; }
+.scale-sub.menu { top: -3px; right: 100%; min-width: 210px; }
+.scale-sub.menu.right { right: auto; left: 100%; }
+.scale-sub.inline { padding: 2px 0; background: var(--surface-2); }
+.scale-sub button { justify-content: flex-start; gap: 8px; padding: 5px 10px 5px 8px; line-height: 14px; }
+.scale-sub button > svg { flex: none; color: var(--primary); }
+.scale-sub button[aria-checked='false'] > svg { visibility: hidden; }
+/* A finger needs more than a mouse. */
+@media (pointer: coarse) { .scale-sub button { padding-block: 8px; } }
+
+/* The plus button's menu, by the price it is for. */
+.plus-menu button { justify-content: flex-start; gap: 8px; padding: 6px 10px; line-height: 14px; }
+.plus-menu button svg { flex: none; color: var(--muted); }
+.plus-menu button:hover svg { color: var(--primary); }
+.plus-menu button .dim { margin-left: auto; padding-left: 12px; }
+/* No room for the key as well. */
+.plus-menu.tight { min-width: 0; }
+.plus-menu.tight .dim { display: none; }

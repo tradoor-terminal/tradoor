@@ -1457,6 +1457,7 @@ const SECTIONS: { id: string; label: string; icon: IconName; short?: string }[] 
   // Signed in with Telegram only: an account to keep the trading accounts with.
   { id: 'trading', label: 'Trading accounts', icon: 'layers', short: 'Trading' },
   { id: 'general', label: 'General', icon: 'settings' },
+  { id: 'scales', label: 'Scales and lines', icon: 'pricerange', short: 'Scales' },
   { id: 'keys', label: 'Shortcuts', icon: 'keyboard' },
   { id: 'themes', label: 'Themes', icon: 'droplet' },
   { id: 'layouts', label: 'Layouts', icon: 'layout' },
@@ -1468,6 +1469,7 @@ const setSection = setSettingsSection;
 /** The trading accounts, loaded with the order system the first time they are opened. */
 const TradingSettings = lazy(() => import('../trade/TradingSettings'));
 const ShortcutsSection = lazy(() => import('./ShortcutsSection'));
+const ScalesSection = lazy(() => import('./ScalesSection'));
 
 /** Where the dialog was dragged to, from its place: kept while the page is open, so it opens there again. */
 const [moved, setMoved] = createSignal({ x: 0, y: 0 });
@@ -1540,6 +1542,9 @@ export function Settings(props: { onClose(): void }) {
             </Show>
             <Show when={section() === 'general'}>
               <GeneralSection />
+            </Show>
+            <Show when={section() === 'scales'}>
+              <ScalesSection />
             </Show>
             <Show when={section() === 'keys'}>
               <ShortcutsSection />

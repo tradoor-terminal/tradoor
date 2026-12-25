@@ -41,6 +41,8 @@ import { candleStyles, LEGEND, WATERMARK } from '../lib/theme';
 const Watermark = lazy(() => import('../components/Watermark'));
 /** The price scale's right-click menu, loaded the first time it is opened. */
 const ScaleMenu = lazy(() => import('../components/ScaleMenu'));
+/** The plus button's menu, loaded the first time it is opened. */
+const PlusMenu = lazy(() => import('../components/PlusMenu'));
 /** The TPO quick settings, loaded the first time they are opened. */
 const TpoMenu = lazy(() => import('../components/TpoMenu'));
 /** The camera's menu, loaded the first time it opens. */
@@ -60,7 +62,7 @@ import { tfLabel, tfMs } from '../lib/timeframes';
 import { tfSay } from '../lib/timeframe-say';
 import { collapseFills } from '../lib/fill-marks';
 import { tabsOf, TPO_SPLITS, tpoFits, type ChartPanelState } from '../workspace/model';
-import { behindMaximized, doc, focusedPanelId, keptPaused, marketOf, maximized, minimapAt, onStopped, patchPanel, setPanelMarket, setPanelTimeframe, setThemeValue, showMinimap, timeframeOf, toggleMaximized } from '../workspace/store';
+import { behindMaximized, doc, focusedPanelId, keptPaused, marketOf, maximized, minimapAt, onStopped, patchPanel, setPanelMarket, setPanelTimeframe, showMinimap, timeframeOf, toggleMaximized } from '../workspace/store';
 import { tl, tlf, tlx } from '../lib/i18n';
 
 // A desktop no longer kept paused: its charts, held off screen, are freed.
@@ -714,6 +716,13 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   // The add-alert button and an alert's label stay while the pointer is on
   // them, though the chart below has lost it by then.
   const [overClock, setOverClock] = createSignal<{ y: number; price: number } | null>(null);
+  /** The plus button's menu, and the price and bar it was opened at. */
+  const [plus, setPlus] = createSignal<{ y: number; price: number; time: number } | null>(null);
+  useDismiss(plus, () => setPlus(null));
+  /** Beside the price scale at the crosshair: `1` the plus and its menu, `0` nothing, else an alert at a click. */
+  const crossButton = () => doc.theme.crossButton;
+  /** Its top, its middle row on the very pixels the engine draws the crosshair's line on. */
+  const crossTop = (y: number) => Math.round((y - 0.5) * devicePixelRatio) / devicePixelRatio - 9;
   const [overAlert, setOverAlert] = createSignal<{ id: number; y: number } | null>(null);
   const axisX = () => legend()?.axisX ?? 0;
   /** The plot's edges on the page: the price scale on its right, or on its left. */
@@ -2693,24 +2702,51 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             {(d) => <DrawingToolbar drawing={d()} onRestyle={(patch) => restyle(d(), patch)} onSettings={() => setEditing(d().id)} onDelete={() => void deleteDrawing(d().id)} />}
           </Show>
           <Show when={legend()?.mark}>{(m) => <ChartMark x={m().x} y={m().y} paused={paused()} />}</Show>
-          <Show when={clock()}>
+          <Show when={crossButton() !== '0' && clock()}>
             {(c) => (
               <button
                 class="alert-add"
-                style={{ left: `${props.panel.axisLeft ? plotLeft() + 4 : axisX() - 22}px`, top: `${c().y - 9}px` }}
-                data-tip={tlf('Add alert at {0}', formatPrice(c().price, digitsFor(market(), c().price)))}
+                style={{ left: `${Math.round(props.panel.axisLeft ? plotLeft() + 4 : axisX() - 23)}px`, top: `${crossTop(c().y)}px` }}
+                data-tip={crossButton() === '1' ? 'Alert or line at this price' : tlf('Add alert at {0}', formatPrice(c().price, digitsFor(market(), c().price)))}
                 onPointerEnter={() => setOverClock(c())}
                 onPointerLeave={() => setOverClock(null)}
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation();
-                  addAlertAt(c().price);
+                  if (crossButton() === '1') setPlus({ ...c(), time: legend()?.time ?? Date.now() });
+                  else addAlertAt(c().price);
                   setOverClock(null);
                 }}
               >
-                <Icon name="alarm" size={13} />
+                {/* The circle and what is in it in one drawing about one middle, a whole pixel wide: no scale of the screen can part them. */}
+                <svg width="19" height="19" viewBox="0 0 19 19" aria-hidden="true">
+                  <circle cx="9.5" cy="9.5" r="9" />
+                  <path d={crossButton() === '1' ? 'M9.5 5.5v8M5.5 9.5h8' : 'M9.5 13.5a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM9.5 7.5v2h1.5M4.9 6.4l1.5-1.5M14.1 6.4l-1.5-1.5M6.2 13.2l-.9.9M12.8 13.2l.9.9'} />
+                </svg>
               </button>
             )}
+          </Show>
+          <Show when={plus()}>
+            {(p) => {
+              const digits = () => digitsFor(market(), p().price);
+              return (
+                <PlusMenu
+                  price={formatPrice(p().price, digits())}
+                  y={p().y}
+                  left={props.panel.axisLeft ? plotLeft() + 26 : undefined}
+                  right={props.panel.axisLeft ? undefined : box.clientWidth - axisX() + 26}
+                  noDrawing={offline() !== null}
+                  alert={() => {
+                    addAlertAt(p().price);
+                    setPlus(null);
+                  }}
+                  line={() => {
+                    void createDrawing('horizontal', [{ time: p().time, price: Number(p().price.toFixed(digits())) }]);
+                    setPlus(null);
+                  }}
+                />
+              );
+            }}
           </Show>
           <Show when={heatOn()}>
             <Heatmap sid={sid} panel={props.panel} gl={chart.gl} box={box} menu={heatMenu()} onMenu={setHeatMenu} finger={fingerCursor()} />
@@ -3135,19 +3171,6 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                 >
                   <Icon name="check" size={13} />
                   <span>{tl('Logarithmic price scale')}</span>
-                </button>
-                {/* Scrolled back, the outlined values on the axis of the last bar on screen; the live ones stay filled. Kept with the theme, on every chart. */}
-                <button
-                  role="menuitemcheckbox"
-                  aria-checked={doc.theme.edgeValues !== '0'}
-                  data-tip="Scrolled back: the values of the last bar on screen, outlined on the axis"
-                  onClick={() => {
-                    setThemeValue('edgeValues', doc.theme.edgeValues === '0' ? null : '0');
-                    setMenu(null);
-                  }}
-                >
-                  <Icon name="check" size={13} />
-                  <span>{tl('Show last visible values')}</span>
                 </button>
                 <hr />
                 <button

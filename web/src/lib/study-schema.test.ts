@@ -1,7 +1,7 @@
 /// <reference lib="deno.ns" />
 import { assertEquals } from 'jsr:@std/assert@1';
 import type { StudyDefinition } from '../engine/protocol.ts';
-import { anotherId, CATEGORIES, currentDefault, defaultId, entries, instanceLabel, LAYER_DEFS, paramOrder, paramUi, searchEntries, startingStyles, startingValues, studyId, studyPlots, toHex, withScaleRow } from './study-schema.ts';
+import { anotherId, CATEGORIES, currentDefault, defaultId, entries, instanceLabel, LAYER_DEFS, paramOrder, paramUi, searchEntries, startingStyles, startingValues, studyId, studyPlots, toHex, withValueRows } from './study-schema.ts';
 
 const param = (name: string, value: number, min = 1, max = 1000, step = 1) => ({ name, default: value, min, max, step });
 const defs: StudyDefinition[] = [
@@ -73,10 +73,13 @@ Deno.test('a vwap lists its value area, shading and last period’s levels', () 
   assertEquals(studyPlots('vwap:0:0:0:0', ['vwap', 'prevVwap'].map(line)).map((p) => p.key), ['vwap', 'prevVwap'], 'no band, no shading');
 });
 
-Deno.test('a study with values on the axis can keep them off it', () => {
-  assertEquals(withScaleRow('supertrend:10:3:5:0', []).map((p) => [p.key, p.onlyToggle]), [['scale', true]]);
-  assertEquals(withScaleRow('fx-tradoor.obv:0', []).length, 1, 'a script too');
-  assertEquals(withScaleRow('sessions', []), [], 'boxes have none');
+Deno.test('each value label has a switch on every study with one, Volume as the rest', () => {
+  const rows = [['values', 'indValues'], ['edge', 'indEdges']];
+  const of = (plots: readonly { key: string; follows?: string }[]) => plots.filter((p) => p.follows).map((p) => [p.key, p.follows]);
+  assertEquals(of(withValueRows('supertrend:10:3:5:0', [])), rows);
+  assertEquals(of(withValueRows('fx-tradoor.obv:0', [])), rows, 'a script too');
+  assertEquals(of(LAYER_DEFS.find((l) => l.id === 'volume')!.plots), rows);
+  assertEquals(withValueRows('sessions', []), [], 'boxes have none');
 });
 
 Deno.test('the picker says which one is on the chart', () => {

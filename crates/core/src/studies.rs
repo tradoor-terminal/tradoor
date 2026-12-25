@@ -231,7 +231,7 @@ pub struct StudySpec {
 
 impl StudySpec {
     fn def(&self) -> &'static StudyDefinition {
-        STUDIES.iter().find(|d| d.kind == self.kind).expect("every kind has a definition")
+        STUDIES.iter().find(|d| d.kind == self.kind).unwrap()
     }
 
     /// Its `i`th parameter, or the definition's default.

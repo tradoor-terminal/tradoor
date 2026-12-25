@@ -709,6 +709,12 @@ an offset (again every minute, for daylight saving) and the engine shifts
 intraday axis and crosshair labels by it; daily and longer bars keep their
 exchange's UTC dates, as a daily candle is a UTC day.
 
+What a chart writes on its scales and draws around its bars can each be hidden:
+the switches (`web/src/lib/chart-labels.ts`) are kept with the theme and reach
+the engine as one number, `chart/labels`, a bit each. An indicator's values are
+off until asked for, all at once there or one alone by its own `values` and
+`edge` styles.
+
 Some networks block the exchanges' names — Indonesian ISPs and carriers answer
 Binance and Bybit with a block page — and a browser there reaches neither their
 REST calls nor their streams. It falls back to the tradoor server: a REST call

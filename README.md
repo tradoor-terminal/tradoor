@@ -89,7 +89,7 @@ https://github.com/user-attachments/assets/b2c01779-4422-43ef-a779-b952d131a8eb
 - Up to 20 charts at once; symbol, interval, crosshair and time kept in step
 - Panels split, tab and dock by drag; layouts saved by name
 - One second to a year, tick and range bars, and timeframes of your own (7m, 3h, 5D, 18M…); linear, log or inverted, bar replay on any chart
-- Panes that move, fold and maximize, the price scale on either side, a watermark, grid and candle colours of your own
+- Panes that move, fold and maximize, the price scale on either side with every label and line to show or hide, a watermark, grid and candle colours of your own
 - Drawings belong to the market and show on every chart and timeframe of it
 - Ctrl+Z brings back a drawing, or an indicator taken off a chart with its settings
 - Watchlists with columns of your choice, 25 themes, a US economic calendar, and shortcuts you can change

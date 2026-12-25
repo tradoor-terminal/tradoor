@@ -11,7 +11,7 @@ import { pointerDrag } from '../lib/drag';
 import { Portal } from 'solid-js/web';
 import { studyCatalog } from '../engine/client';
 import type { StudyMeta, StudyParam } from '../engine/protocol';
-import { currentDefault, entries, LAYER_DEFS, NOTES, otherOwners, paramOrder, paramUi, savedDefault, startingStyles, startingValues, studyId, studyNumbers, studyPlots, toHex, withScaleRow, withDefault, type NumberInput, type ParamUi, type StudyDefault, type StylePlot } from '../lib/study-schema';
+import { currentDefault, entries, LAYER_DEFS, NOTES, otherOwners, paramOrder, paramUi, savedDefault, startingStyles, startingValues, studyId, studyNumbers, studyPlots, toHex, withValueRows, withDefault, type NumberInput, type ParamUi, type StudyDefault, type StylePlot } from '../lib/study-schema';
 import { toast } from '../lib/toasts';
 import { dropOwner, numberOf, plotStyle, replaceStudy, splitList, withNumber, withPlot } from '../lib/study-style';
 import { CHART_THEME } from '../lib/theme';
@@ -130,7 +130,7 @@ export function StudySettings(props: { panel: ChartPanelState; target: string; m
 
   const numbers = (): readonly NumberInput[] => layer?.inputs ?? studyNumbers(kind);
   const hasInputs = () => numbers().length > 0 || (def()?.params.length ?? 0) > 0;
-  const plots = createMemo((): readonly StylePlot[] => layer?.plots ?? withScaleRow(current(), studyPlots(current(), props.meta(current())?.lines ?? [])));
+  const plots = createMemo((): readonly StylePlot[] => layer?.plots ?? withValueRows(current(), studyPlots(current(), props.meta(current())?.lines ?? [])));
   /** Keyed by plot, not by the row built from each new reading: a row made anew would shut the colour palette open on it. */
   const plotKeys = createMemo(() => plots().map((p) => p.key), undefined, { equals: (a, b) => a.length === b.length && a.every((k, i) => k === b[i]) });
   const [tab, setTab] = createSignal<'inputs' | 'style' | 'source'>('inputs');
@@ -326,13 +326,24 @@ export function StudySettings(props: { panel: ChartPanelState; target: string; m
       return toHex(r?.color ?? '#000000');
     };
     const width = () => own().width || String(row()?.width ?? 1);
+    /** A value's label: as every indicator's is, but off where this one was told to keep off the scale before all had a switch. */
+    const all = (follows: string) => +(doc.theme[follows] === '1' && !plotStyle(styles(), current(), 'scale').off);
+    const shown = () => {
+      const r = row();
+      return r?.follows ? numberOf(styles(), current(), r.key, all(r.follows)) > 0.5 : !own().off;
+    };
+    const show = (on: boolean) => {
+      const r = row();
+      if (r?.follows) patch({ studyStyles: withNumber(styles(), current(), r.key, +on, all(r.follows)) });
+      else set({ off: !on });
+    };
     return (
       <Show when={row()}>
         {(r) => (
           <div class="dplot">
             <Show when={!r().noToggle} fallback={<span class="dplot-name" classList={{ indent: r().indent }}>{tl(r().label)}</span>}>
               <label class="dcheck dplot-name">
-                <input type="checkbox" checked={!own().off} onChange={(e) => set({ off: !e.currentTarget.checked })} />
+                <input type="checkbox" checked={shown()} onChange={(e) => show(e.currentTarget.checked)} />
                 {tl(r().label)}
               </label>
             </Show>

@@ -70,6 +70,8 @@ export interface StylePlot {
   width?: number;
   /** Shows or hides, and has nothing else to set. */
   onlyToggle?: boolean;
+  /** A label on the price scale: a switch of its own (`1`, `0`), as every indicator's is, by this name in the theme, until set. */
+  follows?: 'indValues' | 'indEdges';
   noToggle?: boolean;
   noWidth?: boolean;
   /** Under a row with a box to tick, and lined up with it. */
@@ -88,6 +90,12 @@ export interface LayerDef extends Described {
   inputs: readonly NumberInput[];
   plots: readonly StylePlot[];
 }
+
+/** Its newest value on the price scale and, scrolled back, its value at the last bar on screen: each on or off for it alone. */
+const VALUE_ROWS: readonly StylePlot[] = [
+  { key: 'values', label: 'Latest value label', onlyToggle: true, follows: 'indValues' },
+  { key: 'edge', label: 'Last visible value label', onlyToggle: true, follows: 'indEdges' },
+];
 
 export const LAYER_DEFS: readonly LayerDef[] = [
   {
@@ -118,8 +126,9 @@ export const LAYER_DEFS: readonly LayerDef[] = [
     candles: true,
     inputs: [{ key: 'height', label: 'Height, % of pane', default: 18, min: 5, max: 60 }],
     plots: [
-      { key: 'up', label: 'Up bars', theme: 'bull', alpha: '40', noToggle: true, noWidth: true },
-      { key: 'down', label: 'Down bars', theme: 'bear', alpha: '40', noToggle: true, noWidth: true },
+      { key: 'up', label: 'Up bars', theme: 'bull', alpha: '40', noWidth: true },
+      { key: 'down', label: 'Down bars', theme: 'bear', alpha: '40', noWidth: true },
+      ...VALUE_ROWS,
     ],
   },
   {
@@ -368,8 +377,8 @@ export function toHex(css: string): string {
 /** The ones with no value on the axis to show or hide: drawn as tags, segments, boxes or marks. */
 const NO_SCALE_LABELS = new Set(['vwaplevels', 'keylevels', 'vpvr', 'liqmap', 'sessions', 'moon', 'flow']);
 
-/** Its Style rows and, where it has values on the axis, one to keep them off it. */
-export const withScaleRow = (id: string, plots: StylePlot[]): StylePlot[] => (NO_SCALE_LABELS.has(id.split(':')[0]!) ? plots : [...plots, { key: 'scale', label: 'Labels on price scale', onlyToggle: true }]);
+/** Its Style rows and, where it has values for the price scale, their labels'. */
+export const withValueRows = (id: string, plots: StylePlot[]): StylePlot[] => (NO_SCALE_LABELS.has(id.split(':')[0]!) ? plots : [...plots, ...VALUE_ROWS]);
 
 /** A study's rows on the Style tab: the lines it draws, and what else it paints. */
 export function studyPlots(id: string, lines: readonly StudyLine[]): StylePlot[] {

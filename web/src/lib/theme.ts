@@ -50,6 +50,15 @@ export function readableOn(color: string, background: string): boolean {
  */
 export const CANDLE_PARTS = { body: 'candleBody', border: 'candleBorder', wick: 'candleWick', previous: 'candlePrev', last: 'lastLine' } as const;
 
+/**
+ * What a chart writes or draws beside its bars, in the order of the engine's bits
+ * (`NO_LAST` and on in tradoor-render): each `0` once turned off, the last three
+ * `1` once turned on. What each is, chart-labels.ts says.
+ */
+const LABEL_KEYS = ['lastLabel', 'countdown', 'edgeValues', 'guideLabels', 'alertLabels', 'tpoLabels', 'crossPrice', 'crossTime', 'timeLabels', 'crossLines', 'labelOverlap', 'indValues', 'indEdges'] as const;
+export type LabelKey = (typeof LABEL_KEYS)[number];
+const labelBits = (theme: Record<string, string | undefined>): number => LABEL_KEYS.reduce((bits, key, i) => bits | (+(theme[key] === (i < 10 ? '0' : '1')) << i), 0);
+
 /** The style entries the engine draws the candles' parts and the grid from (`price/…`, `chart/grid`): none where all are as they always were. */
 export function candleStyles(theme: Record<string, string | undefined>): string {
   const on = (key: string, fallback: string) => (theme[key] ?? fallback) === '1';
@@ -61,8 +70,8 @@ export function candleStyles(theme: Record<string, string | undefined>): string 
   if (on(CANDLE_PARTS.previous, '0')) out.push('price/prev=1');
   // The last price: its line across the chart on or off, its colours the candles' until set.
   if (!on(CANDLE_PARTS.last, '1')) out.push('price/lastLine=,1,1');
-  // Scrolled back, the outlined values at the plot's right edge on the axis: hidden with `edgeValues` 0.
-  if (theme.edgeValues === '0') out.push('price/edgeValues=,1,1');
+  const labels = labelBits(theme);
+  if (labels) out.push(`chart/labels=${labels}`);
   if (theme.lastUp || theme.lastDown) out.push(`price/lastUp=${theme.lastUp ?? ''},1`, `price/lastDown=${theme.lastDown ?? ''},1`);
   // The grid: off unless `grid` is 1, in `gridColor` or the grid and borders' own;
   // both ways, or (`gridAxes`) only the level lines (1) or only the upright ones (2).

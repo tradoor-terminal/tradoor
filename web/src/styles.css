@@ -510,7 +510,8 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 .set-field .field.wide { width: 84px; }
 .set-field .field > span { flex: 1; min-width: 0; }
 .set-field .field input { width: 100%; padding: 0; border: 0; outline: 0; background: none; color: inherit; font: inherit; }
-.set-row:has(> .grow > .set-field) > .label, .set-field > span, .set-field .field > span { text-box: trim-both cap alphabetic; }
+.set-row:has(> .grow > .set-field, > .grow > .set-check, > .grow > .seg) > .label, .set-row.short .tb > span, .set-check > span, .set-field > span, .set-field .field > span { text-box: trim-both cap alphabetic; }
+.set-row.short .tb { min-height: 20px; }
 .set-checks { display: flex; flex-wrap: wrap; gap: 4px 14px; }
 .set-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .set-check { display: flex; align-items: center; gap: 6px; }
@@ -557,7 +558,7 @@ input.box:focus { border-color: var(--primary); outline: 0; }
   /* The tabs on top, the section under them as wide as the screen and never wider: it scrolls down, not across. */
   .set { display: flex; flex-direction: column; }
   .set-body { flex: 1; min-width: 0; overflow-x: hidden; }
-  .set-nav { flex: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(82px, 1fr)); gap: 0; padding: 0; border-right: 0; border-bottom: 1px solid var(--border); }
+  .set-nav { flex: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 0; padding: 0; border-right: 0; border-bottom: 1px solid var(--border); }
   .set-nav button:has(.short) .full { display: none; }
   .set-nav button .short { display: inline; }
   .set-nav button span { max-width: 100%; overflow-wrap: anywhere; line-height: 1.35; text-box: normal; }
@@ -571,6 +572,11 @@ input.box:focus { border-color: var(--primary); outline: 0; }
   .set-card { padding: 12px; }
   .set-row { flex-wrap: wrap; gap: 6px 10px; }
   .set-row .label { flex-basis: 100%; }
+  /* A switch with a short name: one line, the switch at its end. */
+  .set-row.short { flex-wrap: nowrap; min-height: 32px; }
+  .set-row.short .label { flex: 1; }
+  .set-row.short .grow { flex: none; }
+  .set-row.short .set-check { flex-direction: row-reverse; min-height: 32px; }
   .set-account { flex-wrap: wrap; }
   .set-account > .btn { flex: 1 0 100%; justify-content: center; padding: 6px; }
   .set-actions > .btn.big { flex: 1 0 100%; justify-content: center; padding: 10px; }
@@ -1592,8 +1598,11 @@ table.venues tr.off td { color: var(--dim); }
 @media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   .chart-mark { width: 30px; height: 30px; transform: translateY(4px); }
 }
-.alert-add { position: absolute; z-index: 6; display: flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; color: var(--text); background: var(--surface-3); border: 1px solid var(--border); }
-.alert-add:hover { color: #fff; background: #22ab94; border-color: #22ab94; }
+.alert-add { position: absolute; z-index: 6; width: 19px; height: 19px; padding: 0; border-radius: 50%; color: var(--text); }
+.alert-add svg { display: block; fill: none; stroke: currentColor; stroke-linecap: round; }
+.alert-add circle { fill: var(--surface-3); stroke: var(--border); }
+.alert-add:hover { color: #fff; }
+.alert-add:hover circle { fill: #22ab94; stroke: #22ab94; }
 .alert-label { position: absolute; z-index: 6; display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 2px 0 8px; border: 1px solid var(--al, #22ab94); border-radius: 3px; background: var(--surface); color: var(--al, #22ab94); font-size: .6875rem; white-space: nowrap; box-shadow: 0 3px 12px #0008; }
 .alert-label button { display: flex; padding: 3px; color: var(--muted); }
 .alert-label button:hover { color: var(--bear); }

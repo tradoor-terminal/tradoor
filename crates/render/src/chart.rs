@@ -24,6 +24,23 @@ use crate::theme::Theme;
 use crate::ticks;
 
 const TIME_AXIS_HEIGHT: f32 = 22.0;
+/// What the reader turned off or on around the chart, a bit each in `chart/labels` (LABEL_KEYS in
+/// the page's theme.ts): up to the crosshair's lines, what is written unless its bit says not to.
+const NO_LAST: u32 = 1;
+const NO_COUNTDOWN: u32 = 1 << 1;
+const NO_EDGE: u32 = 1 << 2;
+const NO_GUIDES: u32 = 1 << 3;
+const NO_ALERTS: u32 = 1 << 4;
+const NO_TPO: u32 = 1 << 5;
+const NO_CROSS_PRICE: u32 = 1 << 6;
+const NO_CROSS_TIME: u32 = 1 << 7;
+const NO_TIMES: u32 = 1 << 8;
+const NO_CROSS_LINES: u32 = 1 << 9;
+/// Labels at their own price, one over another, rather than stacked clear of each other.
+const OVERLAPPING: u32 = 1 << 10;
+/// Every indicator's newest value on the axis, and, scrolled back, its last one on screen.
+const VALUES: u32 = 1 << 11;
+const EDGES: u32 = 1 << 12;
 const MIN_AXIS_WIDTH: f32 = 56.0;
 const MIN_PANE_HEIGHT: f32 = 40.0;
 const SEPARATOR_GRAB: f32 = 4.0;
@@ -490,7 +507,8 @@ impl PaneStates {
 impl std::ops::Index<&Group> for PaneStates {
     type Output = PaneState;
     fn index(&self, group: &Group) -> &PaneState {
-        self.get(group).expect("every pane has a state")
+        // Every pane has a state.
+        self.get(group).unwrap()
     }
 }
 
@@ -2421,6 +2439,13 @@ impl Chart {
         }
     }
 
+    /// Whether an indicator's value is written on the axis, its newest or (`edge`) the last on screen:
+    /// as its own switch says, else as all of them are. One told to keep off the axis before there were two stays off.
+    fn labelled(&self, id: &str, edge: bool, labels: u32) -> bool {
+        let (key, bit) = if edge { ("edge", EDGES) } else { ("values", VALUES) };
+        self.styles.of(id, key).number.map_or(labels & bit != 0 && !self.styles.of(id, "scale").off, |on| on > 0.5)
+    }
+
     /// The last bar any of which is on the plot: the live one at the right edge,
     /// else the one the reader scrolled back to. Axis badges and the legend read it.
     fn last_shown(&self) -> usize {
@@ -3033,9 +3058,10 @@ impl Chart {
 
         // ---- guides under everything in the lower panes
         let guides = self.styles.of("pct", "guides");
+        let guide_levels = [self.styles.number("pct", "lower", 20.0), self.styles.number("pct", "upper", 80.0)];
         for pane in self.panes.iter().filter(|p| matches!(p.group, Group::Pct | Group::Stoch) && !guides.off) {
             f.clip(Some(pane.plot));
-            for level in [self.styles.number("pct", "lower", 20.0), self.styles.number("pct", "upper", 80.0)] {
+            for level in guide_levels {
                 let y = pane.scale.y(level) as f32;
                 f.dashed_line(0.0, y, plot_w, y, guides.width.unwrap_or(1.0), guides.color.unwrap_or(t.border), 4.0, 4.0);
             }
@@ -3093,12 +3119,16 @@ impl Chart {
                 // Standing on the overlays, where a script lies along the foot.
                 let floor = price.plot.bottom() - price.plot.h * self.overlays().iter().map(|o| o.1).sum::<f32>();
                 let (top, h) = (floor - price.plot.h * share, price.plot.h * share);
-                let (up, down) = (self.styles.color("volume", "up", t.study_up.with_alpha(t.volume_alpha)), self.styles.color("volume", "down", t.study_down.with_alpha(t.volume_alpha)));
+                let (up_style, down_style) = (self.styles.of("volume", "up"), self.styles.of("volume", "down"));
+                let (up, down) = (up_style.color.unwrap_or(t.study_up.with_alpha(t.volume_alpha)), down_style.color.unwrap_or(t.study_down.with_alpha(t.volume_alpha)));
                 let mut marks = self.marks(dpr);
                 for (i, last) in Self::runs(i0, i1, k) {
                     let Some(b) = self.joined_bar(i, last) else { continue };
                     let y = top + h * (1.0 - (b.volume / max_vol) as f32);
-                    let base = if b.close >= b.open { up } else { down };
+                    let (base, off) = if b.close >= b.open { (up, up_style.off) } else { (down, down_style.off) };
+                    if off {
+                        continue;
+                    }
                     let x = f.snap(self.time.x(i as f64) as f32);
                     marks.add(f, x, y, floor, body, if b.live { base.with_alpha(0x25) } else { base });
                 }
@@ -3357,22 +3387,22 @@ impl Chart {
         // Not over bars closer than a pixel: some hundreds of them there are one smear.
         if !tpo && !self.hidden.contains("ribbon") && !self.styles.of("ribbon", "marks").off && !self.crowded(dpr) {
             let (rising, falling) = (self.styles.color("ribbon", "bull", t.ribbon_fast).with_alpha(255), self.styles.color("ribbon", "bear", t.ribbon_slow).with_alpha(255));
-            for cross in self.engine.crosses.iter().filter(|c| c.index >= i0 && c.index <= i1) {
+            for (k, cross) in self.engine.crosses.iter().enumerate().filter(|(_, c)| c.index >= i0 && c.index <= i1) {
+                // The word where there is room for it since the last cross of its kind, two back; else the mark alone.
+                let named = self.engine.crosses.get(k.wrapping_sub(2)).is_none_or(|c| (cross.index - c.index) as f64 * self.time.bar_spacing >= f64::from(self.char_width) * 5.0);
                 // A cross on the forming bar is past the closed candles: its bar is the live one.
                 let Some(c) = self.bar(cross.index) else { continue };
                 let x = self.time.x(cross.index as f64) as f32;
-                if cross.bull {
-                    let tip = price.scale.y(c.low) as f32 + 6.0;
-                    f.triangle((x, tip), (x - 5.0, tip + 8.0), (x + 5.0, tip + 8.0), rising);
-                    f.text(x, tip + 10.0, "Bull", rising, Align::Center, Baseline::Top, t.font_px - 1.0, None, Some(price.plot));
-                } else {
-                    let tip = price.scale.y(c.high) as f32 - 6.0;
-                    f.triangle((x, tip), (x - 5.0, tip - 8.0), (x + 5.0, tip - 8.0), falling);
-                    f.text(x, tip - 10.0, "Bear", falling, Align::Center, Baseline::Bottom, t.font_px - 1.0, None, Some(price.plot));
+                // Under the low, pointing up at it, or over the high, pointing down.
+                let (at, down, color, word, baseline) = if cross.bull { (c.low, 1.0, rising, "Bull", Baseline::Top) } else { (c.high, -1.0, falling, "Bear", Baseline::Bottom) };
+                let tip = price.scale.y(at) as f32 + 6.0 * down;
+                f.triangle((x, tip), (x - 5.0, tip + 8.0 * down), (x + 5.0, tip + 8.0 * down), color);
+                if named {
+                    f.text(x, tip + 10.0 * down, word, color, Align::Center, baseline, t.font_px - 1.0, None, Some(price.plot));
                 }
             }
         }
-        let last = self.bar(n - 1).expect("n > 0");
+        let last = self.bar(n - 1).unwrap(); // n > 0
         // The candle's colour, or the theme's own for the last price; readable on the chart
         // either way: white candles on a white chart left both line and badge unseen.
         let (last_up, last_down, last_line) = (self.styles.of("price", "lastUp"), self.styles.of("price", "lastDown"), self.styles.of("price", "lastLine"));
@@ -3523,7 +3553,8 @@ impl Chart {
             None => self.linked_slot(),
         };
         f.clip(None);
-        if let Some(slot) = hover_slot {
+        let labels = self.styles.number("chart", "labels", 0.0) as u32;
+        if let Some(slot) = hover_slot.filter(|_| labels & NO_CROSS_LINES == 0) {
             let x = f.snap(self.time.x(slot as f64) as f32);
             f.dashed_line(x, 0.0, x, avail, 1.0, t.crosshair, 4.0, 4.0);
             // An order preview on the chart (`chart/hcross`) stands in for the level line.
@@ -3557,38 +3588,23 @@ impl Chart {
             outline: bool,
         }
         let mut badges: Vec<Badge> = Vec::new();
-        /// A tag on the candle pane's axis, its words the ones that read on its colour.
+        /// A tag on a pane's axis, its words the ones that read on its colour unless given.
         #[inline(never)]
-        fn tag(badges: &mut Vec<Badge>, y: f32, text: String, bg: Color, outline: bool) {
-            badges.push(Badge { pane: 0, y, text, bg, fg: if outline { bg } else { bg.contrast_text() }, mark: None, outline });
+        fn tag(badges: &mut Vec<Badge>, pane: usize, y: f32, text: String, (bg, fg): (Color, Option<Color>), mark: Option<u8>, outline: bool) {
+            badges.push(Badge { pane, y, text, bg, fg: fg.unwrap_or(if outline { bg } else { bg.contrast_text() }), mark, outline });
         }
         let p = self.precision();
-        if !self.apart {
-            tag(&mut badges, last_y, self.price_text(last.close, 0.0), last_color, false);
-        }
-        // Scrolled back, the last bar on screen's close too, outlined in its candle's colour.
-        // `price/edgeValues` off (the chart's right-click menu) keeps every outlined one away.
-        let edge_values = !self.styles.of("price", "edgeValues").off;
         let shown = self.last_shown();
-        if edge_values && shown + 1 < n {
-            if let Some(b) = self.bar(shown) {
-                tag(&mut badges, price.scale.y(b.close) as f32, self.price_text(b.close, 0.0), candle_color(&b), true);
-            }
-        }
-        if !self.replay && !self.apart && self.countdown {
-            let close_at = self.timeframe.end(self.timeframe.align(now));
-            badges.push(Badge { pane: 0, y: last_y + badge_h, text: format_countdown(close_at - now), bg: t.countdown_background, fg: t.countdown_text, mark: None, outline: false });
-        }
-        drawing_tags.extend(tpo_tags.iter().map(|l| (l.price, l.color)));
-        drawing_tags.extend(self.alerts.iter().map(|a| (a.price, a.color.unwrap_or(t.alert))));
+        drawing_tags.extend(tpo_tags.iter().filter(|_| labels & NO_TPO == 0).map(|l| (l.price, l.color)));
+        drawing_tags.extend(self.alerts.iter().filter(|_| labels & NO_ALERTS == 0).map(|a| (a.price, a.color.unwrap_or(t.alert))));
         for (level, color) in drawing_tags {
-            tag(&mut badges, price.scale.y(level) as f32, self.price_text(level, 0.0), color.with_alpha(255), false);
+            tag(&mut badges, 0, price.scale.y(level) as f32, self.price_text(level, 0.0), (color.with_alpha(255), None), None, false);
         }
         if let Some((floor, h, most, up, down)) = volume_scale {
             // A low bar's tag stays whole above the time axis, and the old one clear of the live one.
             let mut live = f32::MAX;
             for (i, outline) in [(n - 1, false), (shown, true)] {
-                if if outline { !edge_values || shown + 1 >= n } else { self.apart } {
+                if if outline { shown + 1 >= n } else { self.apart } || !self.labelled("volume", outline, labels) {
                     continue;
                 }
                 if let Some(b) = self.bar(i) {
@@ -3598,42 +3614,69 @@ impl Chart {
                         y = live - badge_h;
                     }
                     live = y;
-                    tag(&mut badges, y, format_volume(b.volume), if outline { color.readable_on(t.background) } else { color }, outline);
+                    tag(&mut badges, 0, y, format_volume(b.volume), (if outline { color.readable_on(t.background) } else { color }, None), None, outline);
                 }
             }
         }
         // Scrolled back, a study's value at the plot's right edge is written too, outlined;
         // a series shifted on into the future is read as far as the plot shows it.
         let edge = self.time.visible().1.round().max(0.0) as usize + 1;
-        // A study's "scale" style off keeps all its values off the axis.
-        for (index, study) in self.visible_studies().filter(|(_, s)| !self.styles.of(&s.id, "scale").off) {
+        for (index, study) in self.visible_studies() {
             let Some(pane_index) = self.panes.iter().position(|pn| pn.group == self.pane_group(study)) else { continue };
             let pane = self.panes[pane_index];
             for (li, line) in study.lines.iter().enumerate().filter(|(_, l)| l.kind == LineType::Line && l.badge && !self.styles.of(&study.id, l.key).off) {
                 let mark = study.art.as_ref().and(MARK_NAMES.iter().position(|m| line.label.eq_ignore_ascii_case(m))).map(|m| m as u8);
                 for outline in [false, true] {
                     let end = if outline { edge } else { line.values.len() };
-                    if if outline { !(edge_values && edge < line.values.len()) } else { self.apart } {
+                    if if outline { edge >= line.values.len() } else { self.apart } || !self.labelled(&study.id, outline, labels) {
                         continue;
                     }
                     if let Some(v) = line.values[..end].iter().rev().flatten().next().copied() {
                         let color = self.badge_color(study, line, index, li, end);
-                        let (bg, fg) = if outline { (color.with_alpha(255).readable_on(t.background), color.with_alpha(255).readable_on(t.background)) } else { (color, color.contrast_text()) };
-                        badges.push(Badge { pane: pane_index, y: pane.scale.y(v) as f32, text: self.format_value(study.group, v), bg, fg, mark, outline });
+                        let color = if outline { color.with_alpha(255).readable_on(t.background) } else { color };
+                        tag(&mut badges, pane_index, pane.scale.y(v) as f32, self.format_value(study.group, v), (color, None), mark, outline);
                     }
                 }
             }
         }
-        tradoor_core::sort::insertion_sort_by(&mut badges, |a, b| (a.pane, a.y) < (b.pane, b.y));
-        let mut previous: Option<(usize, f32)> = None;
-        for badge in &mut badges {
-            if let Some((pane, y)) = previous.filter(|(pane, _)| *pane == badge.pane) {
-                let _ = pane;
-                badge.y = badge.y.max(y + badge_h);
-            }
-            previous = Some((badge.pane, badge.y));
+        // The price's own after the rest: where one may lie over another, on top. Scrolled back,
+        // the last bar on screen's close too, outlined in its candle's colour.
+        if let Some(b) = self.bar(shown).filter(|_| labels & NO_EDGE == 0 && shown + 1 < n) {
+            tag(&mut badges, 0, price.scale.y(b.close) as f32, self.price_text(b.close, 0.0), (candle_color(&b), None), None, true);
         }
-        let crosshair_price = hover.and_then(|(_, cy)| self.pane_at(cy).map(|i| (i, cy)));
+        let last_label = !self.apart && labels & NO_LAST == 0;
+        if last_label {
+            tag(&mut badges, 0, last_y, self.price_text(last.close, 0.0), (last_color, None), None, false);
+        }
+        if !self.replay && !self.apart && self.countdown && labels & NO_COUNTDOWN == 0 {
+            let close_at = self.timeframe.end(self.timeframe.align(now));
+            tag(&mut badges, 0, if last_label { last_y + badge_h } else { last_y }, format_countdown(close_at - now), (t.countdown_background, Some(t.countdown_text)), None, false);
+        }
+        if labels & OVERLAPPING == 0 {
+            tradoor_core::sort::insertion_sort_by(&mut badges, |a, b| (a.pane, a.y) < (b.pane, b.y));
+            let mut previous = (usize::MAX, 0.0);
+            for badge in &mut badges {
+                if previous.0 == badge.pane {
+                    badge.y = badge.y.max(previous.1 + badge_h);
+                }
+                previous = (badge.pane, badge.y);
+            }
+        }
+        // The crosshair's price over every one of them.
+        if let Some((cy, pi)) = hover.filter(|_| labels & NO_CROSS_PRICE == 0).and_then(|(_, cy)| Some((cy, self.pane_at(cy)?))) {
+            let pane = &self.panes[pi];
+            let value = snapped.filter(|_| pi == 0).unwrap_or_else(|| pane.scale.price(f64::from(cy)));
+            tag(&mut badges, pi, cy, self.format_value(pane.group, value), (t.label_background, Some(t.countdown_text.readable_on(t.label_background))), None, false);
+        }
+        // The guides' own levels, boxed where no value stands: the reader's, not always 20 and 80.
+        for (i, pane) in self.panes.iter().enumerate().filter(|(_, p)| !p.over && matches!(p.group, Group::Pct | Group::Stoch) && !guides.off && labels & NO_GUIDES == 0) {
+            for level in guide_levels {
+                let y = pane.scale.y(level) as f32;
+                if !badges.iter().any(|b| b.pane == i && (b.y - y).abs() < badge_h) {
+                    tag(&mut badges, i, y, format_price(level, Some(2)), (t.border, Some(t.text)), None, false);
+                }
+            }
+        }
 
         // ---- price tick labels, skipping any a badge sits on
         // An overlay's scale is read off its badges: ticks would sit among the candle pane's,
@@ -3657,42 +3700,34 @@ impl Chart {
             let label = |v: f64| if pane.group == Group::Price && self.billions { format_billions(v, step) } else if matches!(pane.group, Group::Oi | Group::Delta | Group::Cvd | Group::Volume) || matches!(pane.group, Group::Formula(_)) && v.abs() >= 1e4 { if v.abs() < 1.0 && v != 0.0 { format_volume(v) } else { format_compact(v) } } else { format_price(v, Some(decimals)) };
             for v in ticks {
                 let y = pane.scale.y(v) as f32;
-                let near_badge = badges.iter().any(|b| b.pane == pi && (b.y - y).abs() < badge_h);
-                let near_cross = crosshair_price.is_some_and(|(i, cy)| i == pi && (cy - y).abs() < badge_h);
                 let under_table = pi == 0 && table.is_some_and(|(top, _)| y > top - 6.0);
-                if y < pane.plot.y + 6.0 || y > pane.plot.bottom() - 6.0 || (pi == 0 && y > overlaid - 6.0) || under_table || near_badge || near_cross {
+                let near_badge = badges.iter().any(|b| b.pane == pi && (b.y - y).abs() < badge_h);
+                if y < pane.plot.y + 6.0 || y > pane.plot.bottom() - 6.0 || (pi == 0 && y > overlaid - 6.0) || under_table || near_badge {
                     continue;
                 }
                 f.text(plot_w + 6.0, y, label(v), t.text, Align::Left, Baseline::Middle, font, None, Some(axis));
             }
-            if matches!(pane.group, Group::Pct | Group::Stoch) {
-                for level in [20.0, 80.0] {
-                    let y = pane.scale.y(level) as f32;
-                    f.crisp_rect(plot_w + 1.0, y - badge_h / 2.0, self.axis_width - 1.0, badge_h, t.border);
-                    f.text(plot_w + 6.0, y, format_price(level, Some(2)), t.text, Align::Left, Baseline::Middle, font, None, Some(axis));
-                }
-            }
         }
-        for badge in &badges {
+        for (k, badge) in badges.iter().enumerate() {
             let pane = self.panes[badge.pane];
             if badge.y < pane.plot.y || badge.y > pane.plot.bottom() {
                 continue;
             }
-            let mut axis = Rect { x: plot_w, y: pane.plot.y, w: self.axis_width, h: pane.plot.h };
-            // The crosshair's price is drawn over every badge, and text lies above every
-            // box: a badge's text stops at the crosshair's, so none shows through it,
-            // and one the crosshair covers the middle of shows none.
-            if let Some((_, cy)) = crosshair_price.filter(|(i, _)| *i == badge.pane) {
-                let bottom = axis.bottom();
-                if (badge.y - cy).abs() < badge_h / 2.0 {
+            let mut axis = Rect { x: plot_w, y: 0.0, w: self.axis_width, h: avail };
+            // Text lies above every box: a badge's stops at each drawn over it (the crosshair's, or
+            // any where they may overlap), so none shows through, and one covered to its middle shows none.
+            for over in badges.iter().skip(k + 1).filter(|b| b.pane == badge.pane) {
+                let (gap, bottom) = (badge.y - over.y, axis.bottom());
+                if gap.abs() < badge_h / 2.0 {
                     axis.h = 0.0;
-                } else if badge.y < cy {
-                    axis.h = (cy - badge_h / 2.0 - axis.y).max(0.0);
+                } else if gap < 0.0 {
+                    axis.h = axis.h.min(over.y - badge_h / 2.0 - axis.y);
                 } else {
-                    axis.y = axis.y.max(cy + badge_h / 2.0);
-                    axis.h = (bottom - axis.y).max(0.0);
+                    axis.y = axis.y.max(over.y + badge_h / 2.0);
+                    axis.h = bottom - axis.y;
                 }
             }
+            axis.h = axis.h.max(0.0);
             f.crisp_rect(plot_w + 1.0, badge.y - badge_h / 2.0, self.axis_width - 1.0, badge_h, badge.bg);
             // Outlined: the chart's colour inside a one-pixel ring of the badge's.
             if badge.outline {
@@ -3705,23 +3740,17 @@ impl Chart {
             }
             f.text(x, badge.y, badge.text.clone(), badge.fg, Align::Left, Baseline::Middle, font, None, Some(axis));
         }
-        if let Some((pi, cy)) = crosshair_price {
-            let pane = self.panes[pi];
-            f.crisp_rect(plot_w + 1.0, cy - badge_h / 2.0, self.axis_width - 1.0, badge_h, t.label_background);
-            let value = snapped.filter(|_| pi == 0).unwrap_or_else(|| pane.scale.price(f64::from(cy)));
-            f.text(plot_w + 6.0, cy, self.format_value(pane.group, value), t.countdown_text.readable_on(t.label_background), Align::Left, Baseline::Middle, font, None, None);
-        }
 
         // ---- time labels
         let time_axis = Rect { x: 0.0, y: avail, w: plot_w, h: TIME_AXIS_HEIGHT };
-        let cross_label = hover_slot.and_then(|slot| Some((slot, self.slot_time(slot)?))).map(|(slot, time)| {
+        let cross_label = hover_slot.filter(|_| labels & NO_CROSS_TIME == 0).and_then(|slot| Some((slot, self.slot_time(slot)?))).map(|(slot, time)| {
             let monthly = self.timeframe.source().interval == Interval::Mo1;
             let text = ticks::crosshair_label(self.shown_time(time), self.timeframe.source().interval.ms(), monthly);
             let w = text.len() as f32 * self.char_width + 12.0;
             (self.time.x(slot as f64) as f32, text, w)
         });
         // Under profiles, each one's day where it starts.
-        if let (true, Some(profiles), Some(period)) = (tpo, self.tpo_profiles.as_ref(), self.tpo()) {
+        if let (true, Some(profiles), Some(period)) = (tpo && labels & NO_TIMES == 0, self.tpo_profiles.as_ref(), self.tpo()) {
             let gap = self.char_width * 11.0;
             let mut last_right = f32::NEG_INFINITY;
             for profile in &profiles.list {
@@ -3742,7 +3771,7 @@ impl Chart {
                 f.text(x, avail + TIME_AXIS_HEIGHT / 2.0, text, t.text, Align::Left, Baseline::Middle, font, None, Some(time_axis));
             }
         }
-        for (x, label) in time_marks {
+        for (x, label) in time_marks.into_iter().filter(|_| labels & NO_TIMES == 0) {
             if cross_label.as_ref().is_some_and(|(cx, _, w)| (cx - x).abs() < w / 2.0 + self.char_width * 3.0) {
                 continue;
             }
@@ -6439,6 +6468,7 @@ mod tests {
         values.extend((0..n).map(|i| 1.3e8 - i as f64));
         let meta = "pane\t1\noverlay\t30\t5\nplot\tline\t-\t15\t0\t0\t0\tBinance\nplot\tline\t-\t15\t0\t0\t0\tTotal\n";
         c.set_formula("fx-tradoor.cvdaggregated", "CVD Aggregated", meta, &values, false);
+        c.set_styles("fx-tradoor.cvdaggregated/values=1");
         let frame = c.render(1_800_000_000_000);
         let (texts, icons) = (frame.texts.iter().map(|t| t.text.clone()).collect::<Vec<_>>(), frame.icons.iter().map(|i| i.mark).collect::<Vec<_>>());
         assert_eq!(c.panes.len(), stacked + 1);
@@ -6830,15 +6860,119 @@ mod tests {
         let text = format_volume(newest);
         let right = c.panes[0].plot.right();
         let tagged = |c: &mut Chart| c.render(1_800_000_000_000).texts.iter().any(|t| t.text == text && t.x > right);
+        assert!(!tagged(&mut c), "off until asked for, as every indicator's");
+        c.set_styles("volume/values=1");
         assert!(tagged(&mut c), "the newest bar's volume on the price axis");
         c.set_hidden("volume");
         assert!(!tagged(&mut c), "Volume off, its tag goes too");
+    }
+
+    /// What is written on the price axis, and where.
+    fn on_axis(c: &mut Chart) -> Vec<(String, f32)> {
+        let right = c.panes[0].plot.right();
+        c.render(1_800_000_000_000).texts.iter().filter(|t| t.x > right).map(|t| (t.text.clone(), t.y)).collect()
+    }
+
+    #[test]
+    fn an_indicators_values_go_by_its_own_switch_else_by_the_one_for_all() {
+        let mut c = chart();
+        c.set_studies("rsi:14");
+        c.render(1_800_000_000_000);
+        let study = c.studies.iter().find(|s| s.id == "rsi:14").unwrap();
+        let rsi = c.format_value(study.group, study.lines[0].values.iter().rev().flatten().next().copied().unwrap());
+        let volume = format_volume(c.candles.last().unwrap().volume);
+        let mut shown = |styles: &str| {
+            c.set_styles(styles);
+            let texts = on_axis(&mut c);
+            [&rsi, &volume].map(|v| texts.iter().any(|t| t.0 == *v))
+        };
+        assert_eq!(shown(""), [false, false], "the price alone");
+        assert_eq!(shown(&format!("chart/labels={VALUES}")), [true, true], "every one, Volume as the rest");
+        assert_eq!(shown("rsi:14/values=1"), [true, false], "one alone");
+        assert_eq!(shown(&format!("chart/labels={VALUES};volume/values=0")), [true, false], "every one but this");
+        assert_eq!(shown(&format!("chart/labels={VALUES};rsi:14/scale=,,1")), [false, true], "kept off the axis before there was a switch for all: still off");
+        assert_eq!(shown(&format!("chart/labels={EDGES}")), [false, false], "the last on screen is the newest here, and that has its own switch");
+    }
+
+    #[test]
+    fn each_label_of_the_price_and_the_crosshair_can_be_turned_off() {
+        let mut c = chart();
+        let close = c.candles.last().unwrap().close;
+        let price = c.price_text(close, 0.0);
+        c.pointer_move(300.0, 200.0);
+        let mut seen = |bits: u32| {
+            c.set_styles(&format!("chart/labels={bits}"));
+            let (right, foot) = (c.panes[0].plot.right(), c.time_axis_top());
+            let f = c.render(1_700_000_000_000 + 500 * HOUR);
+            let time = |boxed: bool| f.texts.iter().filter(|t| t.x < right && t.y > foot && t.text.contains('\'') == boxed).count();
+            (f.texts.iter().any(|t| t.x > right && t.text == price), f.texts.iter().filter(|t| t.x > right && t.text.matches(':').count() > 0).count(), time(true), time(false) > 0, f.texts.iter().any(|t| t.x > right && (t.y - 200.0).abs() < 0.5))
+        };
+        assert_eq!(seen(0), (true, 1, 1, true, true), "the last price, the countdown, the crosshair's time, the times, the crosshair's price");
+        assert_eq!(seen(NO_LAST), (false, 1, 1, true, true));
+        assert_eq!(seen(NO_COUNTDOWN), (true, 0, 1, true, true));
+        assert_eq!(seen(NO_CROSS_TIME), (true, 1, 0, true, true));
+        assert_eq!(seen(NO_TIMES), (true, 1, 1, false, true));
+        assert!(!seen(NO_CROSS_PRICE).4);
+    }
+
+    #[test]
+    fn no_label_is_clipped_to_less_than_nothing_wherever_the_crosshair_is() {
+        let mut c = chart();
+        c.set_studies("ema:3,ema:5,ema:8,rsi:14");
+        c.set_styles(&format!("chart/labels={}", VALUES | EDGES | OVERLAPPING));
+        for y in 0..590 {
+            c.pointer_move(300.0, y as f32);
+            let f = c.render(1_800_000_000_000);
+            assert!(f.texts.iter().filter_map(|t| t.clip).all(|r| r.h >= 0.0 && r.w >= 0.0), "at {y}");
+        }
+    }
+
+    #[test]
+    fn the_guides_are_boxed_at_their_own_levels_and_go_with_them() {
+        let mut c = chart();
+        c.set_studies("rsi:14");
+        let mut boxed = |styles: &str| {
+            c.set_styles(styles);
+            c.render(1_800_000_000_000);
+            let (right, border) = (c.panes[0].plot.right(), c.theme.border);
+            let pane = *c.panes.iter().find(|p| p.group == Group::Pct).unwrap();
+            let f = c.render(1_800_000_000_000);
+            let at = |level: f64| {
+                let y = pane.scale.y(level) as f32;
+                (0..f.vertex_count()).any(|v| f.positions[v * 2] > right + 2.0 && (f.positions[v * 2 + 1] - (y - 8.5)).abs() < 1.0 && f.colors[v * 4..v * 4 + 4] == [border.r, border.g, border.b, border.a])
+            };
+            [20.0, 30.0, 70.0, 80.0].map(at)
+        };
+        assert_eq!(boxed(""), [true, false, false, true]);
+        assert_eq!(boxed("pct/lower=30;pct/upper=70"), [false, true, true, false], "where the reader put them");
+        assert_eq!(boxed("pct/guides=,,1"), [false; 4], "none without the lines");
+        assert_eq!(boxed(&format!("chart/labels={NO_GUIDES}")), [false; 4]);
+    }
+
+    #[test]
+    fn labels_stand_clear_of_each_other_or_at_their_own_price() {
+        let mut c = chart();
+        let close = c.candles.last().unwrap().close;
+        c.set_alerts(vec![AlertLine::at(1, close + 0.05)]);
+        let (last, alert) = (c.price_text(close, 0.0), c.price_text(close + 0.05, 0.0));
+        let find = |list: &[(String, f32)], text: &str| list.iter().find(|t| t.0 == text).map(|t| t.1);
+        let stacked = on_axis(&mut c);
+        assert!((find(&stacked, &last).unwrap() - find(&stacked, &alert).unwrap()).abs() >= c.theme.font_px + 5.9);
+        c.set_styles(&format!("chart/labels={OVERLAPPING}"));
+        let y = c.panes[0].scale.y(close) as f32;
+        let f = c.render(1_800_000_000_000);
+        let own = f.texts.iter().find(|t| t.text == last && t.x > 900.0).unwrap();
+        assert!((own.y - y).abs() < 0.1, "the price's own at its price, whole");
+        assert!(f.texts.iter().filter(|t| t.text == alert && t.x > 900.0).all(|t| t.clip.is_some_and(|c| c.h == 0.0)), "the one under it writes nothing through it");
+        c.set_styles(&format!("chart/labels={NO_ALERTS}"));
+        assert_eq!(find(&on_axis(&mut c), &alert), None);
     }
 
     #[test]
     fn scrolled_back_the_live_volume_stays_and_the_old_one_is_outlined() {
         let mut c = chart();
         let b = candles(501)[500];
+        c.set_styles("volume/values=1;volume/edge=1");
         c.set_live(Some(LiveBar { open_time: b.open_time, open: b.open, high: b.high, low: b.low, close: b.close, volume: 101_680.0, closed: false }));
         let texts = |c: &mut Chart, text: &str| {
             let right = c.panes[0].plot.right();
@@ -6855,8 +6989,11 @@ mod tests {
         assert_eq!((live.len(), old.len()), (1, 1));
         // Filled, words stand out of the colour; outlined, they are the colour. Never one over the other.
         assert!(live[0].1 != old[0].1 && (live[0].0 - old[0].0).abs() >= c.theme.font_px + 5.9, "{live:?} {old:?}");
-        c.set_styles("price/edgeValues=,1,1");
+        // The old one alone turned off, then the live one alone.
+        c.set_styles("volume/values=1");
         assert_eq!(texts(&mut c, "101.68K").len(), 1);
+        c.set_styles("volume/edge=1");
+        assert_eq!(texts(&mut c, "101.68K").len(), 0);
     }
 
     #[test]
@@ -7079,8 +7216,10 @@ mod tests {
             for _ in 0..80 {
                 c.wheel(300.0, 200.0, 0.0, 400.0, false);
             }
+            let mark = c.theme.ribbon_fast.with_alpha(255);
             let f = c.render(1_800_000_000_000);
-            (f.vertex_count(), f.texts.iter().any(|t| t.text == "Bull"), c.time.bar_spacing)
+            assert!(!f.texts.iter().any(|t| t.text == "Bull"), "no words where the crosses stand closer than a word is wide");
+            (f.vertex_count(), painted(f, mark) > 0, c.time.bar_spacing)
         };
         let (near, signs, spacing) = far("0.5");
         assert!(signs && spacing == 0.5);

@@ -158,7 +158,7 @@ impl Frame {
 
     pub fn clip(&mut self, clip: Option<Rect>) {
         let first = self.vertex_count() as u32;
-        let last = self.batches.last_mut().expect("begin() pushes a batch");
+        let last = self.batches.last_mut().unwrap();
         if last.clip == clip {
             return;
         }
@@ -211,7 +211,7 @@ impl Frame {
     fn vertex(&mut self, x: f32, y: f32, c: Color) {
         self.positions.extend_from_slice(&[x, y]);
         self.colors.extend_from_slice(&[c.r, c.g, c.b, c.a]);
-        self.batches.last_mut().expect("begin() pushes a batch").count += 1;
+        self.batches.last_mut().unwrap().count += 1;
     }
 
     pub fn triangle(&mut self, a: (f32, f32), b: (f32, f32), c: (f32, f32), color: Color) {
