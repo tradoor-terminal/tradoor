@@ -191,10 +191,38 @@ export default function PositionsPanel(props: { panel: PositionsPanelState; extr
   // Not read, an account holds nothing here: that is not to be taken for an empty one.
   const blank = () => FROM_STATE.has(tab()) && shown().length > 0 && !shown().some((a) => isRead(a.id));
   const running = () => trade.algos().filter((x) => (x.status === 'running' || x.status === 'paused') && shown().some((a) => a.id === x.spec.account)).length;
+  const count = (t: Tab) => (t === 'positions' ? positions().length : t === 'orders' ? orders().length : t === 'algos' ? running() : 0);
+  // Too narrow for the tabs, a dropdown of them: cut at the edge, Funding and Activity could not be reached.
+  // Back to tabs once the width they took is there again, so it never flickers between the two.
+  const [folded, setFolded] = createSignal(false);
+  let bar!: HTMLDivElement;
+  let needs = 0;
+  onMount(() => {
+    const fit = () => {
+      if (!folded() && bar.scrollWidth > bar.clientWidth + 1) (needs = bar.scrollWidth), setFolded(true);
+      else if (folded() && bar.clientWidth >= needs) setFolded(false);
+    };
+    const watch = new ResizeObserver(fit);
+    watch.observe(bar);
+    onCleanup(() => watch.disconnect());
+  });
+  createEffect(on([tabs, () => positions().length, () => orders().length], () => folded() || queueMicrotask(() => bar.scrollWidth > bar.clientWidth + 1 && ((needs = bar.scrollWidth), setFolded(true)))));
   return (
     <div class="panelcol tradepanel">
-      <div class="toolbar">
-        <For each={tabs()}>
+      <div class="toolbar" ref={bar}>
+        <Show when={folded() && !mobile()}>
+          <select class="om-tabsel" aria-label={tl('Tab')} onChange={(e) => pickTab(e.currentTarget.value as Tab)}>
+            <For each={tabs()}>
+              {(t) => (
+                <option value={t.id} selected={tab() === t.id}>
+                  {tl(t.label)}
+                  {count(t.id) > 0 ? ` (${count(t.id)})` : ''}
+                </option>
+              )}
+            </For>
+          </select>
+        </Show>
+        <For each={folded() && !mobile() ? [] : tabs()}>
           {(t) => (
             <button
               class="tb"
