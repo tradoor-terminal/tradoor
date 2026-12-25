@@ -115,9 +115,9 @@ export class Reach {
     return fetch(`/api/relay/rest?url=${encodeURIComponent(url)}`, { signal: abort.signal }).finally(() => clearTimeout(timer));
   }
 
-  /** One signed request to the private REST API: its answer, or why none came. Never sent twice. */
-  async signed(env: Env, host: string, { partner, ...req }: Signed): Promise<Carried> {
-    if (this.blocked || this.relayed) return carry(env, this.exchange, this.demo, req, exactly);
+  /** One signed request to the private REST API: its answer, or why none came. Never sent twice. With `through`, a key bound to tradoor's server: always through it. */
+  async signed(env: Env, host: string, { partner, ...req }: Signed, through = false): Promise<Carried> {
+    if (this.blocked || this.relayed || through) return carry(env, this.exchange, this.demo, req, exactly);
     const none = (refused: string): Carried => ({ json: null, status: 0, refused });
     const check = req.method === 'GET' ? '' : ': check the order before sending it again';
     const abort = new AbortController();
@@ -158,8 +158,8 @@ export class Reach {
   }
 
   /** An account's socket: the exchange's own, or through tradoor's server with a ticket asked for with the session (a socket carries no header). */
-  async socket(direct: string, relayed: Relayed): Promise<WebSocket> {
-    if (this.blocked) return this.ticketed(relayed);
+  async socket(direct: string, relayed: Relayed, through = false): Promise<WebSocket> {
+    if (this.blocked || through) return this.ticketed(relayed);
     if (this.relayed) return this.orRound(direct, () => this.ticketed(relayed));
     return opened(direct, RELAY_MS).catch((e) => Promise.reject(new Error(`${this.name} could not be reached: ${words(e)}`)));
   }

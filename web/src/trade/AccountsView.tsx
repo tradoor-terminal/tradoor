@@ -6,8 +6,9 @@
  * without an order, and a way to remove every key at once.
  */
 import { createEffect, createSignal, For, type JSX, Show } from 'solid-js';
-import { addWatch, clearPassphrase, connectApiKey, connectHyperliquid, connectLighter, importKey, KEY_DAYS, lock, makeKeyPair, remove, removeAll, rename, setGuards, setPassphrase, trade, unlock } from './client';
+import { addWatch, clearPassphrase, connectApiKey, connectBybitOauth, connectHyperliquid, connectLighter, importKey, KEY_DAYS, lock, makeKeyPair, remove, removeAll, rename, setGuards, setPassphrase, trade, unlock } from './client';
 import { walletChoices, type WalletChoice } from './wallet';
+import { consent, oauthSetup, type OauthSetup } from './bybit-oauth';
 import { short } from './format';
 import { EXCHANGES, ExchangeLogo } from '../lib/exchanges';
 import { VenueLogo } from './venue-logo';
@@ -419,6 +420,22 @@ function ApiKeyAccount(props: { venue: Venue; onNetwork?: (n: NetTag) => void; o
   const [done, setDone] = createSignal('');
   const name = () => label().trim() || `${info().name} ${trade.accounts().filter((a) => a.venue === props.venue).length + 1}`;
   const page = () => KEY_PAGE[props.venue];
+  /** Connect with Bybit, where this server has it set up for this account. */
+  const [oauth, setOauth] = createSignal<OauthSetup | null>(null);
+  if (props.venue === 'bybit') void oauthSetup().then(setOauth);
+  const [waiting, setWaiting] = createSignal(false);
+  const viaBybit = async (s: OauthSetup) => {
+    setError('');
+    setDone('');
+    setWaiting(true);
+    // The window opens in the press itself, before anything is waited for.
+    const no = await consent(s).then((code) => connectBybitOauth(name(), code), (e: Error) => e.message);
+    setWaiting(false);
+    if (no) return setError(no);
+    setDone('Connected with Bybit');
+    setLabel('');
+    props.onDone?.();
+  };
   const pair = async () => {
     setError('');
     setCopied(false);
@@ -454,6 +471,17 @@ function ApiKeyAccount(props: { venue: Venue; onNetwork?: (n: NetTag) => void; o
         <span>{tl('Name')}</span>
         <input class="om-input" placeholder={name()} maxlength="40" value={label()} onInput={(e) => setLabel(e.currentTarget.value)} />
       </label>
+      <Show when={network() === 'mainnet' && oauth()}>
+        {(s) => (
+          <>
+            <button class="om-primary om-oauth" disabled={waiting() || busy()} onClick={() => void viaBybit(s())}>
+              <span>{waiting() ? tl('Waiting for Bybit…') : tl('Connect with Bybit')}</span>
+            </button>
+            <p class="dim om-note">{tl("Bybit asks you to agree, then makes a key for tradoor. It is kept only if it trades and cannot withdraw. Bybit hands it to tradoor's server once, which passes it to this browser and keeps nothing; its requests go through tradoor's server.")}</p>
+            <p class="dim om-note">{tl('Or paste a key you made on Bybit:')}</p>
+          </>
+        )}
+      </Show>
       <Show when={page()?.steps}>
         {(steps) => (
           <details class="om-howto">

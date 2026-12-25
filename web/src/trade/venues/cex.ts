@@ -1255,10 +1255,10 @@ export abstract class CexConn<H extends CexHub = CexHub> implements Conn {
 }
 
 /** Keeps an account's key, just checked: `keep` is the worker's, and its bytes are wiped here after. */
-export async function keepKey(keep: (ref: Omit<AccountRef, 'id' | 'created'>, secret?: Uint8Array) => Promise<string | null>, venue: Venue, network: Network, label: string, c: Creds, validUntil = 0): Promise<string | null> {
+export async function keepKey(keep: (ref: Omit<AccountRef, 'id' | 'created'>, secret?: Uint8Array) => Promise<string | null>, venue: Venue, network: Network, label: string, c: Creds, validUntil = 0, bound = false): Promise<string | null> {
   const bytes = new TextEncoder().encode(JSON.stringify(c));
   try {
-    return await keep({ venue, network, owner: c.k, label, mode: 'trade', agent: c.k, validUntil }, bytes);
+    return await keep({ venue, network, owner: c.k, label, mode: 'trade', agent: c.k, validUntil, ...(bound ? { bound } : {}) }, bytes);
   } finally {
     bytes.fill(0);
   }

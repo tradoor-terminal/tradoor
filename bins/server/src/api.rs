@@ -231,6 +231,7 @@ pub fn router(state: AppState, data_dir: PathBuf, web_dir: Option<PathBuf>) -> R
         .route("/telegram/test", axum::routing::post(telegram::test))
         .route("/notify/me", axum::routing::post(notify::me))
         .route("/trade/counts", axum::routing::post(crate::trade_counts::report))
+        .route("/oauth/bybit", get(crate::bybit_oauth::start).post(crate::bybit_oauth::connect))
         .route("/trade/{exchange}", axum::routing::post(crate::trade_relay::carry))
         .route("/trade/{exchange}/ticket", axum::routing::post(crate::trade_relay::ticket))
         .route("/telegram/{chat_id}", delete(telegram::unlink).patch(telegram::set_muted))

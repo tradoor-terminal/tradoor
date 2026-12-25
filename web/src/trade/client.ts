@@ -268,6 +268,7 @@ export async function connectLighter(network: Network, label: string, apiKeyInde
 /** An exchange's own API key, pasted with its secret and passphrase (Bitget). */
 /** A key pair made in the worker for an exchange that takes one: its public half, to paste there. */
 export const makeKeyPair = () => ask<string>((id) => ({ t: 'keyPair', id }));
+export const connectBybitOauth = async (label: string, code: string) => notOpen('bybit', 'mainnet') ?? err(ask((id) => ({ t: 'bybitOauth', id, label, code })));
 export const connectApiKey = async (o: { venue: Venue; network: Network; label: string; apiKey: string; secret: string; passphrase: string }) => notOpen(o.venue, o.network) ?? err(ask((id) => ({ t: 'apiKey', id, ...o })));
 
 export const importKey = async (o: { venue: Venue; network: Network; owner: string; label: string; key: string; accountIndex?: number; apiKeyIndex?: number }) =>

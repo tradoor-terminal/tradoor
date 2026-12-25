@@ -214,7 +214,7 @@ export class BybitConn extends CexConn<BybitHub> {
     super(ref, hub);
     const { reach, hosts, env } = hub;
     const open = async (path: string, line: string, ok: (m: any) => string | null | undefined) => {
-      const ws = await reach.socket(`${hosts.ws}${path}`, { env, line });
+      const ws = await reach.socket(`${hosts.ws}${path}`, { env, line }, !!ref.bound);
       try {
         return await loggedIn(ws, 'Bybit', await login(await this.creds(true), reach.now()), ok);
       } catch (e) {
@@ -265,7 +265,7 @@ export class BybitConn extends CexConn<BybitHub> {
     const query = method === 'GET' ? queryOf(params as Params) : '';
     const body = method === 'POST' ? JSON.stringify(params) : '';
     const headers = await signedHeaders(c, this.hub.reach.now(), query || body);
-    return this.answer(await this.hub.reach.signed(this.hub.env, this.hub.hosts.rest, { method, path, query, body, headers, ...(PARTNER.bybit && method === 'POST' ? { partner: { 'X-Referer': PARTNER.bybit } } : {}) }));
+    return this.answer(await this.hub.reach.signed(this.hub.env, this.hub.hosts.rest, { method, path, query, body, headers, ...(PARTNER.bybit && method === 'POST' ? { partner: { 'X-Referer': PARTNER.bybit } } : {}) }, !!this.ref.bound));
   }
 
   private answer(r: Carried): Answer {
@@ -670,12 +670,12 @@ const expiry = (k: any): number => {
   return until > Date.now() ? until : 0;
 };
 
-/** Tries a key on Bybit, then keeps it: a unified account's, let read and trade, and not withdraw. */
-export async function bybitImport(network: Network, label: string, apiKey: string, secret: string, keep: Parameters<typeof keepKey>[0], env: Env): Promise<string | null> {
+/** Tries a key on Bybit, then keeps it: a unified account's, let read and trade, and not withdraw. `bound`: one Bybit made for tradoor, tried through its server. */
+export async function bybitImport(network: Network, label: string, apiKey: string, secret: string, keep: Parameters<typeof keepKey>[0], env: Env, bound = false): Promise<string | null> {
   const c: Creds = { k: apiKey.trim(), s: secret.trim() };
   if (!c.k || !c.s) return 'Bybit needs the API key and its secret';
   const host = HOSTS[network].rest;
-  const reach = new Reach('Bybit', 'bybit', network === 'testnet');
+  const reach = new Reach('Bybit', 'bybit', network === 'testnet', bound);
   await reach.clock(`${host}/v5/market/tickers?category=linear&symbol=BTCUSDT`, (a) => num(a.time));
   const r = await reach.signed(env, host, { method: 'GET', path: '/v5/user/query-api', headers: await signedHeaders(c, reach.now(), '') });
   if (r.refused) return r.refused;
@@ -685,5 +685,14 @@ export async function bybitImport(network: Network, label: string, apiKey: strin
   if (num(k.uta) !== 1) return WORDS['10028']!;
   if (num(k.readOnly) === 1 || !may.ContractTrade?.includes('Order') || !may.ContractTrade.includes('Position')) return WORDS['10005']!;
   if (may.Wallet?.includes('Withdraw')) return 'This API key may withdraw, which tradoor never needs: make one without it';
-  return keepKey(keep, 'bybit', network, label || 'Bybit', c, expiry(k));
+  return keepKey(keep, 'bybit', network, label || 'Bybit', c, expiry(k), bound);
+}
+
+/** Connect with Bybit: Bybit's code, traded by tradoor's server for a key Bybit makes for it, which is tried and kept here, in the worker. */
+export async function bybitOauth(label: string, code: string, keep: Parameters<typeof keepKey>[0], env: Env): Promise<string | null> {
+  const res = await fetch('/api/oauth/bybit', { method: 'POST', headers: { ...env.auth(), 'content-type': 'application/json' }, body: JSON.stringify({ code }) }).catch(() => null);
+  if (!res) return "tradoor's server could not be reached";
+  const j = await res.json().catch(() => null);
+  if (!res.ok || typeof j?.api_key !== 'string' || typeof j?.api_secret !== 'string') return j?.error ?? `tradoor's server answered ${res.status}`;
+  return bybitImport('mainnet', label, j.api_key, j.api_secret, keep, env, true);
 }

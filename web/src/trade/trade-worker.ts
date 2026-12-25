@@ -453,6 +453,8 @@ async function handle(m: ToWorker): Promise<{ error: string | null; data?: unkno
       if (m.venue === 'bitget') return { error: await (await import('./venues/bitget')).bitgetImport(m.network, m.label, m.apiKey, m.secret, m.passphrase, keep, env.auth) };
       if (m.venue === 'gate') return { error: await (await import('./venues/gate')).gateImport(m.network, m.label, m.apiKey, m.secret, keep) };
       return { error: 'This exchange connects with a wallet' };
+    case 'bybitOauth':
+      return { error: await (await import('./venues/bybit')).bybitOauth(m.label, m.code, keep, env) };
     case 'lighterKey':
       return { error: null, data: await lighterKey(m.network, m.owner, m.accountIndex, m.apiKeyIndex) };
     case 'lighterRegister':

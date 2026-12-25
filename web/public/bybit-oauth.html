@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Connect with Bybit · Tradoor Terminal</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<style>
+  :root { --bg: #070907; --surface: #0d100e; --border: #232823; --text: #dfe6e0; --muted: #868c87; --bull: #aafd35; --bear: #ff4d5f; --font: ui-monospace, 'JetBrains Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.5 var(--font); display: flex; align-items: center; justify-content: center; }
+  main { display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 24px; max-width: 360px; text-align: center; }
+  img { width: 40px; height: 40px; }
+  p { margin: 0; color: var(--muted); }
+  p.said { color: var(--text); font-size: 15px; }
+  p.said.no { color: var(--bear); }
+  a { display: inline-flex; align-items: center; height: 32px; padding: 0 14px; color: var(--text); background: var(--surface); border: 1px solid var(--border); text-decoration: none; }
+  a span { text-box: trim-both cap alphabetic; }
+</style>
+</head>
+<body>
+<main>
+  <img src="/mark.svg" alt="">
+  <p class="said">Connecting with Bybit…</p>
+  <p class="then">You can close this window and go back to tradoor.</p>
+  <a href="/"><span>Back to tradoor</span></a>
+</main>
+<script src="/bybit-oauth.js"></script>
+</body>
+</html>
