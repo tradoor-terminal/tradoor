@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy Policy · Tradoor Terminal</title>
+<meta name="description" content="What Tradoor Terminal keeps about you, what it never receives, and how to have it removed.">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/legal.css">
+</head>
+<body>
+<main>
+<header><a href="/"><img src="/mark.svg" alt=""><span>Tradoor Terminal</span></a></header>
+
+<h1>Privacy Policy</h1>
+<p class="date">Last updated 25 December 2026</p>
+
+<p class="lead">Tradoor Terminal ("tradoor", "we") is a trading terminal that runs in your browser at tradoorterminal.com. This page says what we keep about you, what we never receive, who else sees what, and how to have it removed. The software is open source (AGPL-3.0), so everything said here can be checked in its code at <a href="https://github.com/tradoor-terminal/tradoor">github.com/tradoor-terminal/tradoor</a>.</p>
+
+<h2>The short version</h2>
+<ul>
+  <li>You can use tradoor without an account, an email address or a name.</li>
+  <li>Your exchange secret keys and wallet keys stay encrypted in your browser. Our server never stores them.</li>
+  <li>We do not sell your data, and use no advertising or tracking cookies. The sponsor cards tradoor shows are links to exchanges, which may carry tradoor's referral code; tradoor records nothing about who sees or clicks them.</li>
+  <li>We keep what is needed to give you your charts, alerts and journal back on any device, and nothing more.</li>
+</ul>
+
+<h2>What we keep, and why</h2>
+
+<h3>A browser id</h3>
+<p>The first time you open tradoor, your browser makes a random id and keeps it. Your drawings, layouts, watchlists, alerts, scripts and journal are stored on our server under that id, so they are there when you come back. The id is not linked to your name or to anything outside tradoor.</p>
+
+<h3>An account, if you sign in</h3>
+<p>Signing in is optional. You sign in with Telegram or Discord, and we keep:</p>
+<ul>
+  <li>your Telegram user id or Discord user id, and the display name it gives us;</li>
+  <li>a username, if you choose one, and the names you used before, so no one else can take them;</li>
+  <li>for each browser signed in: a hash of its session token (never the token itself), when it signed in, and its browser's user-agent string, so you can tell your sessions apart;</li>
+  <li>the time zone you set, so alerts tell the time as you do.</li>
+</ul>
+<p>The session token lives in a cookie your browser keeps for tradoor alone (httpOnly, sent only to tradoorterminal.com). While you connect Discord, a second short-lived cookie checks that Discord sends you back to the same browser. These are the only cookies we set; both are needed for signing in and neither is used for tracking.</p>
+
+<h3>Alerts</h3>
+<p>If you connect alerts, we keep what is needed to deliver them: your Telegram chat id, your Discord user id and the direct-message channel the bot opens with you, or your browser's push subscription (the push service's address for your device and its encryption keys). We keep the alerts you set and a log of the ones that fired. Telegram, Discord, or your browser's push service (Google, Apple, Mozilla or Microsoft) carries each alert to you.</p>
+
+<h3>Your journal</h3>
+<p>Trades you draw or add to the journal, and your weekly reviews, are kept under your id or account. If you sync trades from a connected exchange account, the trades and fills you sync (market, side, size, prices, fees, times, and the exchange's take-profit and stop-loss) are kept too, so the journal can show them on any device. You can delete synced trades at any time in the journal.</p>
+
+<h3>Messenger</h3>
+<p>Messages in tradoor messenger are public: anyone using tradoor can read them. We keep the newest 200 messages, with the name shown beside each and whether the writer was signed in. Messages that break the rules may be removed and their writer muted.</p>
+
+<h3>Shared pictures</h3>
+<p>When you share a chart picture by link, we keep the picture and its name, market and timeframe, and anyone with the link can see it. Pictures are kept for up to six months (the newest 200 of an account) and you can take one down at any time in Settings.</p>
+
+<h3>Order system use</h3>
+<p>To see how much the order system is used, we count connected trading accounts and the fills of orders placed through tradoor: for each fill, the exchange, the network, the time, its size in money and its fee. An exchange account is kept only as a one-way hash of the exchange's own account id, never its address, key or balance.</p>
+
+<h3>Who is online</h3>
+<p>While a tradoor tab is on screen it tells the server once a minute that it is there. The server holds the browser id and time in memory for a day, and keeps a one-way hash of each browser seen in a day for two days, to count daily visitors. Only counts are ever shown, never an id or a name.</p>
+
+<h3>Requests and security</h3>
+<p>To keep the service up and limit abuse, our server counts requests by IP address in memory, and our web server writes ordinary access logs (IP address, time, address requested, browser user-agent), which are rotated and used only to run and protect the service.</p>
+
+<h2>What we never receive</h2>
+
+<h3>Your exchange keys and wallet keys</h3>
+<p>When you connect an exchange account by pasting an API key, or connect a wallet, the secret key or private key is encrypted and kept in your browser alone. Orders are signed in your browser. Some exchanges do not accept requests from a web page, and some networks block an exchange: then the signed request passes through our server on its way to the exchange. That request carries your API key (and, for exchanges that use one, its passphrase), never the secret, and our server keeps neither. tradoor cannot withdraw or move your funds.</p>
+<p>If you are signed in, our server keeps a random key per account that adds one layer of encryption to the keys in your browsers. Your trading keys never come to the server, so that key alone opens none of them.</p>
+
+<h3>Connect with Bybit</h3>
+<p>If you use Connect with Bybit, you agree on Bybit's own page and Bybit makes an API key for tradoor on your account. Bybit hands that key and its secret to our server once; the server passes them to your browser in the same moment and keeps neither. From then on it is kept and used like a key you pasted, except that Bybit binds it to our server's address, so its requests always pass through our server. tradoor keeps the key only if it can trade and cannot withdraw. You can remove it in tradoor, and revoke it on Bybit at any time.</p>
+
+<h3>Payment details</h3>
+<p>tradoor has no payments and never asks for card or bank details.</p>
+
+<h2>Who else sees what</h2>
+<ul>
+  <li><strong>Exchanges.</strong> Market data and, where they allow it, your orders go straight from your browser to the exchanges you use, which see your IP address under their own privacy policies.</li>
+  <li><strong>Cloudflare</strong> carries all traffic to tradoorterminal.com and counts page views with its privacy-first web analytics, which sets no cookies.</li>
+  <li><strong>Telegram and Discord</strong>, if you sign in or get alerts there.</li>
+  <li><strong>Push services</strong> (Google, Apple, Mozilla, Microsoft), if you turn on browser notifications. Alerts are encrypted to your device on the way.</li>
+  <li><strong>Exchange partner programmes.</strong> Orders placed through tradoor may carry tradoor's partner code, as the exchange's API provides, so the exchange can attribute the trading to tradoor. No personal data is sent with it.</li>
+</ul>
+<p>We share data with no one else, except where the law requires us to.</p>
+
+<h2>What stays in your browser</h2>
+<p>Your settings, layouts in use, encrypted trading keys and similar are kept in your browser's own storage (local storage and IndexedDB). Clearing your browser's data for tradoorterminal.com removes them; your trading keys are then gone for good unless you connect them again.</p>
+
+<h2>Your choices and rights</h2>
+<ul>
+  <li>Delete drawings, layouts, alerts, journal trades, synced trades and shared pictures yourself, in the app.</li>
+  <li>Disconnect Telegram, Discord or push notifications in Settings; sign out of one browser or of all of them.</li>
+  <li>Remove one or all trading keys in Settings → Trading accounts.</li>
+  <li>To have everything kept under your account or browser id deleted, or to ask what we hold about you, write to us (below). We answer within 30 days.</li>
+</ul>
+
+<h2>Children</h2>
+<p>tradoor is for adults. It is not meant for anyone under 18, and we do not knowingly keep data about children.</p>
+
+<h2>Changes</h2>
+<p>If this policy changes, the new version is posted here with a new date.</p>
+
+<h2>Contact</h2>
+<p>Questions and requests: <a href="mailto:tradoor@tutamail.com">tradoor@tutamail.com</a>.</p>
+
+<footer>See also the <a href="/terms.html">Terms of Service</a>.</footer>
+</main>
+</body>
+</html>

@@ -1,0 +1,20 @@
+/* The privacy policy and the terms: plain reading pages, dark or light as the device is. */
+:root { --bg: #070907; --text: #dfe6e0; --muted: #868c87; --border: #232823; --link: #aafd35; --font: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; --mono: ui-monospace, 'JetBrains Mono', SFMono-Regular, Menlo, Consolas, monospace; }
+@media (prefers-color-scheme: light) { :root { --bg: #fbfcfb; --text: #161a17; --muted: #5d635e; --border: #dde2de; --link: #2f7a00; } }
+html { background: var(--bg); color: var(--text); font: 16px/1.65 var(--font); -webkit-text-size-adjust: 100%; }
+body { margin: 0; }
+main { max-width: 720px; margin: 0 auto; padding: 32px 20px 80px; }
+header { display: flex; align-items: center; gap: 10px; margin-bottom: 40px; }
+header a { display: inline-flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none; font: 600 14px var(--mono); letter-spacing: .06em; text-transform: uppercase; }
+header img { width: 28px; height: 28px; }
+header span { text-box: trim-both cap alphabetic; }
+h1 { font-size: 32px; line-height: 1.2; margin: 0 0 8px; }
+.date { color: var(--muted); margin: 0 0 32px; }
+h2 { font-size: 20px; margin: 40px 0 8px; padding-top: 16px; border-top: 1px solid var(--border); }
+h3 { font-size: 16px; margin: 24px 0 4px; }
+p, li { margin: 0 0 12px; }
+ul { padding-left: 22px; }
+a { color: var(--link); }
+code { font: 14px var(--mono); }
+.lead { font-size: 18px; }
+footer { margin-top: 56px; padding-top: 16px; border-top: 1px solid var(--border); color: var(--muted); font-size: 14px; }
