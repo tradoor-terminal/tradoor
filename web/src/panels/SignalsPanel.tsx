@@ -19,6 +19,7 @@ import { useDismiss } from '../lib/dismiss';
 import { VenueTag } from '../lib/exchanges';
 import { formatPrice, formatTurnover } from '../lib/format';
 import { Icon } from '../lib/icons';
+import { readPref, writePref } from '../lib/prefs';
 import { symbolOf } from '../lib/markets';
 import { formatDateTime, formatHm } from '../lib/timezone';
 import { toast } from '../lib/toasts';
@@ -132,6 +133,12 @@ export function SignalsPanel(props: { panel: SignalsPanelState }) {
   const endedTouches = () => (state()?.endedTouches ?? []).filter((t) => props.panel.side === 'all' || t.side === props.panel.side);
   const touches = () => (state()?.touches ?? []).filter((s) => props.panel.side === 'all' || s.side === props.panel.side);
   const [telegramMenu, setTelegramMenu] = createSignal(false);
+  // The notices on screen as a signal comes (lib/signal-alerts, its POPUPS_KEY): per browser, on unless turned off.
+  const [popups, setPopups] = createSignal(readPref('signals-popups') !== 'off');
+  const togglePopups = () => {
+    setPopups((on) => !on);
+    writePref('signals-popups', popups() ? 'on' : 'off');
+  };
   useDismiss(telegramMenu, () => setTelegramMenu(false));
   /** Why a pattern left the list: how it played out, or that it had been news for two days. */
   const why = (s: Signal): string => {
@@ -211,6 +218,10 @@ export function SignalsPanel(props: { panel: SignalsPanelState }) {
         <span class="sep" />
         <Segmented items={SIDES.map((s) => ({ id: s.value, label: tl(s.label), tip: s.tip }))} value={props.panel.side} onChange={(side) => patchPanel(props.panel.id, { side })} />
         <span class="spacer" />
+        <button class="tb sig-popups" classList={{ on: popups() }} data-tip="A notice on screen as each new signal comes, in this browser" onClick={togglePopups}>
+          <span>{tl('Pop-ups')}</span>
+          <span class="num">{tl(popups() ? 'on' : 'off')}</span>
+        </button>
         <Show when={state()?.telegram}>
           <button
             class="tb"

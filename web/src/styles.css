@@ -202,7 +202,9 @@ kbd { border: 1px solid var(--border); background: var(--surface-2); padding: 0 
    see beside a chip's border. A browser without `text-box` keeps today's look. */
 .brand b, .brand i span, .topbar .item span, .topbar .item kbd, .statusbar span, .statusbar .ver, .tab span, .live .num, .live .state { text-box: trim-both cap alphabetic; }
 /* So does a label beside the icon it is centred with, and a chip's text in its border. */
-button:has(> svg) > span, .chart-type + .tb > span, .venue-name, .sig-score .div { text-box: trim-both cap alphabetic; }
+button:has(> svg) > span, .chart-type + .tb > span, .venue-name, .sig-score .div, .sig-popups > span { text-box: trim-both cap alphabetic; }
+/* Trimmed, its letters no longer hold it as tall as the switches beside it. */
+.sig-popups { height: 19px; padding: 0 5px; }
 .banner { padding: 3px 8px; border-bottom: 1px solid var(--border); background: color-mix(in oklab, var(--bear) 12%, transparent); color: var(--bear); font-size: .6875rem; }
 .workspace { position: relative; flex: 1; min-height: 0; min-width: 0; padding: 3px; display: flex; }
 /* Under the journal or training: kept as it is, sized, but not styled, laid out or painted. */

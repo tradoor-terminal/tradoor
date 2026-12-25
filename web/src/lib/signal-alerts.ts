@@ -15,6 +15,8 @@ import { tl, tlf } from './i18n';
 
 const POLL_MS = 60_000;
 const SEEN_KEY = 'signals-told';
+/** 'off': the Signal panel's Pop-ups switch, turned off in this browser. What comes is still kept as told. */
+export const POPUPS_KEY = 'signals-popups';
 /** As long as a pattern stays news: two days waiting and two since it turned. */
 const KEEP_MS = 5 * 86_400_000;
 /** Notices told one by one at most; past that, one says how many. */
@@ -94,6 +96,7 @@ export function watchSignals(): void {
     for (const n of all) kept[n.key] ??= now;
     seen = kept;
     writePref(SEEN_KEY, JSON.stringify(kept));
+    if (readPref(POPUPS_KEY) === 'off') return;
     if (fresh.length > AT_MOST) {
       fresh.slice(0, AT_MOST - 1).forEach(tell);
       toast({ tone: 'alert', title: tlf('{0} more new signals', fresh.length - AT_MOST + 1), body: 'In the Signal panel' }, 30_000);
