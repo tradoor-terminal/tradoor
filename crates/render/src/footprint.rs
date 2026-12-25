@@ -30,10 +30,13 @@ use crate::theme::Theme;
 /// Named as every footprint chart names them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Mode {
+    /// One cell coloured by its delta, carrying both sides: sold on the left,
+    /// bought on the right. The colour reads at a glance, the numbers up close.
+    #[default]
+    BidAsk,
     /// Sold on the left, bought on the right.
     Split,
     /// One cell, green where more was bought than sold and red where less.
-    #[default]
     Delta,
     /// One cell: everything that traded at the level, whichever way.
     Total,
@@ -51,7 +54,8 @@ impl Mode {
             "total" => Self::Total,
             "cluster" => Self::Cluster,
             "ladder" => Self::Ladder,
-            _ => Self::Delta,
+            "delta" => Self::Delta,
+            _ => Self::BidAsk,
         }
     }
 }
@@ -96,8 +100,11 @@ pub const READABLE_SPACING: f64 = 90.0;
 const READABLE_ROW: f32 = 16.0;
 /// A cell is never drawn thinner than this, so a busy bar still reads.
 const MIN_ROW: f32 = 1.0;
-/// A slot narrower than this is all cells: no room for a candle beside them.
-const CANDLE_FROM: f32 = 24.0;
+/// A slot narrower than this is all cells: no room for a candle beside them,
+/// nor for a number in a cell. Zoomed out that far, a column is colour alone.
+const CANDLE_FROM: f32 = 32.0;
+/// The shortest a row is fitted to once a column carries no numbers.
+const COMPACT_ROW: f32 = 3.0;
 /// How many times the other side a side must take, one level down, to be an
 /// imbalance. Common settings run from one and a half to two and a half; this
 /// takes the stricter, compared on the diagonal as usual.
@@ -164,6 +171,19 @@ pub struct Slot {
     pub cells_width: f32,
 }
 
+/// Whether bars this far apart are too narrow for numbers: the columns are
+/// colour alone, every outline dropped, as a footprint zoomed out is read.
+pub fn compact(bar_spacing: f32) -> bool {
+    slot(0.0, bar_spacing).candle_width <= 0.0
+}
+
+/// How tall a row is fitted to stand: room for a number where a column can
+/// carry one; zoomed out, about as tall as the column is wide, so a narrow bar
+/// still shows where inside it the buying and selling went.
+pub fn row_target(bar_spacing: f32) -> f32 {
+    if compact(bar_spacing) { (slot(0.0, bar_spacing).width * 0.7).within(COMPACT_ROW, READABLE_ROW) } else { READABLE_ROW }
+}
+
 pub fn slot(center: f32, bar_spacing: f32) -> Slot {
     let width = (bar_spacing * 0.86).max(2.0);
     let left = center - width / 2.0;
@@ -176,9 +196,9 @@ pub fn slot(center: f32, bar_spacing: f32) -> Slot {
 }
 
 /// The price one row covers. Fitted, it is the finest round number of `grid`'s
-/// steps — 1, 2, 5, 10, 20, 25, 50… of them — at which a row stands
-/// `READABLE_ROW` tall where `at` sits; not fitted, it is `grid` as sent.
-pub fn row_step(y: &dyn Fn(f64) -> f32, at: f64, grid: f64, fitted: bool) -> f64 {
+/// steps — 1, 2, 5, 10, 20, 25, 50… of them — at which a row stands `target`
+/// tall where `at` sits ([`row_target`]); not fitted, it is `grid` as sent.
+pub fn row_step(y: &dyn Fn(f64) -> f32, at: f64, grid: f64, fitted: bool, target: f32) -> f64 {
     if !fitted || grid <= 0.0 {
         return grid;
     }
@@ -189,7 +209,7 @@ pub fn row_step(y: &dyn Fn(f64) -> f32, at: f64, grid: f64, fitted: bool) -> f64
         // the gap between twenty and fifty is too wide to jump.
         for head in [1.0, 2.0, 2.5, 5.0].into_iter().filter(|h| *h != 2.5 || power >= 10.0) {
             let step = grid * head * power;
-            if tall(step) >= READABLE_ROW {
+            if tall(step) >= target {
                 return step;
             }
         }
@@ -248,10 +268,16 @@ fn signed(v: f64) -> String {
 /// `step` — the same for every bar on screen.
 pub fn paint(f: &mut Frame, view: &View<'_>, bars: &[(f64, &Bar)], options: Options, step: f64) {
     let t = view.theme;
-    let mode = options.mode;
+    // Zoomed out, a cell is a few pixels of colour: two halves or a bar's
+    // length cannot be told apart there, so they read as the delta.
+    let compact = compact(view.bar_spacing);
+    let mode = match options.mode {
+        Mode::Split | Mode::Cluster | Mode::BidAsk if compact => Mode::Delta,
+        mode => mode,
+    };
     let weight = |buy: f64, sell: f64| match mode {
         Mode::Split => buy.max(sell),
-        Mode::Delta | Mode::Ladder => (buy - sell).abs(),
+        Mode::Delta | Mode::Ladder | Mode::BidAsk => (buy - sell).abs(),
         Mode::Total | Mode::Cluster => buy + sell,
     };
     // Only the bars in view, each put onto the screen's rows.
@@ -294,7 +320,7 @@ pub fn paint(f: &mut Frame, view: &View<'_>, bars: &[(f64, &Bar)], options: Opti
         // A pixel between rows once there is room for one, so each cell reads as its own.
         let drawn_at = |price: f64| {
             let full = full_at(price);
-            (full - if full >= 6.0 { 1.0 } else { 0.5 }).max(MIN_ROW)
+            (full - if full >= 4.0 { 1.0 } else { 0.5 }).max(MIN_ROW)
         };
         let on_screen = |price: f64| top_of(price) + full_at(price) >= above.y && top_of(price) <= above.bottom();
 
@@ -322,6 +348,19 @@ pub fn paint(f: &mut Frame, view: &View<'_>, bars: &[(f64, &Bar)], options: Opti
                     }
                     if let Some(size) = fit(&bought, half - pad) {
                         f.text(s.cells + half + pad, middle, bought, ink(t.study_up, alpha(*buy)), Align::Left, Baseline::Middle, size, None, Some(above));
+                    }
+                }
+                Mode::BidAsk => {
+                    let delta = buy - sell;
+                    let color = if delta >= 0.0 { t.study_up } else { t.study_down };
+                    let fill = alpha(delta.abs());
+                    f.rect(s.cells, top, s.cells_width, drawn, color.with_alpha(fill));
+                    // Both numbers or neither: one side alone would read as the whole level.
+                    let (sold, bought) = (short(*sell), short(*buy));
+                    if let (Some(a), Some(b)) = (fit(&sold, half - pad), fit(&bought, half - pad)) {
+                        let (size, ink) = (a.min(b), ink(color, fill));
+                        f.text(s.cells + half - pad, middle, sold, ink, Align::Right, Baseline::Middle, size, None, Some(above));
+                        f.text(s.cells + half + pad, middle, bought, ink, Align::Left, Baseline::Middle, size, None, Some(above));
                     }
                 }
                 Mode::Cluster => {
@@ -358,7 +397,7 @@ pub fn paint(f: &mut Frame, view: &View<'_>, bars: &[(f64, &Bar)], options: Opti
         // bid a level beneath it.
         let mut bought_runs = vec![false; bar.levels.len()];
         let mut sold_runs = vec![false; bar.levels.len()];
-        if row >= 2.0 {
+        if row >= 2.0 && !compact {
             let at = |price: f64| bar.levels.iter().find(|(p, _, _)| (p - price).abs() < step / 2.0);
             for (i, (price, buy, sell)) in bar.levels.iter().enumerate() {
                 let (top, drawn) = (top_of(*price), drawn_at(*price));
@@ -383,6 +422,9 @@ pub fn paint(f: &mut Frame, view: &View<'_>, bars: &[(f64, &Bar)], options: Opti
         // Three imbalances in a row or more: a band of one-sided aggression,
         // which is what an order-flow reader is actually looking for. Marked
         // beside the cells so the run reads as one thing.
+        if compact {
+            continue;
+        }
         for (side, runs) in [(t.study_up, stacked(&bought_runs)), (t.study_down, stacked(&sold_runs))] {
             for (from, to) in runs {
                 let top = top_of(bar.levels[to].0);
@@ -490,8 +532,11 @@ fn table(f: &mut Frame, view: &View<'_>, rows: &[(f32, Bar)]) {
     // None for a bar under the names: their column holds it, and numbers are written over every fill.
     let longest = TABLE_ROWS.iter().map(|name| name.chars().count()).max().unwrap_or(0);
     let names_end = view.plot.x + 12.0 + longest as f32 * char_share(view) * size;
-    // A cell the bar's whole width and its row's whole height: the table reads as one, no gaps.
-    let cell = |x: f32| (x - view.bar_spacing / 2.0, view.bar_spacing);
+    // A cell the bar's width and its row's height, a pixel apart once there is
+    // room, so each bar's figure reads as its own even zoomed far out.
+    let gap = if view.bar_spacing >= 4.0 { 1.0 } else { 0.0 };
+    let row_gap = if row >= 8.0 { 1.0 } else { 0.0 };
+    let cell = |x: f32| (x - view.bar_spacing / 2.0 + gap / 2.0, view.bar_spacing - gap);
     let figures: Vec<(f32, [f64; 5])> = rows
         .iter()
         .filter(|(x, _)| cell(*x).0 >= names_end)
@@ -512,7 +557,7 @@ fn table(f: &mut Frame, view: &View<'_>, rows: &[(f32, Bar)]) {
             let strength = if loudest > 0.0 { (v.abs() / loudest).within(0.0, 1.0).sqrt() } else { 0.0 };
             let color = if r == 0 { t.text } else if v >= 0.0 { t.study_up } else { t.study_down };
             let alpha = (if r == 0 { 12.0 + 60.0 * strength } else { 25.0 + 160.0 * strength }) as u8;
-            f.rect(left, y, width, row, color.with_alpha(alpha));
+            f.crisp_rect(left, y, width, row - row_gap, color.with_alpha(alpha));
             let text = match r {
                 0 => short(v),
                 2 => format!("{}{}%", if v > 0.0 { "+" } else { "" }, tradoor_core::format::fixed(v, 0)),
@@ -775,6 +820,47 @@ mod tests {
     }
 
     #[test]
+    fn bid_ask_writes_both_sides_on_one_cell_coloured_by_its_delta() {
+        let theme = Theme::default();
+        let plot = Rect { x: 0.0, y: 0.0, w: 400.0, h: 300.0 };
+        let mut f = Frame::default();
+        f.begin(400.0, 300.0, 1.0, theme.background);
+        let x = |l: f64| 200.0 + l as f32;
+        let y = |p: f64| 300.0 - (p as f32 - 99.0) * 100.0;
+        let view = View { plot, bar_spacing: 90.0, table: 0.0, char_width: 6.0, theme: &theme, x: &x, y: &y };
+        paint(&mut f, &view, &[(0.0, &bar())], Options { mode: Mode::BidAsk, value_area: false, stats: false, profile: false }, 1.0);
+        let wrote: Vec<String> = f.texts.iter().map(|t| t.text.clone()).collect();
+        // The lowest level: 4 sold, 1 bought; written in that order, left to right.
+        let sold = f.texts.iter().find(|t| t.text == "4.00").expect("what was sold");
+        let bought = f.texts.iter().find(|t| t.text == "1.00").expect("what was bought");
+        assert!(sold.x < bought.x, "sold on the left, bought on the right: {wrote:?}");
+        assert_eq!(Mode::parse("bidask"), Mode::BidAsk);
+        assert_eq!(Mode::parse(""), Mode::BidAsk, "the default, as footprints are read");
+    }
+
+    #[test]
+    fn zoomed_out_a_column_is_colour_alone_on_finer_rows() {
+        assert!(!compact(READABLE_SPACING as f32) && compact(8.0));
+        assert!((row_target(READABLE_SPACING as f32) - READABLE_ROW).abs() < f32::EPSILON);
+        let narrow = row_target(8.0);
+        assert!((COMPACT_ROW..READABLE_ROW).contains(&narrow), "about as tall as the column is wide: {narrow}");
+        let theme = Theme::default();
+        let plot = Rect { x: 0.0, y: 0.0, w: 400.0, h: 300.0 };
+        for mode in [Mode::BidAsk, Mode::Split, Mode::Cluster, Mode::Delta] {
+            let mut f = Frame::default();
+            f.begin(400.0, 300.0, 1.0, theme.background);
+            let x = |l: f64| 200.0 + l as f32 * 8.0;
+            let y = |p: f64| 300.0 - (p as f32 - 99.0) * 6.0;
+            let view = View { plot, bar_spacing: 8.0, table: 0.0, char_width: 6.0, theme: &theme, x: &x, y: &y };
+            let busy = Bar { time: 0, levels: (0..20).map(|i| (100.0 + f64::from(i), if i % 3 == 0 { 30.0 } else { 1.0 }, 2.0)).collect(), ..Default::default() };
+            paint(&mut f, &view, &[(0.0, &busy)], Options { mode, value_area: true, stats: false, profile: false }, 1.0);
+            assert!(f.texts.is_empty(), "{mode:?}: no numbers on a few pixels");
+            // A cell is two triangles; an outline would add four thin rectangles more.
+            assert_eq!(f.colors.len() / 4, busy.levels.len() * 6, "{mode:?}: one cell a level, every outline dropped");
+        }
+    }
+
+    #[test]
     fn the_profile_writes_what_traded_at_each_price_on_screen() {
         let theme = Theme::default();
         let plot = Rect { x: 0.0, y: 0.0, w: 400.0, h: 300.0 };
@@ -852,18 +938,18 @@ mod tests {
         let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
         // Ten pixels to the dollar: one dollar is ten, two are twenty.
         let y = |p: f64| 1000.0 - p as f32 * 10.0;
-        assert!(near(row_step(&y, 100.0, 1.0, true), 2.0));
-        assert!(near(row_step(&y, 100.0, 0.1, true), 2.0), "from a finer grid, the same round step");
+        assert!(near(row_step(&y, 100.0, 1.0, true, READABLE_ROW), 2.0));
+        assert!(near(row_step(&y, 100.0, 0.1, true, READABLE_ROW), 2.0), "from a finer grid, the same round step");
         // Half a pixel to the dollar: fifty a row.
         let y = |p: f64| 1000.0 - p as f32 * 0.5;
-        assert!(near(row_step(&y, 100.0, 1.0, true), 50.0));
+        assert!(near(row_step(&y, 100.0, 1.0, true, READABLE_ROW), 50.0));
         // Two thirds of a pixel: twenty is thirteen pixels, twenty-five is the row.
         let y = |p: f64| 1000.0 - p as f32 * 0.65;
-        assert!(near(row_step(&y, 100.0, 1.0, true), 25.0));
+        assert!(near(row_step(&y, 100.0, 1.0, true, READABLE_ROW), 25.0));
         // Never two and a half steps: a row is whole levels.
         let y = |p: f64| 1000.0 - p as f32 * 7.0;
-        assert!(near(row_step(&y, 100.0, 1.0, true), 5.0));
-        assert!(near(row_step(&y, 100.0, 1.0, false), 1.0), "set by the reader, the grid stands");
+        assert!(near(row_step(&y, 100.0, 1.0, true, READABLE_ROW), 5.0));
+        assert!(near(row_step(&y, 100.0, 1.0, false, READABLE_ROW), 1.0), "set by the reader, the grid stands");
     }
 
     #[test]

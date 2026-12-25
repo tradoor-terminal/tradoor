@@ -19,6 +19,7 @@ export type PanelType = 'chart' | 'watchlist' | 'screener' | 'tpo' | 'values' | 
 
 /** How a footprint level reads, named as every footprint chart names them. */
 export const FOOTPRINT_MODES: readonly { value: string; label: string }[] = [
+  { value: 'bidask', label: 'Bid × Ask' },
   { value: 'delta', label: 'Delta' },
   { value: 'split', label: 'Split' },
   { value: 'total', label: 'Total' },
@@ -406,13 +407,13 @@ export function newPanel(type: PanelType, from?: Partial<Pick<PanelBase, 'link' 
   const base = { id: uid(type), link: from?.link ?? null, market: from?.market ?? DEFAULT_MARKET, timeframe: from?.timeframe ?? DEFAULT_TIMEFRAME };
   switch (type) {
     case 'chart':
-      return { ...base, type, studies: DEFAULT_STUDIES, hidden: '', removed: '', studyStyles: {}, log: false, paneWeights: '', tpo: '', footprint: false, footprintMode: 'delta', footprintUnit: 'coins', footprintTicks: 0, footprintValueArea: true, footprintStats: true, footprintProfile: true, tpoSettings: {}, tpoEdits: '', legendShut: false };
+      return { ...base, type, studies: DEFAULT_STUDIES, hidden: '', removed: '', studyStyles: {}, log: false, paneWeights: '', tpo: '', footprint: false, footprintMode: 'bidask', footprintUnit: 'usd', footprintTicks: 0, footprintValueArea: true, footprintStats: true, footprintProfile: true, tpoSettings: {}, tpoEdits: '', legendShut: false };
     case 'watchlist':
       return { ...base, type, markets: [...DEFAULT_WATCHLIST], collapsed: [], flags: {} };
     case 'tpo':
       // Profiles read cleanest bare: no studies under them,
       // and daily profiles of 30-minute brackets, the usual daily TPO.
-      return { ...base, timeframe: from?.timeframe ?? '30m', id: uid('chart'), type: 'chart', studies: '', hidden: '', removed: '', studyStyles: {}, log: false, paneWeights: '', tpo: '1d', footprint: false, footprintMode: 'delta', footprintUnit: 'coins', footprintTicks: 0, footprintValueArea: true, footprintStats: true, footprintProfile: true, tpoSettings: {}, tpoEdits: '', legendShut: false };
+      return { ...base, timeframe: from?.timeframe ?? '30m', id: uid('chart'), type: 'chart', studies: '', hidden: '', removed: '', studyStyles: {}, log: false, paneWeights: '', tpo: '1d', footprint: false, footprintMode: 'bidask', footprintUnit: 'usd', footprintTicks: 0, footprintValueArea: true, footprintStats: true, footprintProfile: true, tpoSettings: {}, tpoEdits: '', legendShut: false };
     case 'values':
       return { ...base, type, basis: 'volume' };
     case 'liquidations':

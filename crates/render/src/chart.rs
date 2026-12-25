@@ -1545,7 +1545,7 @@ impl Chart {
     fn footprint_step(&self, pane: &PaneView) -> f64 {
         let y = |p: f64| pane.scale.y(p) as f32;
         let middle = pane.scale.price(f64::from(pane.plot.y + pane.plot.h / 2.0));
-        footprint::row_step(&y, middle, self.footprint_grid, self.footprint_fitted)
+        footprint::row_step(&y, middle, self.footprint_grid, self.footprint_fitted, footprint::row_target(self.time.bar_spacing as f32))
     }
 
     /// Whether those columns are drawn at all: a chart style, as TPO is. Turned
