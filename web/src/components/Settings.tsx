@@ -24,6 +24,7 @@ import { liquidationShape, PER_SECOND, SOUND_IDS, SOUND_MIN_USD, tradeShape, typ
 import { setSoundPrefs, soundPrefs } from '../lib/sound-prefs';
 import { playSound, SOUND_NAMES } from '../lib/sounds';
 import { pointerDrag } from '../lib/drag';
+import { tfCompare, tfLabel } from '../lib/timeframes';
 
 function Swatch(props: { name: string; label: string; fallback: string }) {
   const value = () => doc.theme[props.name] ?? props.fallback;
@@ -1250,13 +1251,19 @@ function BrowserHistory() {
           <div class="fp-used">
             <For each={kept()!}>
               {(m) => (
-                <div class="fp-used-row">
+                <div class="fp-used-row kept">
                   <span class="sym">
                     {symbolOf(m.market)} <span class="dim">{venueLabel(m.market)}</span>
                   </span>
-                  <span class="num dim">
-                    {m.lengths.join(' ')} · {tl('from')} {formatDateTime(m.from).slice(0, 7)}
-                  </span>
+                  {/* One line, short to long; cut at its end, whole in the tip. */}
+                  {(() => {
+                    const text = `${[...m.lengths].sort(tfCompare).map(tfLabel).join(' ')} · ${tl('from')} ${formatDateTime(m.from).slice(0, 7)}`;
+                    return (
+                      <span class="num dim tfs" data-tip={text}>
+                        {text}
+                      </span>
+                    );
+                  })()}
                   <span class="num">{megabytes(m.bytes)}</span>
                   <button class="dim" data-tip={tlf("Delete {0}'s candle history", symbolOf(m.market))} aria-label={tlf("Delete {0}'s candle history", symbolOf(m.market))} onClick={() => remove(m.market)}>
                     ✕

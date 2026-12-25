@@ -520,6 +520,9 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 .fp-used-row { display: grid; grid-template-columns: minmax(0, 1fr) 56px 70px 20px; align-items: center; gap: 8px; min-height: 22px; font-size: .6875rem; color: var(--muted); }
 .fp-used-row .sym { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fp-used-row .num { text-align: right; }
+/* Candle history: its timeframes need room, on one line. */
+.fp-used-row.kept { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 60px 20px; }
+.fp-used-row.kept .tfs { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
 .set-account { display: flex; align-items: center; gap: 12px; }
 .set-keys { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid var(--border); }
 .set-keys > b { font-size: .75rem; font-weight: 600; color: var(--text); }
