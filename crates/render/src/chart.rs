@@ -2,7 +2,7 @@
 
 
 use tradoor_core::num::Within;
-use tradoor_core::chart::{engine_series_with, EngineSeries};
+use tradoor_core::chart::{cut_front, engine_series_with, EngineSeries};
 use tradoor_core::indicators::Series;
 use tradoor_core::format::{format_billions, format_compact, format_countdown, format_price, format_turnover, price_precision};
 use tradoor_core::live::LiveBar;
@@ -84,6 +84,50 @@ fn splice(whole: &mut Series, part: &Series, from: usize) -> bool {
     }
     whole[from + mid..].copy_from_slice(&part[mid..]);
     true
+}
+
+/// `study` worked out again over the last `tail` bars alone and spliced over its figures (see
+/// `splice`), the tail doubled until the two agree; from half of all the bars on, it is the whole.
+/// Its lines are first laid to the bars' count, so bars just come in, closed or forming, are
+/// written by the splice. The tail it took.
+fn respliced(spec: &StudySpec, study: &mut ComputedStudy, bars: &[Candle], inputs: &StudyInputs, mut tail: usize) -> usize {
+    let n = bars.len();
+    for line in &mut study.lines {
+        line.values.resize(n, None);
+    }
+    loop {
+        let at = if tail * 2 < n { n - tail } else { 0 };
+        let part = compute_study_with(spec, &bars[at..], inputs);
+        if at == 0 {
+            *study = part;
+        } else if !(part.lines.len() == study.lines.len() && study.lines.iter_mut().zip(&part.lines).all(|(w, p)| splice(&mut w.values, &p.values, at))) {
+            tail *= 2;
+            continue;
+        }
+        return tail;
+    }
+}
+
+/// Whether a study's figures can be spliced from its last bars (`respliced`): lines alone. CVD is a
+/// sum from its anchor, which the last bars alone never agree on, and its candles are no line to
+/// splice; open interest folds the forming bar in itself; sessions, levels and swings are drawn
+/// whole, and figures told in words or a script's art are worked out over all the bars.
+fn splices(spec: &StudySpec, study: &ComputedStudy) -> bool {
+    !matches!(spec.kind, StudyKind::OpenInterest | StudyKind::Cvd)
+        && !study.lines.is_empty()
+        && study.candles.is_empty()
+        && study.boxes.is_empty()
+        && study.segments.is_empty()
+        && study.markers.is_empty()
+        && study.stats.is_empty()
+        && study.art.is_none()
+}
+
+/// Whether a study's figures stand however far back the bars begin, once warmed up: those
+/// a window slid on splices. The rest count from the first bar held (CVD, Multi-VWAP, Key
+/// Levels) and are worked out whole over the bars held.
+fn anchorless(kind: StudyKind) -> bool {
+    matches!(kind, StudyKind::Ema | StudyKind::Sma | StudyKind::Bb | StudyKind::Rsi | StudyKind::StochRsi | StudyKind::Macd | StudyKind::Atr | StudyKind::Keltner | StudyKind::Supertrend | StudyKind::Ichimoku | StudyKind::Vwap)
 }
 
 /// Where the mark stands: bottom left of the price pane, where it has room —
@@ -916,6 +960,13 @@ impl Chart {
     /// the right offset is measured from the newest bar, which has not moved.
     pub fn set_candles(&mut self, candles: Vec<Candle>) {
         let old_first = self.candles.first().map(|c| c.open_time);
+        // The bars held, less those the window slid past (`cut`), and some closed after
+        // them: those alone are new, and the studies are spliced from their last bars as
+        // a tick splices them.
+        let held = self.candles.len();
+        let cut = candles.first().map_or(held, |c| self.candles.iter().take_while(|h| h.open_time < c.open_time).count());
+        let kept = held - cut;
+        let appended = kept > 0 && candles.len() > kept && candles[..kept] == self.candles[cut..];
         self.candles = candles;
         self.extent = None;
         self.blocks = None;
@@ -931,8 +982,13 @@ impl Chart {
         self.precision = price_precision(self.candles.iter().rev().take(2000).flat_map(|c| [c.open, c.high, c.low, c.close]));
         self.bars.clone_from(&self.candles);
         self.sync_bars();
-        self.refresh_engine();
-        self.studies = self.compute_studies(&self.study_specs);
+        if appended {
+            self.extend_engine(cut, kept);
+            self.restudy(false, Some(cut));
+        } else {
+            self.refresh_engine();
+            self.studies = self.compute_studies(&self.study_specs);
+        }
         self.studied_live = self.live.map(|l| l.open_time);
         self.live_stale = false;
         if self.candles.is_empty() {
@@ -951,13 +1007,25 @@ impl Chart {
         self.ribbon = Ribbon::of(&self.engine.ema12, &self.engine.ema25);
     }
 
-    /// The same after a tick within the forming bar: its own figures alone.
-    fn move_engine(&mut self) {
-        if self.engine.move_last(&self.bars, self.styles.lengths()) {
-            self.ribbon.move_last(&self.engine.ema12, &self.engine.ema25);
+    /// The same from bar `from` on, `cut` bars taken off the front first and those
+    /// between standing as they were worked out; all of them where those have an
+    /// average to come yet.
+    fn extend_engine(&mut self, cut: usize, from: usize) {
+        if self.engine.extend_from(&self.bars, self.styles.lengths(), cut, from) {
+            // Bars taken off the front move every point: the ribbon drawn again, a tenth of a millisecond.
+            if cut > 0 {
+                self.ribbon = Ribbon::of(&self.engine.ema12, &self.engine.ema25);
+            } else {
+                self.ribbon.extend_from(&self.engine.ema12, &self.engine.ema25, from);
+            }
         } else {
             self.refresh_engine();
         }
+    }
+
+    /// The same after a tick within the forming bar: its own figures alone.
+    fn move_engine(&mut self) {
+        self.extend_engine(0, self.bars.len().saturating_sub(1));
     }
 
     /// How the reader has the studies and layers drawn; see `Styles::parse`.
@@ -1044,41 +1112,40 @@ impl Chart {
         self.live_stale = false;
         self.settled_at = now;
         self.studied_live = self.live.map(|l| l.open_time);
-        let n = self.bars.len();
-        // From bar 0 is the whole.
-        let from = |tail: usize| if tail * 2 < n { n - tail } else { 0 };
-        // The ribbon and the long average: a tick moves their last figures alone,
-        // from the bar before's, and nothing while neither is drawn.
+        // The ribbon and the long average: a bar just opened adds its own figures to
+        // those of the closed bars; a tick moves the last alone, from the bar before's,
+        // and nothing while neither is drawn.
         if !same_bar {
-            self.refresh_engine();
+            self.extend_engine(0, self.candles.len());
         } else if !(self.hidden.contains("ribbon") && self.hidden.contains("ema200")) {
             self.move_engine();
         }
+        self.restudy(same_bar, None);
+    }
+
+    /// The studies worked out again: spliced from their last bars where they can be
+    /// (`respliced`), whole where they cannot. A tick (`same_bar`) moves none that
+    /// read bars of their own, or stand as the bar opened. Bars just closed (`cut`,
+    /// those the window slid past) move every study, those that read the closed bars
+    /// alone too; a window slid on splices the anchorless alone.
+    fn restudy(&mut self, same_bar: bool, cut: Option<usize>) {
         self.tails.resize(self.studies.len(), TAIL);
         let inputs = StudyInputs { open_interest: &self.open_interest, live: self.live.map(|l| (l.open_time, l.close)), days: &self.days, hourly: &self.level_bars[0], daily: &self.level_bars[1] };
         for ((spec, study), kept) in self.study_specs.iter().zip(self.studies.iter_mut()).zip(self.tails.iter_mut()) {
             let oi = spec.kind == StudyKind::OpenInterest;
             // Sessions, levels and swings stand as the bar opened.
             let drawn = !(study.boxes.is_empty() && study.segments.is_empty() && study.markers.is_empty());
-            if self.hidden.contains(&study.id) || !reads_bars(spec.kind) || same_bar && (drawn || oi && open_interest_live(spec, study, &self.candles, &inputs)) {
+            if self.hidden.contains(&study.id) || cut.is_none() && (!reads_bars(spec.kind) || same_bar && (drawn || oi && open_interest_live(spec, study, &self.candles, &inputs))) {
                 continue;
             }
-            // CVD is a sum from its anchor, which the last bars alone never agree on, and its
-            // candles are no line to splice: one pass over the bars is all it costs.
-            let mut tail = if same_bar && !oi && spec.kind != StudyKind::Cvd { *kept } else { n };
-            loop {
-                let at = from(tail);
-                let part = compute_study_with(spec, if at == 0 { study_bars(spec.kind, &self.candles, &self.bars) } else { &self.bars[at..] }, &inputs);
-                if at == 0 {
-                    *study = part;
-                } else if !(part.lines.len() == study.lines.len() && study.lines.iter_mut().zip(&part.lines).all(|(w, p)| splice(&mut w.values, &p.values, at))) {
-                    tail *= 2;
-                    continue;
+            let cut = cut.unwrap_or(0);
+            if reads_bars(spec.kind) && splices(spec, study) && (cut == 0 || anchorless(spec.kind)) {
+                for line in &mut study.lines {
+                    cut_front(&mut line.values, cut);
                 }
-                break;
-            }
-            if same_bar && !oi {
-                *kept = tail;
+                *kept = respliced(spec, study, &self.bars, &inputs, *kept);
+            } else {
+                *study = compute_study_with(spec, study_bars(spec.kind, &self.candles, &self.bars), &inputs);
             }
         }
     }
@@ -8346,5 +8413,116 @@ mod tests {
         c.set_tool(Some(DrawingKind::Horizontal));
         c.pointer_down(300.0, top, 0);
         assert!(!matches!(c.drag, Drag::Table { .. }));
+    }
+
+    /// Bars closing on top of those held, a forming bar between each: the studies spliced from
+    /// their last bars must stand as the same bars worked out whole would, the drawn ones and
+    /// those that read their own bars or the closed ones alone worked out whole on each close.
+    #[test]
+    fn bars_closed_on_top_splice_the_studies_to_what_the_whole_makes() {
+        const STUDIES: &str = "ema:20,rsi:14,stochrsi:14:14:3:3,macd,bb,keltner,ichimoku,vwap:0:0:0:0,volumedelta,cvd,sessions,swings";
+        let all: Vec<Candle> = candles(3_000).into_iter().enumerate().map(|(i, c)| Candle { taker_buy: Some(c.volume * (0.3 + 0.4 * ((i as f64) / 11.0).sin().abs())), ..c }).collect();
+        let mut c = Chart::new(ChartTimeframe::H1);
+        c.resize(1000.0, 600.0, 1.0);
+        c.set_studies(STUDIES);
+        c.set_candles(all[..2_000].to_vec());
+        c.render(1_800_000_000_000);
+        for n in [2_001, 2_002, 2_005, 2_006, 2_400, 2_401] {
+            // The bar about to close, forming first and ticked.
+            let b = all[n - 1];
+            for close in [b.open, b.low, b.high, b.close] {
+                c.set_live(Some(LiveBar { open_time: b.open_time, open: b.open, high: b.high, low: b.low, close, volume: b.volume, closed: false }));
+                c.render(1_800_000_000_000 + n as i64 * 1_000);
+            }
+            c.set_candles(all[..n].to_vec());
+            let next = all[n];
+            c.set_live(Some(LiveBar { open_time: next.open_time, open: next.open, high: next.open, low: next.open, close: next.open, volume: 1.0, closed: false }));
+            c.render(1_800_000_000_000 + n as i64 * 1_000 + 500);
+            let mut whole = Chart::new(ChartTimeframe::H1);
+            whole.resize(1000.0, 600.0, 1.0);
+            whole.set_studies(STUDIES);
+            whole.set_live(Some(LiveBar { open_time: next.open_time, open: next.open, high: next.open, low: next.open, close: next.open, volume: 1.0, closed: false }));
+            whole.set_candles(all[..n].to_vec());
+            whole.render(1_800_000_000_000 + n as i64 * 1_000 + 500);
+            let engine = engine_series_with(&c.bars, c.styles.lengths());
+            assert_eq!((&c.engine.ema12, &c.engine.ema25, &c.engine.ema200), (&engine.ema12, &engine.ema25, &engine.ema200), "the averages to the bit at {n}");
+            assert_eq!(c.engine.crosses.iter().map(|x| (x.index, x.bull)).collect::<Vec<_>>(), engine.crosses.iter().map(|x| (x.index, x.bull)).collect::<Vec<_>>());
+            assert_eq!(c.ribbon.runs, Ribbon::of(&engine.ema12, &engine.ema25).runs, "the ribbon at {n}");
+            assert_eq!(c.studies.len(), whole.studies.len());
+            for (a, w) in c.studies.iter().zip(&whole.studies) {
+                assert_eq!((a.lines.len(), a.boxes.len(), a.segments.len(), a.markers.len(), &a.stats), (w.lines.len(), w.boxes.len(), w.segments.len(), w.markers.len(), &w.stats), "{} at {n}", a.id);
+                for (la, lw) in a.lines.iter().zip(&w.lines) {
+                    assert_eq!(la.values.len(), lw.values.len(), "{} {} at {n}", a.id, la.key);
+                    for (i, (x, y)) in la.values.iter().zip(&lw.values).enumerate() {
+                        let near = match (x, y) {
+                            (Some(x), Some(y)) => (x - y).abs() <= 1e-9 * x.abs().max(y.abs()).max(1.0),
+                            (x, y) => x == y,
+                        };
+                        assert!(near, "{} {} bar {i} of {n}: {x:?} spliced, {y:?} whole", a.id, la.key);
+                    }
+                }
+                assert_eq!(a.candles, w.candles, "{} at {n}", a.id);
+            }
+        }
+    }
+
+    #[test]
+    fn a_window_slid_on_as_bars_close_shows_what_its_own_bars_make() {
+        // The worker's window: its last bars, as many taken off the front as close. Studies that count from the
+        // first bar held are worked out whole over the same bars; the rest, and the averages, as the whole has
+        // them once past the warm-up the front moved.
+        const STUDIES: &str = "ema:20,rsi:14,stochrsi:14:14:3:3,macd,bb,ichimoku,supertrend,vwap:0:0:0:0,cvd,cvd:1:0:20,avwap,keylevels";
+        const WINDOW: usize = 2_500;
+        const NEWEST: usize = 300;
+        let all: Vec<Candle> = candles(3_000).into_iter().enumerate().map(|(i, c)| Candle { taker_buy: Some(c.volume * (0.3 + 0.4 * ((i as f64) / 11.0).sin().abs())), ..c }).collect();
+        let opened = |b: &Candle| LiveBar { open_time: b.open_time, open: b.open, high: b.open, low: b.open, close: b.open, volume: 1.0, closed: false };
+        let chart = |n: usize| {
+            let mut c = Chart::new(ChartTimeframe::H1);
+            c.resize(1000.0, 600.0, 1.0);
+            c.set_studies(STUDIES);
+            c.set_live(Some(opened(&all[n])));
+            c.set_candles(all[n.saturating_sub(WINDOW)..n].to_vec());
+            c.render(1_800_000_000_000);
+            c
+        };
+        // A millionth: the splice joins where its last bars agree to a billionth, and a stochastic of a
+        // near-flat RSI stretches what is left (on real bars all agree to 1e-10).
+        let near = |x: &Option<f64>, y: &Option<f64>| match (x, y) {
+            (Some(x), Some(y)) => (x - y).abs() <= 1e-6 * x.abs().max(y.abs()).max(1.0),
+            (x, y) => x == y,
+        };
+        let mut c = chart(WINDOW);
+        for n in [WINDOW + 1, WINDOW + 2, WINDOW + 5, WINDOW + 6, WINDOW + 7, WINDOW + 60, WINDOW + 61] {
+            let b = all[n - 1];
+            for close in [b.open, b.low, b.high, b.close] {
+                c.set_live(Some(LiveBar { open_time: b.open_time, open: b.open, high: b.high, low: b.low, close, volume: b.volume, closed: false }));
+                c.render(1_800_000_000_000 + n as i64 * 1_000);
+            }
+            c.set_candles(all[n - WINDOW..n].to_vec());
+            c.set_live(Some(opened(&all[n])));
+            c.render(1_800_000_000_000 + n as i64 * 1_000 + 500);
+            let mut whole = chart(n);
+            whole.render(1_800_000_000_000 + n as i64 * 1_000 + 500);
+            assert_eq!(c.bars, whole.bars, "the bars at {n}");
+            let newest = c.bars.len() - NEWEST;
+            for (a, w) in [(&c.engine.ema12, &whole.engine.ema12), (&c.engine.ema25, &whole.engine.ema25), (&c.engine.ema200, &whole.engine.ema200)] {
+                assert_eq!(a.len(), w.len());
+                assert!(a[newest..].iter().zip(&w[newest..]).all(|(x, y)| near(x, y)), "the averages at {n}");
+            }
+            let crosses = |e: &EngineSeries| e.crosses.iter().filter(|x| x.index >= newest).map(|x| (x.index, x.bull)).collect::<Vec<_>>();
+            assert_eq!(crosses(&c.engine), crosses(&whole.engine), "the crosses at {n}");
+            assert_eq!(c.studies.len(), whole.studies.len());
+            for ((spec, a), w) in c.study_specs.iter().zip(&c.studies).zip(&whole.studies) {
+                assert_eq!((a.lines.len(), a.boxes.len(), a.segments.len(), a.markers.len(), &a.stats, &a.candles), (w.lines.len(), w.boxes.len(), w.segments.len(), w.markers.len(), &w.stats, &w.candles), "{} at {n}", a.id);
+                for (la, lw) in a.lines.iter().zip(&w.lines) {
+                    assert_eq!(la.values.len(), lw.values.len(), "{} {} at {n}", a.id, la.key);
+                    if anchorless(spec.kind) {
+                        assert!(la.values[newest..].iter().zip(&lw.values[newest..]).all(|(x, y)| near(x, y)), "{} {} at {n}", a.id, la.key);
+                    } else {
+                        assert_eq!(la.values, lw.values, "{} {} counts from the first bar held, at {n}", a.id, la.key);
+                    }
+                }
+            }
+        }
     }
 }

@@ -127,8 +127,6 @@ pub struct RibbonRun {
 #[derive(Default)]
 pub struct Ribbon {
     pub runs: Vec<RibbonRun>,
-    /// How the runs stood before the last bar: how many, and the last one's points.
-    before_last: (usize, usize),
 }
 
 impl Ribbon {
@@ -140,15 +138,20 @@ impl Ribbon {
         ribbon
     }
 
-    /// The last bar's averages moved, every bar before it standing: its own end of
-    /// the ribbon taken off and put on again.
-    pub fn move_last(&mut self, fast: &[Option<f64>], slow: &[Option<f64>]) {
-        let (runs, points) = self.before_last;
-        self.runs.truncate(runs);
-        if let Some(run) = self.runs.last_mut() {
-            run.points.truncate(points);
+    /// The bars from `from` on put on again, every bar before it standing: what came of
+    /// them taken off (a bar's point, and the crossing before it), as the whole would
+    /// have stood one bar before, then theirs added.
+    pub fn extend_from(&mut self, fast: &[Option<f64>], slow: &[Option<f64>], from: usize) {
+        let standing = from as f64 - 1.0;
+        while let Some(run) = self.runs.last_mut() {
+            let keep = run.points.partition_point(|p| p.logical <= standing);
+            if keep > 0 {
+                run.points.truncate(keep);
+                break;
+            }
+            self.runs.pop();
         }
-        if let Some(i) = fast.len().min(slow.len()).checked_sub(1) {
+        for i in from..fast.len().min(slow.len()) {
             self.add(fast, slow, i);
         }
     }
@@ -156,7 +159,6 @@ impl Ribbon {
     /// Bar `i`, the one after the last added.
     #[inline(never)]
     fn add(&mut self, fast: &[Option<f64>], slow: &[Option<f64>], i: usize) {
-        self.before_last = (self.runs.len(), self.runs.last().map_or(0, |r| r.points.len()));
         let at = |i: usize| Some(RibbonPoint { logical: i as f64, fast: fast[i]?, slow: slow[i]? });
         let Some(point) = at(i) else { return };
         // Ties are bearish, as in the Pine original: `buy = fast > slow`.
@@ -263,13 +265,17 @@ mod tests {
         // Across and back, onto the line itself, and from one that all but touches it.
         for close in [0.5, 1.4, 1.0, 0.2, 3.0, 1.0, 1.1] {
             fast[5] = Some(close);
-            ribbon.move_last(&fast, &slow);
+            ribbon.extend_from(&fast, &slow, 5);
             assert_eq!(ribbon.runs, Ribbon::of(&fast, &slow).runs, "at {close}");
         }
         let (mut first, one) = (Ribbon::of(&[Some(2.0)], &slow[..1]), [Some(0.5)]);
-        first.move_last(&one, &slow[..1]);
+        first.extend_from(&one, &slow[..1], 0);
         assert_eq!(first.runs, Ribbon::of(&one, &slow[..1]).runs);
-        Ribbon::default().move_last(&[], &[]);
+        Ribbon::default().extend_from(&[], &[], 0);
+        // Bars from the third on put on again, as the whole has them.
+        let mut grown = Ribbon::of(&fast[..2], &slow[..2]);
+        grown.extend_from(&fast, &slow, 2);
+        assert_eq!(grown.runs, Ribbon::of(&fast, &slow).runs);
     }
 
     #[test]

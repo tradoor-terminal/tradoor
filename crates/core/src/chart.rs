@@ -34,6 +34,13 @@ pub fn engine_series_with(candles: &[Candle], (fast, slow, long): (usize, usize,
     out
 }
 
+/// `v` less its first `cut`, those after moved to the front.
+pub fn cut_front<T: Copy>(v: &mut Vec<T>, cut: usize) {
+    let cut = cut.min(v.len());
+    v.copy_within(cut.., 0);
+    v.truncate(v.len() - cut);
+}
+
 impl EngineSeries {
     /// The last bar's figures worked out again, its close having moved and every
     /// bar before it standing: the same as the whole gives, for three sums. False
@@ -51,6 +58,34 @@ impl EngineSeries {
         }
         self.cross_from(n - 1);
         true
+    }
+
+    /// The bars from `from` on worked out again, every bar before it standing, each as a tick
+    /// moves the last (`move_last`): the same figures as the whole gives. `cut` bars are taken off
+    /// the front first, a window slid on, those after them standing as they were worked out. False
+    /// where a bar before has an average to come yet: work out the whole.
+    pub fn extend_from(&mut self, candles: &[Candle], lengths: (usize, usize, usize), cut: usize, from: usize) -> bool {
+        for line in [&mut self.ema12, &mut self.ema25, &mut self.ema200] {
+            cut_front(line, cut);
+            line.truncate(from);
+        }
+        if cut > 0 {
+            // Every cross moved: those of the bars standing found again, a few thousand comparisons.
+            self.crosses.clear();
+            self.cross_from(0);
+        }
+        while self.crosses.last().is_some_and(|c| c.index >= from) {
+            self.crosses.pop();
+        }
+        for n in from + 1..=candles.len() {
+            self.ema12.push(None);
+            self.ema25.push(None);
+            self.ema200.push(None);
+            if !self.move_last(&candles[..n], lengths) {
+                return false;
+            }
+        }
+        from > 0 && self.ema12.len() == candles.len()
     }
 
     /// The crosses at `from` and after it, put at the end of those held.

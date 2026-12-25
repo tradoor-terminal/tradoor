@@ -41,7 +41,7 @@
     {
       "name": "engine wasm",
       "path": "dist/assets/tradoor_wasm_bg-*.wasm",
-      "limit": "187 kB",
+      "limit": "187.5 kB",
       "gzip": true
     },
     {
