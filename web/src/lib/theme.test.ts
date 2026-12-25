@@ -40,6 +40,7 @@ Deno.test('a colour reads on a background when their brightness is apart', () =>
 Deno.test('the least bar spacing goes to the engine as typed, and what is no such number leaves it to the engine', () => {
   const typed = (v: string) => numberIn(v, SPACING.least, SPACING.most);
   assertEquals(['0.05', ' .1 ', '0.02', '', 'x'].map(typed), ['0.05', '0.1', '0.02', null, null]);
-  assertEquals(['0.01', '0', '-1', '80'].map(typed), ['0.02', '0.02', '0.02', '50'], 'past either end, the nearest there is: never gone from its field');
+  assertEquals(['0.01', '0.001', '0.0001'].map(typed), ['0.01', '0.001', '0.0001'], 'any number the reader wants');
+  assertEquals(['0', '-1', '80'].map(typed), ['0.0001', '0.0001', '50'], 'past either end, the nearest there is: never gone from its field');
   assertEquals(candleStyles({ minSpacing: '0.05' }), 'chart/minSpacing=0.05');
 });

@@ -79,7 +79,8 @@ export function candleStyles(theme: Record<string, string | undefined>): string 
 /** The least room a bar takes as a chart is zoomed out: set beside the margins in Settings and in the minimap's menu. The engine has its own while there is none (`LEAST_BAR_SPACING`). */
 export const SPACING = {
   name: 'minSpacing',
-  least: 0.02,
+  /** Any number above zero, as the engine's `LEAST_BAR_SPACING`. */
+  least: 0.0001,
   most: 50,
   /** What an arrow of its field adds: a whole pixel would pass both ends. */
   step: 0.01,

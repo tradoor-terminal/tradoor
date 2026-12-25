@@ -41,8 +41,8 @@ const FEW_BARS: f64 = 30.0;
 const MAX_SHOWN_SHORT_BARS: f64 = 1_500.0;
 const SHORT_BAR_MS: i64 = 15 * 60_000;
 /// The least of the least spacing a reader may set (Settings and the minimap's menu, "Minimum bar
-/// spacing"), in place of both of those: fifty bars a pixel, seven years of hours on a screen.
-const LEAST_BAR_SPACING: f64 = 0.02;
+/// spacing"), in place of both of those: any number the reader wants, held only off zero.
+const LEAST_BAR_SPACING: f64 = 0.0001;
 const RIGHT_MARGIN_BARS: f64 = 2.0;
 /// The tradoor mark's size, in CSS pixels.
 const MARK: f32 = 34.0;
@@ -532,6 +532,51 @@ const TPO_RIGHT_COLUMNS: f64 = 6.0;
 /// brackets is 672 bars, and a profile is read by its shape, not its bars.
 const TPO_MIN_SPACING: f64 = 0.05;
 
+/// The closed bars' highs, lows and volumes joined in blocks of 8, 16, 32 and on: built as a chart is
+/// first zoomed out so far that bars share a pixel, so that a column reads a few blocks, not every bar
+/// under it. A million bars read each frame were most of its time.
+struct Blocks(Vec<Vec<[f64; 3]>>);
+
+const BLOCK: usize = 8;
+
+fn join3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0].max(b[0]), a[1].min(b[1]), a[2].max(b[2])]
+}
+
+/// The highest high, lowest low and largest volume of closed bars `a..=b`: the widest block that
+/// starts at each step and ends by `b`, single bars where none does (all of them without blocks).
+fn span(blocks: Option<&Blocks>, candles: &[Candle], a: usize, b: usize) -> [f64; 3] {
+    let levels = blocks.map_or(&[][..], |b| &b.0);
+    let (mut out, mut i) = ([f64::NEG_INFINITY, f64::INFINITY, 0.0], a);
+    while i <= b {
+        let (mut size, mut level) = (BLOCK, 0);
+        while level + 1 < levels.len() && i % (size * 2) == 0 && i + size * 2 - 1 <= b {
+            (size, level) = (size * 2, level + 1);
+        }
+        match levels.get(level).and_then(|l| l.get(i / size)).filter(|_| i % size == 0 && i + size - 1 <= b) {
+            Some(block) => (out, i) = (join3(out, *block), i + size),
+            None => {
+                let c = &candles[i];
+                (out, i) = (join3(out, [c.high, c.low, c.volume]), i + 1);
+            }
+        }
+    }
+    out
+}
+
+impl Blocks {
+    fn build(candles: &[Candle]) -> Self {
+        let mut level: Vec<[f64; 3]> = candles.chunks_exact(BLOCK).map(|c| c.iter().fold([f64::NEG_INFINITY, f64::INFINITY, 0.0], |m, c| join3(m, [c.high, c.low, c.volume]))).collect();
+        let mut levels = Vec::new();
+        while level.len() >= 2 {
+            let next = level.chunks_exact(2).map(|p| join3(p[0], p[1])).collect();
+            levels.push(std::mem::replace(&mut level, next));
+        }
+        levels.push(level);
+        Self(levels)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Bar {
     time: i64,
@@ -605,6 +650,8 @@ pub struct Chart {
     footprint_table_row: f32,
     /// The highest and lowest price of every bar held, worked out once the bars change.
     extent: Option<(f64, f64)>,
+    /// The bars joined in blocks, for a chart zoomed out past a bar a pixel (`Blocks`).
+    blocks: Option<Blocks>,
     precision: usize,
     precision_override: Option<usize>,
     /// Prices counted in billions, written `1.75T` and `761.80B`: the market-cap indices.
@@ -726,6 +773,7 @@ impl Chart {
             footprint_options: footprint::Options::default(),
             footprint_table_row: footprint::TABLE_ROW,
             extent: None,
+            blocks: None,
             precision: 2,
             precision_override: None,
             billions: false,
@@ -870,6 +918,7 @@ impl Chart {
         let old_first = self.candles.first().map(|c| c.open_time);
         self.candles = candles;
         self.extent = None;
+        self.blocks = None;
         self.times = self.candles.iter().map(|c| c.open_time as f64).collect();
         if let (Some(live), Some(last)) = (self.live, self.candles.last()) {
             if live.open_time <= last.open_time {
@@ -2112,6 +2161,9 @@ impl Chart {
             self.pane_state.entry(*g);
         }
 
+        if self.blocks.is_none() && self.per_column(self.dpr) > 1 {
+            self.blocks = Some(Blocks::build(&self.candles));
+        }
         // The highest and lowest of every bar held, for the axis's width: found when the bars change, not each frame.
         let (hi, lo) = *self.extent.get_or_insert_with(|| self.candles.iter().fold((f64::NEG_INFINITY, f64::INFINITY), |(h, l), c| (h.max(c.high), l.min(c.low))));
         let widest = [self.price_text(hi, 0.0), self.price_text(lo, 0.0), "100.00".to_string()].iter().map(String::len).max().unwrap_or(6);
@@ -2314,6 +2366,34 @@ impl Chart {
         Marks::new(self.crowded(dpr))
     }
 
+    /// Bars a pixel column holds where several share one (`crowded`), else 1. Drawn bar by bar, a frame
+    /// costs the bars on the plot, millions zoomed far out; drawn a column at a time, it costs the screen.
+    fn per_column(&self, dpr: f32) -> usize {
+        if self.tpo().is_some() || !self.crowded(dpr) { 1 } else { (1.0 / (self.time.bar_spacing * f64::from(dpr))).floor().max(1.0) as usize }
+    }
+
+    /// `i0..=i1` in runs of `k` bars, as first and last index: runs counted from the first bar, so that
+    /// a scroll moves them along whole and nothing shimmers.
+    fn runs(i0: usize, i1: usize, k: usize) -> impl Iterator<Item = (usize, usize)> {
+        (i0 - i0 % k..=i1).step_by(k).map(move |a| (a.max(i0), (a + k - 1).min(i1)))
+    }
+
+    /// Bars `a..=b` as one: the first's time and open, the last's close, the highest high, the lowest low
+    /// and the largest volume, as tall as the tallest of the volume bars it stands for.
+    fn joined_bar(&self, a: usize, b: usize) -> Option<Bar> {
+        let mut out = self.bar(a)?;
+        let n = self.candles.len();
+        if a < n {
+            let end = b.min(n - 1);
+            [out.high, out.low, out.volume] = span(self.blocks.as_ref(), &self.candles, a, end);
+            out.close = self.candles[end].close;
+            if let Some(l) = self.bar(n).filter(|_| b >= n) {
+                (out.high, out.low, out.volume, out.close, out.live) = (out.high.max(l.high), out.low.min(l.low), out.volume.max(l.volume), l.close, true);
+            }
+        }
+        Some(out)
+    }
+
     fn visible_indices(&self, extra: f64) -> (usize, usize) {
         let n = self.total_bars();
         if n == 0 {
@@ -2337,18 +2417,19 @@ impl Chart {
             }
         };
         // Indicators stop at the last closed bar; a series that runs into the forming one reaches it.
+        // Bars sharing a pixel: eight values a column are weighed, not each of the many under it.
+        let every = (self.per_column(self.dpr) / 8).max(1);
         let series = |values: &[Option<f64>], take: &mut dyn FnMut(f64)| {
             let end = i1.min(values.len().saturating_sub(1));
-            for v in values.get(i0..=end).into_iter().flatten().flatten() {
+            for v in values.get(i0..=end).into_iter().flatten().step_by(every).flatten() {
                 take(*v);
             }
+            values.get(end).copied().flatten().into_iter().for_each(&mut *take);
         };
         if group == Group::Price {
-            for i in i0..=i1 {
-                if let Some(b) = self.bar(i) {
-                    take(b.high);
-                    take(b.low);
-                }
+            if let Some(b) = self.joined_bar(i0, i1) {
+                take(b.high);
+                take(b.low);
             }
             // As TPO profiles and footprint columns do not draw the averages, the range
             // does not hold them either: an EMA 200 far off squeezed every row there was.
@@ -2784,7 +2865,8 @@ impl Chart {
     fn paint_coloured(&self, f: &mut Frame, scale: &PriceScale, values: &[Option<f64>], colours: &[u32], i0: usize, i1: usize, width: f32, pattern: Pattern) {
         let end = i1.min(values.len().saturating_sub(1));
         let mut prev: Option<(f32, f32)> = None;
-        for i in i0..=end {
+        // Bars sharing a pixel: a point a column.
+        for (i, _) in Self::runs(i0, end, self.per_column(f.dpr)) {
             let Some(v) = values[i] else {
                 prev = None;
                 continue;
@@ -2825,11 +2907,13 @@ impl Chart {
         let gap = self.char_width * 6.0 + 22.0;
         let room = (f64::from(gap) / self.time.bar_spacing) as i64 * bar_span(self.timeframe);
         let least = if room > 2 * DAY { DAY } else if room > 2 * HOUR { HOUR } else { 1_000 };
-        for i in (i0..=i1).filter(|_| !tpo) {
+        // Bars sharing a pixel are weighed a column at a time, each against the column before.
+        let k = self.per_column(f.dpr);
+        for (i, _) in Self::runs(i0, i1, k).filter(|_| !tpo) {
             let Some(b) = self.bar(i) else { continue };
             let x = self.time.x(i as f64) as f32;
             if (0.0..plot_w).contains(&x) {
-                let prev = i.checked_sub(1).and_then(|j| self.bar(j)).map(|pb| self.shown_time(pb.time));
+                let prev = i.checked_sub(k).and_then(|j| self.bar(j)).map(|pb| self.shown_time(pb.time));
                 let shown = self.shown_time(b.time);
                 // Ticks and ranges: a bar opening in the same second as the one before has no time of its own to show.
                 if prev.is_none_or(|p| p.div_euclid(least) != shown.div_euclid(least)) {
@@ -2900,22 +2984,35 @@ impl Chart {
         let ribbon_style = |bullish: bool| self.styles.of("ribbon", if bullish { "bull" } else { "bear" });
         self.paint_backgrounds(f, i0, i1);
         if !tpo && !foot && !self.hidden.contains("ribbon") {
+            let mut ribbon_marks = self.marks(f.dpr);
             for run in self.ribbon.runs.iter().filter(|run| !ribbon_style(run.bullish).off) {
                 let pts = visible_slice(&run.points, from - 1.0, to + 1.0);
+                let color = if run.bullish { t.ribbon_fast } else { t.ribbon_slow };
+                let color = ribbon_style(run.bullish).color.unwrap_or(color.with_alpha(t.ribbon_fill_alpha));
+                // Bars sharing a pixel: the band a column at a time, as the candles are; drawn run by run,
+                // a crossing every few bars made tens of thousands of bands.
+                let k = self.per_column(f.dpr);
+                if k > 1 {
+                    for p in pts.iter().step_by(k) {
+                        ribbon_marks.add(f, f.snap(self.time.x(p.logical) as f32), price.scale.y(p.fast) as f32, price.scale.y(p.slow) as f32, 1.0 / f.dpr, color);
+                    }
+                    continue;
+                }
                 if pts.len() < 2 {
                     continue;
                 }
                 let upper: Vec<(f32, f32)> = pts.iter().map(|p| (self.time.x(p.logical) as f32, price.scale.y(p.fast) as f32)).collect();
                 let lower: Vec<(f32, f32)> = pts.iter().map(|p| (self.time.x(p.logical) as f32, price.scale.y(p.slow) as f32)).collect();
-                let color = if run.bullish { t.ribbon_fast } else { t.ribbon_slow };
-                f.band(&upper, &lower, ribbon_style(run.bullish).color.unwrap_or(color.with_alpha(t.ribbon_fill_alpha)));
+                f.band(&upper, &lower, color);
             }
+            ribbon_marks.done(f);
         }
         let dpr = f.dpr;
         let (body_dev, wick) = candle_widths(self.time.bar_spacing, dpr);
         let body = body_dev / dpr;
         if !tpo && !foot && !self.hidden.contains("volume") {
-            let max_vol = (i0..=i1).filter_map(|i| self.bar(i)).map(|b| b.volume).fold(0.0, f64::max);
+            let k = self.per_column(dpr);
+            let max_vol = self.joined_bar(i0, i1).map_or(0.0, |b| b.volume);
             if max_vol > 0.0 {
                 let share = self.styles.number("volume", "height", 18.0).within(5.0, 60.0) as f32 / 100.0;
                 // Standing on the overlays, where a script lies along the foot.
@@ -2923,8 +3020,8 @@ impl Chart {
                 let (top, h) = (floor - price.plot.h * share, price.plot.h * share);
                 let (up, down) = (self.styles.color("volume", "up", t.study_up.with_alpha(t.volume_alpha)), self.styles.color("volume", "down", t.study_down.with_alpha(t.volume_alpha)));
                 let mut marks = self.marks(dpr);
-                for i in i0..=i1 {
-                    let Some(b) = self.bar(i) else { continue };
+                for (i, last) in Self::runs(i0, i1, k) {
+                    let Some(b) = self.joined_bar(i, last) else { continue };
                     let y = top + h * (1.0 - (b.volume / max_vol) as f32);
                     let base = if b.close >= b.open { up } else { down };
                     let x = f.snap(self.time.x(i as f64) as f32);
@@ -2944,9 +3041,11 @@ impl Chart {
         let by_previous = self.styles.number("price", "prev", 0.0) == 1.0;
         let bordered = border_up.width.is_some() && !border_up.off;
         let mut marks = self.marks(dpr);
+        // Bars sharing a pixel stand as one candle a column.
+        let k = self.per_column(dpr);
         // A bar past each edge too, so the line runs off the plot rather than stopping short of it.
-        for i in (i0.saturating_sub(usize::from(as_line))..=i1 + usize::from(as_line)).filter(|_| !tpo && !foot) {
-            let Some(b) = self.bar(i) else { continue };
+        for (i, last) in Self::runs(i0.saturating_sub(usize::from(as_line)), i1 + usize::from(as_line), k).filter(|_| !tpo && !foot) {
+            let Some(b) = self.joined_bar(i, last) else { continue };
             let s = &price.scale;
             let x = f.snap(self.time.x(i as f64) as f32);
             if as_line {
@@ -2956,7 +3055,7 @@ impl Chart {
             // The bar before a forming one is the newest closed: either way, a candle held.
             let before = if by_previous { i.checked_sub(1).and_then(|j| self.candles.get(j)) } else { None };
             let up = b.close >= before.map_or(b.open, |p| p.close);
-            let base = self.bar_rgba(i).unwrap_or(if up { t.bull } else { t.bear });
+            let base = self.bar_rgba(last).unwrap_or(if up { t.bull } else { t.bear });
             let alpha = if b.live { 0x80 } else { t.candle_alpha };
             let fill = base.with_alpha(alpha);
             let tone = |up_style: PlotStyle, down_style: PlotStyle| if up { up_style } else { down_style }.color.map_or(fill, |c| c.with_alpha(alpha));
@@ -3565,6 +3664,30 @@ impl Chart {
         }
         let end = i1.min(values.len() - 1);
         let mut pts: Vec<(f32, f32)> = Vec::new();
+        // Bars sharing a pixel: each column's lowest and highest, in the order they come, draw the same line.
+        let k = if matches!(style, LineStyle::Solid) { self.per_column(f.dpr) } else { 1 };
+        if k > 1 {
+            for (a, b) in Self::runs(i0, end, k) {
+                let x = self.time.x(a as f64) as f32;
+                // The lowest and highest, the one that came first first; a column with no value breaks the line.
+                let (mut lo, mut hi) = ((f64::INFINITY, 0), (f64::NEG_INFINITY, 0));
+                for (i, v) in values[a..=b].iter().enumerate() {
+                    if let Some(v) = *v {
+                        (lo, hi) = (if v < lo.0 { (v, i) } else { lo }, if v > hi.0 { (v, i) } else { hi });
+                    }
+                }
+                if lo.0 > hi.0 {
+                    stroke(f, &pts, width, color, pattern);
+                    pts.clear();
+                    continue;
+                }
+                let (first, second) = if lo.1 <= hi.1 { (lo, hi) } else { (hi, lo) };
+                pts.push((x, scale.y(first.0) as f32));
+                pts.push((x, scale.y(second.0) as f32));
+            }
+            stroke(f, &pts, width, color, pattern);
+            return;
+        }
         for i in i0..=end {
             match values[i] {
                 Some(v) => {
@@ -3655,7 +3778,8 @@ impl Chart {
             top.clear();
             bottom.clear();
         };
-        for i in i0..=far.min(a.len().min(b.len()) - 1) {
+        let k = if matches!(anchored, LineStyle::Anchored(..)) { 1 } else { self.per_column(f.dpr) };
+        for (i, _) in Self::runs(i0, far.min(a.len().min(b.len()) - 1), k) {
             let (Some(x), Some(y)) = (a[i], b[i]) else {
                 flush(f, &mut top, &mut bottom, above);
                 continue;
@@ -6833,7 +6957,8 @@ mod tests {
         assert_eq!(spacing, 0.05);
         assert!(!signs, "no wall of signals over bars that share a pixel");
         assert!(all < near * 3, "ten times the bars, {all} vertices to {near}");
-        assert_eq!(far("0.0001").2, LEAST_BAR_SPACING);
+        assert_eq!(far("0.005").2, 0.005);
+        assert_eq!(far("0.00001").2, LEAST_BAR_SPACING);
 
         // Zoomed out before the floor came up, it is brought in to it.
         let mut c = Chart::new(ChartTimeframe::M1);
@@ -6843,6 +6968,46 @@ mod tests {
         c.time.bar_spacing = MIN_BAR_SPACING;
         c.render(1_800_000_000_000);
         assert!((c.time.width / c.time.bar_spacing - MAX_SHOWN_SHORT_BARS).abs() < 1.0);
+    }
+
+    #[test]
+    fn bars_sharing_a_pixel_are_drawn_a_column_at_a_time() {
+        // Blocks read any span as the bars themselves do: highs, lows and volumes up and down at random.
+        let mut seed = 7_u64;
+        let mut next = || {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) as f64 / f64::from(u32::MAX)
+        };
+        let bars: Vec<Candle> = candles(5_000).into_iter().map(|c| Candle { high: c.high + next() * 50.0, low: c.low - next() * 50.0, volume: next() * 1_000.0, ..c }).collect();
+        let blocks = Blocks::build(&bars);
+        for (a, b) in [(0, 0), (0, 7), (8, 15), (3, 4_999), (17, 1_234), (4_096, 4_999), (1, 4_998), (4_992, 4_999)] {
+            let each = bars[a..=b].iter().fold([f64::NEG_INFINITY, f64::INFINITY, 0.0], |m, c| join3(m, [c.high, c.low, c.volume]));
+            assert_eq!(span(Some(&blocks), &bars, a, b), each, "bars {a}..={b}");
+        }
+
+        // A screen of 200,000 bars draws about what a screen of 3,200 does, and its range holds every bar.
+        let drawn = |spacing: &str| {
+            let mut c = Chart::new(ChartTimeframe::M1);
+            c.resize(1_600.0, 600.0, 1.0);
+            c.set_styles(&format!("chart/minSpacing={spacing}"));
+            c.set_studies("rsi:14");
+            c.set_candles(bars.iter().cycle().take(200_000).enumerate().map(|(i, b)| Candle { open_time: 1_700_000_000_000 + i as i64 * 60_000, ..*b }).collect());
+            c.render(1_800_000_000_000);
+            for _ in 0..200 {
+                c.wheel(300.0, 200.0, 0.0, 400.0, false);
+            }
+            let vertices = c.render(1_800_000_000_000).vertex_count();
+            let (i0, i1) = c.visible_indices(0.0);
+            let (lo, hi) = c.pane_extent(Group::Price, i0, i1);
+            let low = c.candles[i0..=i1].iter().map(|b| b.low).fold(f64::INFINITY, f64::min);
+            assert_eq!(lo, low, "the lowest bar under the view at {spacing}");
+            assert!(hi >= c.candles[i0..=i1].iter().map(|b| b.high).fold(0.0, f64::max));
+            (vertices, i1 - i0)
+        };
+        let (near, few) = drawn("0.5");
+        let (far, many) = drawn("0.005");
+        assert!(many > 150_000 && few < 4_000, "{many} bars on screen, then {few}");
+        assert!(far < near, "{far} vertices for {many} bars, {near} for {few}");
     }
 
     #[test]
