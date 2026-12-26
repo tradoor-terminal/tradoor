@@ -1,0 +1,2 @@
+# Tests are left out of GitHub's language bar; they show and highlight as before.
+*.test.ts linguist-detectable=false
