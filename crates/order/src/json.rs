@@ -3,6 +3,8 @@
 //! A number stays the text it came as until it is asked for: an order's id has
 //! more digits than a number holds, and read as one it is another order's.
 
+use std::borrow::Cow;
+
 use crate::figures::print;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -11,9 +13,10 @@ pub enum Json<'a> {
     Bool(bool),
     /// As it was written.
     Num(&'a str),
-    Str(String),
+    /// Lent from the text it came in, but for one with an escape in it.
+    Str(Cow<'a, str>),
     List(Vec<Json<'a>>),
-    Map(Vec<(String, Json<'a>)>),
+    Map(Vec<(Cow<'a, str>, Json<'a>)>),
 }
 
 /// Lists and maps inside one another, at most: deeper than any exchange goes, and nothing sent can run the stack out.
@@ -211,7 +214,7 @@ impl<'a> Reader<'a> {
         u32::from_str_radix(hex, 16).ok()
     }
 
-    fn string(&mut self) -> Option<String> {
+    fn string(&mut self) -> Option<Cow<'a, str>> {
         self.eat("\"")?;
         let mut out = String::new();
         loop {
@@ -219,11 +222,15 @@ impl<'a> Reader<'a> {
             while !matches!(self.peek()?, b'"' | b'\\' | 0..=0x1f) {
                 self.at += 1;
             }
-            out.push_str(self.text.get(from..self.at)?);
+            let plain = self.text.get(from..self.at)?;
             let c = self.peek()?;
             self.at += 1;
+            if c == b'"' && out.is_empty() {
+                return Some(Cow::Borrowed(plain));
+            }
+            out.push_str(plain);
             if c == b'"' {
-                return Some(out);
+                return Some(Cow::Owned(out));
             }
             if c != b'\\' {
                 return None;
@@ -286,6 +293,120 @@ pub fn number(out: &mut String, v: f64) {
     }
 }
 
+/// The fields of an object being written, in the order they are given.
+#[derive(Clone, Default)]
+pub struct Row(String);
+
+impl Row {
+    fn key(mut self, key: &str) -> Row {
+        if !self.0.is_empty() {
+            self.0.push(',');
+        }
+        quote(&mut self.0, key);
+        self.0.push(':');
+        self
+    }
+
+    pub fn text(self, key: &str, v: &str) -> Row {
+        let mut row = self.key(key);
+        quote(&mut row.0, v);
+        row
+    }
+
+    /// Its text, or null.
+    pub fn maybe(self, key: &str, v: Option<&str>) -> Row {
+        match v {
+            Some(v) => self.text(key, v),
+            None => self.raw(key, "null"),
+        }
+    }
+
+    /// What is no number goes as null, as JavaScript writes it.
+    pub fn num(self, key: &str, v: f64) -> Row {
+        let text = if v.is_finite() { print(v) } else { "null".into() };
+        self.raw(key, &text)
+    }
+
+    pub fn yes(self, key: &str, v: bool) -> Row {
+        self.raw(key, if v { "true" } else { "false" })
+    }
+
+    /// JSON already.
+    pub fn raw(self, key: &str, v: &str) -> Row {
+        let mut row = self.key(key);
+        row.0.push_str(v);
+        row
+    }
+
+    /// Another's fields after its own.
+    pub fn with(mut self, more: Row) -> Row {
+        if !self.0.is_empty() && !more.0.is_empty() {
+            self.0.push(',');
+        }
+        self.0.push_str(&more.0);
+        self
+    }
+
+    pub fn end(self) -> String {
+        format!("{{{}}}", self.0)
+    }
+}
+
+/// A request's query, in the order it is given; nothing is said of what is empty.
+#[derive(Clone, Default)]
+pub struct Query(String);
+
+impl Query {
+    pub fn with(mut self, key: &str, v: &str) -> Query {
+        if v.is_empty() {
+            return self;
+        }
+        if !self.0.is_empty() {
+            self.0.push('&');
+        }
+        self.0.push_str(key);
+        self.0.push('=');
+        encode(&mut self.0, v);
+        self
+    }
+
+    pub fn end(self) -> String {
+        self.0
+    }
+}
+
+const HEX: &[u8; 16] = b"0123456789ABCDEF";
+
+/// As JavaScript's `encodeURIComponent`.
+pub fn encode(out: &mut String, v: &str) {
+    for b in v.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.extend(['%', HEX[usize::from(b >> 4)] as char, HEX[usize::from(b & 15)] as char]);
+        }
+    }
+}
+
+/// And back: what is not written so stays as it is.
+pub fn decode(v: &str) -> String {
+    let (b, mut out, mut i) = (v.as_bytes(), Vec::with_capacity(v.len()), 0);
+    let digit = |i: usize| b.get(i).and_then(|c| (*c as char).to_digit(16));
+    while i < b.len() {
+        match (b[i], digit(i + 1), digit(i + 2)) {
+            (b'%', Some(hi), Some(lo)) => {
+                out.push((hi * 16 + lo) as u8);
+                i += 3;
+            }
+            (c, ..) => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| v.into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -305,6 +426,16 @@ mod tests {
         let mut out = String::new();
         quote(&mut out, "a\"\\\n\u{1}é");
         assert_eq!(Json::read(&out).unwrap().text(), "a\"\\\n\u{1}é");
+    }
+
+    #[test]
+    fn a_request_is_written_field_by_field() {
+        let row = Row::default().text("symbol", "BTC\"").num("idx", 0.0).with(Row::default().yes("reduceOnly", true).num("none", f64::NAN)).with(Row::default());
+        assert_eq!(row.end(), r#"{"symbol":"BTC\"","idx":0,"reduceOnly":true,"none":null}"#);
+        assert_eq!(Row::default().end(), "{}");
+        let q = Query::default().with("category", "linear").with("cursor", "").with("at", "a b&=é%").end();
+        assert_eq!(q, "category=linear&at=a%20b%26%3D%C3%A9%25");
+        assert_eq!((decode("a%20b%26%3D%C3%A9%25"), decode("100%"), decode("%zz")), ("a b&=é%".into(), "100%".into(), "%zz".into()));
     }
 
     #[test]

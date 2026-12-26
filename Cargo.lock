@@ -2911,6 +2911,9 @@ dependencies = [
 [[package]]
 name = "tradoor-order"
 version = "0.16.1"
+dependencies = [
+ "tradoor-core",
+]
 
 [[package]]
 name = "tradoor-order-wasm"

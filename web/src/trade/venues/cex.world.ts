@@ -26,21 +26,47 @@ export function rng(seed: number): () => number {
 const { setImmediate } = globalThis as unknown as { setImmediate: (run: () => void) => void };
 const quiet = () => new Promise<void>((r) => setImmediate(r));
 
+/**
+ * Chance apart for each thing it is drawn for (`of`), so that of two requests in one moment each fares the same
+ * whichever came first: two versions of tradoor can be held against each other.
+ */
+export class Luck {
+  of = '';
+  private each = new Map<string, () => number>();
+  constructor(private seed: number) {}
+  from(of: string): () => number {
+    let r = this.each.get(of);
+    if (!r) this.each.set(of, (r = rng([...of].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16_777_619), this.seed ^ 0x811c9dc5))));
+    return r;
+  }
+  draw = (): number => this.from(this.of)();
+  /** A request read, and all that comes of it at once, with chance of its own. */
+  during<T>(of: string, what: () => T): T {
+    this.of = of;
+    try {
+      return what();
+    } finally {
+      this.of = '';
+    }
+  }
+}
+
 /** Time that goes only when told to. */
 export class Clock {
   now = 1_766_534_400_000;
   private n = 0;
   private timers = new Map<number, { at: number; run: () => void; every: number }>();
 
+  // In whole milliseconds, as a browser's clock and timers go.
   set = (run: () => void, ms = 0, every = 0): number => {
-    this.timers.set(++this.n, { at: this.now + Math.max(0, ms || 0), run, every });
+    this.timers.set(++this.n, { at: this.now + Math.max(0, Math.round(ms || 0)), run, every });
     return this.n;
   };
   clear = (id: number): void => void this.timers.delete(id);
 
   /** So many ms on, everything due in them run in its order. */
   async advance(ms: number): Promise<void> {
-    const end = this.now + ms;
+    const end = this.now + Math.round(ms);
     for (;;) {
       await quiet();
       let next: [number, { at: number; run: () => void; every: number }] | null = null;
@@ -195,11 +221,12 @@ export class Exchange {
   constructor(
     readonly clock: Clock,
     readonly nature: Nature,
-    readonly random: () => number,
+    readonly luck: Luck,
   ) {
     this.keep();
   }
 
+  random = (): number => this.luck.draw();
   /** Nineteen digits: past what a number holds exactly. */
   id = (): string => `70000000${String(++this.n).padStart(11, '0')}`;
   note = (what: string) => void (this.log.push(`${((this.clock.now - 1_766_534_400_000) / 1000).toFixed(2)} ${what}`), this.log.length > 400 && this.log.shift());
@@ -592,11 +619,16 @@ const RAW = /"#(\d+)"/g;
 /** JSON with the ids marked `#` as bare numbers, however long, as Binance and BingX send them. */
 const wire = (m: unknown): string => (typeof m === 'string' ? m : JSON.stringify(m).replace(RAW, '$1'));
 
+/** A request without what is new each time: its time, its signature, tradoor's own ids. */
+const plain = (text: string): string => text.replace(/\btdx?[0-9a-z]{9,}|\b\d{13}\b|\b[0-9a-f]{64}\b/g, '');
+
 export class Net {
   socks = new Set<Sock>();
   dialect!: Dialect;
   /** Every signed request and when it got there, for how often each kind is asked. */
   asked: { what: string; at: number }[] = [];
+  /** Everything sent, and when, as it was written; and what the person was told. */
+  wrote: string[] = [];
   /** No new socket opens until then. */
   downUntil = 0;
   /** Until then the network blocks the exchange's own addresses: only tradoor's server is reached. */
@@ -609,9 +641,9 @@ export class Net {
     readonly x: Exchange,
   ) {}
 
-  delay = (): number => {
+  delay = (of = ''): number => {
     const [a, b] = this.x.nature.latency;
-    return a + this.x.random() * (b - a);
+    return a + this.x.luck.from(of)() * (b - a);
   };
 
   opening(s: Sock) {
@@ -625,22 +657,24 @@ export class Net {
       s.hears = s.line === this.dialect.keyed;
       this.socks.add(s);
       s.onopen?.();
-    }, this.delay() * 2);
+    }, this.delay(s.line) * 2);
   }
 
   sent(s: Sock, text: string) {
     if (s.readyState !== 1) return;
-    const at = Math.max(s.last, this.clock.now + this.delay());
+    this.wrote.push(`${this.clock.now} ${s.url} ${text}`);
+    const at = Math.max(s.last, this.clock.now + this.delay(s.line));
     s.last = at;
     this.clock.set(() => {
       if (!this.socks.has(s)) return;
       // An order on a socket is lost, or its answer is, only with the socket itself.
-      const { nature, random } = this.x;
+      const { nature } = this.x;
+      const random = this.x.luck.from(`${s.line} lost`);
       const order = this.dialect.orders.test(text);
       if (order && random() < nature.miss) return this.close(s);
       if (order) this.asked.push({ what: s.line, at: this.clock.now });
       if (s.line) this.right(s.line, text);
-      this.dialect.heard(s, text);
+      this.x.luck.during(plain(text), () => this.dialect.heard(s, text));
       if (order && random() < nature.lose) this.close(s);
     }, at - this.clock.now);
   }
@@ -684,7 +718,7 @@ export class Net {
   private out = new Map<Sock, number>();
   tell(s: Sock, m: unknown) {
     const text = this.dialect.named(s.line, wire(m));
-    const at = Math.max(this.out.get(s) ?? 0, this.clock.now + this.delay());
+    const at = Math.max(this.out.get(s) ?? 0, this.clock.now + this.delay(`to ${s.line}`));
     this.out.set(s, at);
     this.clock.set(() => s.readyState === 1 && !s.dead && s.said('message', { data: text }), at - this.clock.now);
   }
@@ -711,10 +745,13 @@ export class Net {
   fetch = (input: unknown, init: { method?: string; body?: string; mode?: string; signal?: AbortSignal } = {}): Promise<unknown> => {
     let url = new URL(String(input), 'https://tradoor.test');
     let { method = 'GET', body } = init;
-    const { nature, random } = this.x;
+    this.wrote.push(`${this.clock.now} ${method} ${url} ${body ?? ''}`);
+    const { nature } = this.x;
+    const what = JSON.stringify([method, url.pathname, url.search, url.pathname.startsWith('/api/trade/') && body ? [JSON.parse(body).method, JSON.parse(body).path, JSON.parse(body).query] : '']);
+    const [random, delay] = [this.x.luck.from(`${what} lost`), () => this.delay(what)];
     // A name the network blocks fails at once; one it does not says so to whoever asks, answer or not.
     if (!url.pathname.startsWith('/api/relay/') && !url.pathname.startsWith('/api/trade/') && (this.blocked || init.mode === 'no-cors')) {
-      return new Promise((resolve, reject) => this.clock.set(() => (this.blocked ? reject(new TypeError('Failed to fetch')) : resolve({ ok: false, status: 0 })), this.delay()));
+      return new Promise((resolve, reject) => this.clock.set(() => (this.blocked ? reject(new TypeError('Failed to fetch')) : resolve({ ok: false, status: 0 })), delay()));
     }
     if (url.pathname.endsWith('/ticket')) return Promise.resolve({ ok: true, status: 200, text: async () => '{"ticket":"t"}', json: async () => ({ ticket: 't' }) });
     if (url.pathname.startsWith('/api/trade/')) {
@@ -725,16 +762,16 @@ export class Net {
     return new Promise((resolve, reject) => {
       init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
       const read = method === 'GET';
-      if (!read && random() < nature.miss) return void this.clock.set(() => reject(new TypeError('Failed to fetch')), this.delay() * 2);
+      if (!read && random() < nature.miss) return void this.clock.set(() => reject(new TypeError('Failed to fetch')), delay() * 2);
       this.clock.set(() => {
         this.asked.push({ what: `${method} ${url.pathname}`, at: this.clock.now });
         const time = this.timed(url);
         if (!time) this.right(url.pathname, `${url.search} ${body ?? ''}`);
-        const answer = time ? wire(time) : this.dialect.named(url.pathname, wire(this.dialect.rest(method, url.pathname, Object.fromEntries(url.searchParams), body ? JSON.parse(body) : null)));
+        const answer = time ? wire(time) : this.dialect.named(url.pathname, wire(this.x.luck.during(plain(`${method} ${url} ${body ?? ''}`), () => this.dialect.rest(method, url.pathname, Object.fromEntries(url.searchParams), body ? JSON.parse(body) : null))));
         if (random() < nature.hang) return;
-        if (!read && random() < nature.lose) return void this.clock.set(() => reject(new TypeError('Failed to fetch')), this.delay());
-        this.clock.set(() => resolve({ ok: true, status: 200, text: async () => answer, json: async () => JSON.parse(answer) }), this.delay());
-      }, this.delay());
+        if (!read && random() < nature.lose) return void this.clock.set(() => reject(new TypeError('Failed to fetch')), delay());
+        this.clock.set(() => resolve({ ok: true, status: 200, text: async () => answer, json: async () => JSON.parse(answer) }), delay());
+      }, delay());
     });
   };
 }

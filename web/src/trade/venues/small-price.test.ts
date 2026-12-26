@@ -7,6 +7,7 @@ import { assertEquals } from 'jsr:@std/assert';
 import { DEFAULT_GUARDS, type AccountRef } from '../protocol.ts';
 import { BitgetConn, fixed as bitgetFixed } from './bitget.ts';
 import { decimals, fixed, px, type Market } from './cex.ts';
+import { onCore } from '../core/checks.ts';
 import { rig, type Name } from './cex.harness.ts';
 import { decimals as gateDecimals } from './gate.ts';
 
@@ -26,7 +27,8 @@ const PRICE: Partial<Record<Name, string>> = { binance: 'price', bybit: 'price',
 for (const [name, key] of Object.entries(PRICE) as [Name, string][]) {
   test(`${name}: a spot order at 0.0000000002283 goes out at that price`, async () => {
     const r = rig(name);
-    Object.assign(r.hub.byCoin.get('BTC/USDT'), small);
+    if (onCore(name)) r.hub.listed([{ symbol: 'BTCUSDT', status: 'Trading', baseCoin: 'BTC', quoteCoin: 'USDT', lotSizeFilter: { basePrecision: '1', minOrderQty: '1', minOrderAmt: '1' }, priceFilter: { tickSize: '0.0000000000001' } }], true);
+    else Object.assign(r.hub.byCoin.get('BTC/USDT'), small);
     r.hub.books['BTC/USDT'] = BOOK;
     assertEquals(await r.c.place({ coin: 'BTC/USDT', buy: true, size: 1e11, kind: 'limit', price: 2.283e-10, tif: 'Gtc', guards: DEFAULT_GUARDS }), null);
     const [s, ...more] = r.asked();

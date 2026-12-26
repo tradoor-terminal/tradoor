@@ -1,12 +1,13 @@
 /** An account of `cex.ts` on a pretend exchange (`cex.world.ts`), read once and followed: what the random tests set out from. */
 import type { AccountRef } from '../protocol.ts';
 import { unanswered } from './common.ts';
+import { onCore } from '../core/checks.ts';
 import { venue, type Name } from './cex.harness.ts';
 import { BitgetConn, BitgetHub } from './bitget.ts';
 import { DIALECTS } from './cex.dialects.ts';
 import { GateConn, GateHub } from './gate.ts';
 import { Bitget, Gate, Q } from './own.dialects.ts';
-import { Clock, Exchange, Net, put, q8, rng, SIDES, type Nature, type Side } from './cex.world.ts';
+import { Clock, Exchange, Luck, Net, put, q8, SIDES, type Nature, type Side } from './cex.world.ts';
 
 /** Those of `cex.ts`, and the two with a connection of their own. */
 export type Any = Name | 'bitget' | 'gate';
@@ -62,7 +63,7 @@ export interface Trip {
 /** An account on a pretend exchange, its lines up and read once. */
 export async function open(name: Any, seed: number, nature: Nature): Promise<Trip & { close: () => void }> {
   const clock = new Clock();
-  const x = new Exchange(clock, nature, rng(seed));
+  const x = new Exchange(clock, nature, new Luck(seed));
   const net = new Net(clock, x);
   net.dialect = new { ...DIALECTS, bitget: Bitget, gate: Gate }[name](x, net);
   const undo = put(clock, net);
@@ -70,9 +71,12 @@ export async function open(name: Any, seed: number, nature: Nature): Promise<Tri
   /** What the exchange undid after taking it, as the person is told. */
   const notes: string[] = [];
   const env = {
-    say: (m: any) => m.t === 'state' && watch(m.state),
+    say: (m: any) => (m.t === 'state' ? watch(m.state) : /error|unread/.test(m.t) && net.wrote.push(`${clock.now} told: ${m.message ?? m.why}`)),
     secret: async () => new TextEncoder().encode('{"k":"key","s":"secret","p":"pass"}'),
-    activity: (_: string, what: string) => (state: string, detail: string, late?: boolean) => void (late && notes.push(`${what}: ${detail}`)),
+    activity: (_: string, what: string) => (state: string, detail: string, late?: boolean) => {
+      net.wrote.push(`${clock.now} noted: ${what}: ${state} ${detail}${late ? ', late' : ''}`);
+      if (late) notes.push(`${what}: ${detail}`);
+    },
     auth: () => ({}),
   };
   const older = name === 'bitget' || name === 'gate';
@@ -168,15 +172,19 @@ export async function open(name: Any, seed: number, nature: Nature): Promise<Tri
       }
       return no;
     };
-  } else c.send = async (asks: any[]) => {
-    const no: (string | null)[] = await send(asks);
-    asks.forEach((a, i) => {
-      const there = x.all.find((o) => o.cid === a.id);
-      const taken = no[i] === null || /^The entry filled/.test(no[i]!);
-      if (taken && !there) problems.push(`${time()}: said to be taken, and the exchange never had it: ${a.buy ? 'buy' : 'sell'} ${a.size} @${a.price}`);
-      if (!taken && !unanswered(no[i]!) && there && there.why !== 'cross') problems.push(`${time()}: refused ("${no[i]}"), and the exchange has it: ${a.buy ? 'buy' : 'sell'} ${a.size} @${a.price}`);
-    });
-    return no;
-  };
+  } else {
+    const told = (id: string, no: string | null, what: string) => {
+      const there = x.all.find((o) => o.cid === id);
+      const taken = no === null || /^The entry filled/.test(no);
+      if (taken && !there) problems.push(`${time()}: said to be taken, and the exchange never had it: ${what}`);
+      if (!taken && !unanswered(no!) && there && there.why !== 'cross') problems.push(`${time()}: refused ("${no}"), and the exchange has it: ${what}`);
+    };
+    if (onCore(name)) hub.onSent = (id: string, no: string | null) => told(id, no, id);
+    else c.send = async (asks: any[]) => {
+      const no: (string | null)[] = await send(asks);
+      asks.forEach((a, i) => told(a.id, no[i]!, `${a.buy ? 'buy' : 'sell'} ${a.size} @${a.price}`));
+      return no;
+    };
+  }
   return { c, hub, coin, x, net, clock, problems, notes, until, price, home, close: () => (c.unsubscribe(), leave(), nature.block && route.back(), undo()) };
 }

@@ -1,9 +1,14 @@
 [package]
 name = "tradoor-order"
-description = "tradoor's order core: the limits every order is held to and the sizes and prices an exchange takes. It reaches no network, reads no clock and never sees a key: the same input gives the same output."
+description = "tradoor's order core: accounts on the exchanges, their orders and the limits each is held to. It reaches no network, reads no clock and never sees a key: the same input gives the same output."
 version.workspace = true
 license.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+tradoor-core = { path = "../core" }
+
+[features]
+# Ways in for the tests that hold the core to the TypeScript it replaces. Never in what is shipped.
+checks = []

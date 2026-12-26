@@ -5,7 +5,8 @@
  */
 import { assert, assertEquals, assertMatch } from 'jsr:@std/assert';
 import { DEFAULT_GUARDS, type OrderRequest } from '../protocol.ts';
-import { login, readFunding, signedHeaders } from './bybit.ts';
+import { readFunding } from './bybit.ts';
+import { login, signedHeaders } from './bybit-api.ts';
 import { rig } from './cex.harness.ts';
 import { hmac256hex } from './rest.ts';
 
@@ -104,24 +105,30 @@ test('funding: a settlement alone, its rate and the position it was on', () => {
   assertEquals(readFunding({ symbol: 'BTCUSDT', type: 'TRADE', funding: '', transactionTime: '1' }, of), null);
 });
 
-test('a 401 with no words in it is a key Bybit does not know', () => {
+test('a 401 with no words in it is a key Bybit does not know', async () => {
   const r = rig('bybit');
-  assertEquals((r.c as any).answer({ json: null, status: 401, refused: 'Bybit answered 401' }).error, 'Bybit does not know this API key');
-  assertEquals((r.c as any).answer({ json: null, status: 503, refused: 'Bybit answered 503' }).error, 'Bybit answered 503');
+  let status = 401;
+  r.hub.reach.signed = async () => ({ json: null, status, refused: `Bybit answered ${status}` });
+  assertEquals(await r.c.leverage('BTC', 5, true), 'Bybit does not know this API key');
+  status = 503;
+  assertEquals(await r.c.leverage('BTC', 5, true), 'Bybit answered 503');
 });
 
 test('a key renewed on Bybit shows its new day here, asked for once', async () => {
   const r = rig('bybit');
-  const c = r.c as any;
   const until = Date.now() + 90 * 86_400_000;
-  const asked: string[] = [];
-  c.rest = async (_: string, path: string) => (asked.push(path), { error: null, result: { expiredAt: new Date(until).toISOString() } });
+  const signed = r.hub.reach.signed;
+  r.hub.reach.signed = async (...a: any[]) => {
+    const said = await signed(...a);
+    return a[2].path === '/v5/user/query-api' ? { json: { retCode: 0, retMsg: '', result: { expiredAt: new Date(until).toISOString() } }, status: 200, refused: null } : said;
+  };
+  const asked = () => r.sent.filter((s) => s.op === 'GET /v5/user/query-api').length;
   // Bound to an IP address, a key has no last day: nothing is asked.
-  await c.readExpiry();
-  assertEquals(asked, []);
-  c.ref = { ...c.ref, validUntil: 1 };
-  await c.readExpiry();
-  await c.readExpiry();
-  assertEquals(asked, ['/v5/user/query-api']);
-  assertEquals(r.dates, [['acct', until]]);
+  await r.c.readAll();
+  assertEquals([asked(), r.dates], [0, []]);
+  r.c.ref = { ...r.c.ref, validUntil: 1 };
+  await r.c.readAll();
+  await r.c.readAll();
+  await new Promise((done) => setTimeout(done, 20));
+  assertEquals([asked(), r.dates], [1, [['acct', until]]]);
 });

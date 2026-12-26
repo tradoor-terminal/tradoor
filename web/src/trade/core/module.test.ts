@@ -3,22 +3,23 @@
  * same, on numbers an exchange sends and on those it never should, and every
  * answer has to be the same one, to the last digit and the last word.
  *
- * Longer: `deno test … order-core.test.ts -- runs=200000 from=7`.
+ * Longer: `deno test … module.test.ts -- runs=200000 from=7`.
  */
 import { assert, assertEquals } from 'jsr:@std/assert@1';
-import { decimalsOf } from '../lib/format.ts';
-import { loadOrderCore } from './order-core.ts';
-import type { Guards, MarketInfo, OrderRequest, Position } from './protocol.ts';
-import { midOf, reprice } from './reprice.ts';
-import { decimals, fixed, onStep, px, pxWithin, qty, restOf, type Market } from './venues/cex.ts';
-import { rng } from './venues/cex.world.ts';
-import { guard, isPartial, marketBound, partialSize, spotRefusal, tpslOf, triggerLimit } from './venues/common.ts';
+import { decimalsOf } from '../../lib/format.ts';
+import type { Guards, MarketInfo, OrderRequest, Position } from '../protocol.ts';
+import { midOf, reprice } from '../reprice.ts';
+import { decimals, fixed, onStep, px, pxWithin, qty, restOf, type Market } from '../venues/cex.ts';
+import { rng } from '../venues/cex.world.ts';
+import { guard, isPartial, marketBound, partialSize, spotRefusal, tpslOf, triggerLimit } from '../venues/common.ts';
+import { compiled } from './checks.ts';
+import { Core } from './module.ts';
 
 const arg = (k: string, or: number) => Number(Deno.args.find((a) => a.startsWith(`${k}=`))?.slice(k.length + 1) ?? or);
 const [RUNS, FROM] = [arg('runs', 4_000), arg('from', 1)];
 
-const bytes = await Deno.readFile(new URL('../wasm/order/order.wasm', import.meta.url));
-const core = await loadOrderCore(bytes);
+const opened = (exchange: string) => new Core(compiled(), { exchange, network: 'mainnet' }, () => {}, () => {});
+const core = opened('bybit');
 
 /** A question's parts as JSON; what JSON has no number for goes as the core reads it. */
 const said = (v: unknown): string =>
@@ -112,7 +113,18 @@ const QUESTIONS: Record<string, () => [unknown[], unknown]> = {
 };
 
 Deno.test('the module imports nothing', () => {
-  assertEquals(WebAssembly.Module.imports(new WebAssembly.Module(bytes)).length, 0);
+  const shipped = new WebAssembly.Module(Deno.readFileSync(new URL('../../wasm/order/order.wasm', import.meta.url)));
+  for (const m of [shipped, compiled()]) assertEquals(WebAssembly.Module.imports(m), []);
+  // The tests' ways into it stay in the tests' build.
+  const has = (m: WebAssembly.Module) => WebAssembly.Module.exports(m).some((x) => x.name === 'or_check');
+  assertEquals([has(shipped), has(compiled())], [false, true]);
+  let no = '';
+  try {
+    opened('nowhere');
+  } catch (e) {
+    no = (e as Error).message;
+  }
+  assertEquals(no, 'The order core does not know nowhere');
 });
 
 for (const [name, make] of Object.entries(QUESTIONS)) {

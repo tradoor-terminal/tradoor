@@ -5,7 +5,7 @@
 use crate::figures::{decimals_of, fixed, grouped, print, round, round_to};
 use crate::grid::{decimals, Grid};
 use crate::json::{number, quote, Json};
-use crate::limits::{guard, is_partial, market_bound, partial_size, spot_refusal, tpsl_of, trigger_limit, Exit, Guards, Kind, Market};
+use crate::limits::{guard, is_partial, market_bound, partial_size, spot_refusal, tpsl_of, trigger_limit, Exit, Floor, Guards, Kind};
 use crate::price::{mid_of, reprice, Best, Worth};
 
 enum Said {
@@ -61,7 +61,7 @@ fn one(q: &[Json]) -> Option<Said> {
         "pxWithin" => Said::Num(grid(3).px_within(v(1), yes(2))),
         "restOf" => Said::Num(grid(5).rest_of(v(1), v(2), v(3), v(4))),
         "guard" => {
-            let m = Market { coin: q.get(1)?.text(), sz_decimals: n(2), min_usd: v(3) };
+            let m = Floor { coin: q.get(1)?.text(), sz_decimals: n(2), min_usd: v(3) };
             let g = Guards { max_usd: v(9), band: v(10), slippage: 0.0 };
             text(guard(&m, book(4), yes(6), v(7), v(8), &g, yes(11)))
         }

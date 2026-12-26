@@ -9,6 +9,7 @@ import { readPerps } from './binance.ts';
 import { readPerps as bingxPerps } from './bingx.ts';
 import { readPairs } from './bitunix.ts';
 import { readMarkets } from './bybit.ts';
+import { onCore } from '../core/checks.ts';
 import { rig, type Name, type Rig } from './cex.harness.ts';
 
 const test = (name: string, fn: () => Promise<void> | void) => Deno.test({ name: `usdc: ${name}`, fn, sanitizeOps: false, sanitizeResources: false });
@@ -31,7 +32,8 @@ const SYMBOL: Record<string, string> = { binance: 'BTCUSDC', bybit: 'BTCPERP', b
 /** An account on an exchange with both markets, and answers to the reads that matter: by what is asked, and with what. */
 function with2(name: Name, answer: (path: string, q: Record<string, string>) => unknown): Rig {
   const r = rig(name);
-  r.hub.list(MARKETS[name]!(), r.hub.bySymbol);
+  if (onCore(name)) r.hub.listed(both(by), false);
+  else r.hub.list(MARKETS[name]!(), r.hub.bySymbol);
   r.hub.books = { ...r.hub.books, 'BTC-USDC': { bid: 45_000, ask: 45_000.1 } };
   r.hub.marks = { ...r.hub.marks, 'BTC-USDC': 45_000 };
   const signed = r.hub.reach.signed;

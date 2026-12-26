@@ -161,9 +161,9 @@ export class Reach {
     }
   }
 
-  /** One signed request to the private REST API: its answer, or why none came. Never sent twice. With `through`, a key bound to tradoor's server: always through it. */
-  async signed(env: Env, host: string, { partner, ...req }: Signed, through = false): Promise<Carried> {
-    if (this.blocked || this.relayed || through) return carry(env, this.exchange, this.demo, req, exactly);
+  /** One signed request to the private REST API: its answer, or why none came. Never sent twice. With `through`, a key bound to tradoor's server: always through it. `read`: how its answer is parsed. */
+  async signed(env: Env, host: string, { partner, ...req }: Signed, through = false, read: (text: string) => any = exactly): Promise<Carried> {
+    if (this.blocked || this.relayed || through) return carry(env, this.exchange, this.demo, req, read);
     const none = (refused: string): Carried => ({ json: null, status: 0, refused });
     const check = req.method === 'GET' ? '' : ': check the order before sending it again';
     const abort = new AbortController();
@@ -176,7 +176,7 @@ export class Reach {
         ...(req.body ? { body: req.body } : {}),
         signal: abort.signal,
       });
-      const json = await res.text().then(exactly).catch(() => null);
+      const json = await res.text().then(read).catch(() => null);
       return json === null ? { json, status: res.status, refused: `${this.name} answered ${res.status}${res.status >= 500 ? check : ''}` } : { json, status: res.status, refused: null };
     } catch {
       return none(late ? `${this.name} did not answer in 10 s${check}` : `${this.name} could not be reached${check}`);
@@ -247,6 +247,8 @@ interface WireOptions {
   ping: { every: number; text: string; pong: (raw: string, m: any) => boolean };
   /** What answers the exchange's own ping, where this frame is one. */
   pong?: (raw: string, m: any) => unknown;
+  /** Takes a message as it came, unread: true where it did. */
+  take?: (raw: string) => boolean;
   /** Everything that is neither a pong nor an answer. */
   hear: (m: any) => void;
   link?: (l: Link) => void;
@@ -403,6 +405,7 @@ abstract class Wire<O extends WireOptions> {
 
   private read(raw: unknown) {
     this.heard = Date.now();
+    if (this.o.take?.(String(raw))) return;
     const m = parse(raw);
     const back = this.o.pong?.(String(raw), m);
     if (back !== undefined) this.send(back);

@@ -11,7 +11,7 @@ use crate::price::Best;
 
 /// What of a market the limits ask.
 #[derive(Clone, Copy, Debug)]
-pub struct Market<'a> {
+pub struct Floor<'a> {
     pub coin: &'a str,
     pub sz_decimals: i32,
     /// The smallest order, in USD.
@@ -30,7 +30,7 @@ pub struct Guards {
 }
 
 /// Why an order may not go, or none: its size, the exchange's smallest order, the person's limits.
-pub fn guard(m: &Market, book: Option<Best>, buy: bool, size: f64, price: f64, g: &Guards, reduce_only: bool) -> Option<String> {
+pub fn guard(m: &Floor, book: Option<Best>, buy: bool, size: f64, price: f64, g: &Guards, reduce_only: bool) -> Option<String> {
     if !(size > 0.0) {
         return Some(format!("Below {}'s smallest size, {}", m.coin, print(10f64.powi(-m.sz_decimals))));
     }
@@ -116,7 +116,7 @@ pub fn is_partial(size: f64, of_the_position: bool, position: f64) -> bool {
 mod tests {
     use super::*;
 
-    const M: Market = Market { coin: "BTC", sz_decimals: 5, min_usd: 10.0 };
+    const M: Floor = Floor { coin: "BTC", sz_decimals: 5, min_usd: 10.0 };
     const G: Guards = Guards { max_usd: 25_000.0, band: 0.05, slippage: 0.01 };
     const BOOK: Option<Best> = Some(Best { bid: 99_990.0, ask: 100_000.0 });
 

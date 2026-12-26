@@ -116,9 +116,12 @@ if command -v wasm-opt >/dev/null 2>&1; then
   wasm-opt -Oz --converge --strip-target-features --strip-producers --strip-debug --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals \
     -o web/src/wasm/lighter/lighter.wasm web/src/wasm/lighter/lighter.wasm
 fi
-# The order core, in the trade worker: no glue, nothing imported.
-cargo build -p tradoor-order-wasm --target wasm32-unknown-unknown --profile wasm
+# The order core, in the trade worker: no glue, nothing imported. First with the tests' ways into it, for them alone:
+# `checks.wasm` is in no download.
+cargo build -p tradoor-order-wasm --features checks --target wasm32-unknown-unknown --profile wasm
 mkdir -p web/src/wasm/order
+cp target/wasm32-unknown-unknown/wasm/tradoor_order_wasm.wasm web/src/wasm/order/checks.wasm
+cargo build -p tradoor-order-wasm --target wasm32-unknown-unknown --profile wasm
 cp target/wasm32-unknown-unknown/wasm/tradoor_order_wasm.wasm web/src/wasm/order/order.wasm
 if command -v wasm-opt >/dev/null 2>&1; then
   wasm-opt -Oz --converge --strip-target-features --strip-producers --strip-debug --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals \

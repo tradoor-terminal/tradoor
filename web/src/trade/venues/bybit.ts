@@ -9,13 +9,9 @@ import { PARTNER } from '../partner';
 import { isSpot, isUsdc, kindOf, spotPair, usdcPerp, type AccountRef, type FundingPay, type Network, type OpenOrder, type PastOrder, type Tif } from '../protocol';
 import { chunks, CexConn, CexHub, clientId, decimals, keepKey, pooled, px, qty, type Ask, type Creds, type Held, type Leg, type Market, type Ref, type Seen, type StopAsk, type Told, type ToldFill } from './cex';
 import { isMarketId, num, ownFault, type Candle, type Env } from './common';
+import { HOSTS, login, ping, signedHeaders } from './bybit-api';
 import { Feed, Line, loggedIn, Reach } from './reach';
-import { hmac256hex, type Carried } from './rest';
-
-const HOSTS: Record<Network, { rest: string; ws: string }> = {
-  mainnet: { rest: 'https://api.bybit.com', ws: 'wss://stream.bybit.com' },
-  testnet: { rest: 'https://api-testnet.bybit.com', ws: 'wss://stream-testnet.bybit.com' },
-};
+import type { Carried } from './rest';
 
 type Params = Record<string, string | number | boolean | undefined>;
 type Answer = { error: string | null; result: any; /** A batch's own answer for each of its orders. */ each?: { code: number; msg: string }[] };
@@ -79,13 +75,6 @@ const KEY_REFUSED = /does not know this API key|Wrong secret|has expired|bound t
 const NO_CHANGE = new Set([34040, 110025, 110026, 110043]);
 const BUSY = 10006;
 
-/** Bybit's signature: the time, the key, how long it holds, then the query or the body as sent. */
-export async function signedHeaders(c: Creds, at: number, payload: string): Promise<Record<string, string>> {
-  return { 'X-BAPI-API-KEY': c.k, 'X-BAPI-TIMESTAMP': String(at), 'X-BAPI-RECV-WINDOW': '5000', 'X-BAPI-SIGN': await hmac256hex(c.s, `${at}${c.k}5000${payload}`) };
-}
-/** Its sockets' login. */
-export const login = async (c: Creds, now: number) => ({ op: 'auth', args: [c.k, now + 10_000, await hmac256hex(c.s, `GET/realtime${now + 10_000}`)] });
-
 const queryOf = (p: Params) => Object.entries(p).filter((e) => e[1] !== undefined && e[1] !== '').map(([k, v]) => `${k}=${encodeURIComponent(v!)}`).join('&');
 
 export function readMarkets(list: any[], spot: boolean): Market[] {
@@ -102,9 +91,6 @@ export function readMarkets(list: any[], spot: boolean): Market[] {
 }
 
 const INTERVAL: Record<string, string> = { '1m': '1', '5m': '5', '15m': '15', '30m': '30', '1h': '60', '4h': '240', '1d': 'D' };
-/** Bybit closes a socket that says nothing for a while: asked every 15 s. */
-const ping = { every: 15_000, text: '{"op":"ping"}', pong: (_: string, m: any) => m?.op === 'pong' || m?.ret_msg === 'pong' };
-
 export class BybitHub extends CexHub {
   readonly hosts;
   protected readonly feeds: Feed[];
@@ -272,10 +258,12 @@ export class BybitConn extends CexConn<BybitHub> {
   private answer(r: Carried): Answer {
     // To a key it does not know, it may answer with no words at all.
     if (r.status === 401 && !r.json) return { error: WORDS['10003']!, result: null };
-    return r.refused ? { error: r.refused, result: null } : this.read(r.json, r.json.result);
+    return r.refused ? { error: r.refused, result: null } : this.read(r.json, r.json?.result);
   }
 
   private read(m: any, result: any): Answer {
+    // One with no number on it says nothing of what became of the request.
+    if (m?.retCode === undefined) return { error: WORDS['10016']!, result: null };
     const code = num(m.retCode);
     return { error: code === 0 || NO_CHANGE.has(code) ? null : refusal(code, m.retMsg), result, each: m.retExtInfo?.list };
   }

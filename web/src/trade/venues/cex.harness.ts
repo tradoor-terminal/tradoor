@@ -10,6 +10,7 @@ import { BingxConn, BingxHub, readPerps as bingxPerps, readSpots as bingxSpots }
 import { BitunixConn, BitunixHub, readPairs } from './bitunix.ts';
 import { BybitConn, BybitHub, readMarkets as bybitMarkets } from './bybit.ts';
 import { OkxConn, OkxHub, readMarkets as okxMarkets } from './okx.ts';
+import { coreVenue, onCore } from '../core/checks.ts';
 
 export const NAMES = ['binance', 'bybit', 'okx', 'bingx', 'bitunix'] as const;
 export type Name = (typeof NAMES)[number];
@@ -75,16 +76,18 @@ export interface Rig {
 /** The perpetuals there, the coin's one in USDC after USDT's. */
 const inUsdc = (row: any): any => JSON.parse(JSON.stringify(row).replaceAll(row.quoteCoin ? 'BTCUSDT' : 'USDT', row.quoteCoin ? 'BTCPERP' : 'USDC').replaceAll('"USDT"', '"USDC"').replaceAll('tradeMinUSDC', 'tradeMinUSDT'));
 
-/** An exchange's hub with its two markets listed, or its perpetual in USDC as well, nothing opened, and an account on it. */
+/** An exchange's hub with its two markets listed, or its perpetual in USDC as well, nothing opened, and an account on it. On the order core where the tests are run on it (`../core/checks.ts`). */
 export function venue(name: Name, env: unknown, usdc = false): { hub: any; conn: () => any } {
+  const ref = { id: 'acct', venue: name, network: 'mainnet', owner: 'key', label: `${name} 1`, mode: 'trade', agent: 'key', validUntil: 0, created: 0 } as AccountRef;
+  const all = (row: any) => (usdc ? [row, inUsdc(row)] : [row]);
+  if (onCore(name)) return coreVenue(name, 'mainnet', env, all(BY_PERP), [BY_SPOT], ref);
   const Hub = { binance: BinanceHub, bybit: BybitHub, okx: OkxHub, bingx: BingxHub, bitunix: BitunixHub }[name] as any;
   const Conn = { binance: BinanceConn, bybit: BybitConn, okx: OkxConn, bingx: BingxConn, bitunix: BitunixConn }[name] as any;
   const hub = new Hub('mainnet', env);
-  const all = (row: any) => (usdc ? [row, inUsdc(row)] : [row]);
   const [perps, spots] = name === 'binance' ? [readPerps(all(BN_PERP)), readSpots([BN_SPOT])] : name === 'bybit' ? [bybitMarkets(all(BY_PERP), false), bybitMarkets([BY_SPOT], true)] : name === 'bingx' ? [bingxPerps(all(BX_PERP)), bingxSpots([BX_SPOT])] : name === 'bitunix' ? [readPairs(all(BU_PERP), all({ symbol: 'BTCUSDT', lastPrice: '45000' })), []] : [okxMarkets([OK_PERP], false), okxMarkets([OK_SPOT], true)];
   hub.list(perps, hub.bySymbol);
   hub.list(spots, hub.spotBySymbol);
-  return { hub, conn: () => new Conn({ id: 'acct', venue: name, network: 'mainnet', owner: 'key', label: `${name} 1`, mode: 'trade', agent: 'key', validUntil: 0, created: 0 } as AccountRef, hub) };
+  return { hub, conn: () => new Conn(ref, hub) };
 }
 
 export function rig(name: Name): Rig {
@@ -151,7 +154,8 @@ export function rig(name: Name): Rig {
     stop() {},
     restart() {},
     tell() {},
-    ask: async (_id: string, m: any) => {
+    ask: async (_id: string, said: any) => {
+      const m = typeof said === 'string' ? JSON.parse(said) : said;
       const op = m.method ?? m.op;
       const rows = m.params ? [m.params] : (m.args[0]?.request ?? m.args);
       sent.push({ op, rows, ws: true });
@@ -160,14 +164,17 @@ export function rig(name: Name): Rig {
   });
   const c = conn();
   // Followed as the hub would, with no socket opened.
-  hub.conns.set('acct', c);
-  c.stopped = false;
-  c.loaded = true;
-  c.user = line();
-  if (name === 'okx') (c.algos = line()), (c.level = '2');
-  else if (!BY_REST.includes(name)) c.orders = line();
-  if (name === 'bingx') (c.spot.line = line()), (c.spot.fillsRead = 'yes');
-  if (name === 'binance') (c.spot.line = line()), (c.spot.fillsRead = 'yes'), (c.weekRead = c.leveragesAsked = true);
+  if (onCore(name)) c.rigged(line);
+  else {
+    hub.conns.set('acct', c);
+    c.stopped = false;
+    c.loaded = true;
+    c.user = line();
+    if (name === 'okx') (c.algos = line()), (c.level = '2');
+    else if (!BY_REST.includes(name)) c.orders = line();
+    if (name === 'bingx') (c.spot.line = line()), (c.spot.fillsRead = 'yes');
+    if (name === 'binance') (c.spot.line = line()), (c.spot.fillsRead = 'yes'), (c.weekRead = c.leveragesAsked = true);
+  }
   const now = 1_700_000_000_000;
   const f = (v: number | undefined) => String(v ?? 0);
 

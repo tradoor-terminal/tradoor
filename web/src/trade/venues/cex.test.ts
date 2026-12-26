@@ -7,6 +7,7 @@
 import { assert, assertEquals, assertMatch } from 'jsr:@std/assert';
 import { DEFAULT_GUARDS, type OrderRequest } from '../protocol.ts';
 import { BY_REST, NAMES, readOrder, rig, type Name, type Rig } from './cex.harness.ts';
+import { onCore } from '../core/checks.ts';
 import { unanswered } from './common.ts';
 
 // Timers the connection keeps (its throttled notices) outlive a test by design.
@@ -209,6 +210,8 @@ each('nothing is said of an account before it is read: a kill switch would take 
 });
 
 each('a list asked for before a push does not undo it', (r) => {
+  // The order core's own is in crates/order/src/ledger.rs.
+  if (onCore(r.name)) return;
   r.c.lag = 0;
   r.order({ id: '1', cid: 'td1', buy: true, price: 44_000, size: 0.01, state: 'open' });
   const asked = r.c.pushes;

@@ -64,6 +64,36 @@ export function queryOf(params: Record<string, string | number | undefined>): st
     .join('&');
 }
 
+/** A key as it is kept: the API key, its secret, and OKX's passphrase, one JSON. */
+export interface Creds {
+  k: string;
+  s: string;
+  p?: string;
+}
+
+/** An account's key for one use: read, parsed, and its bytes wiped. */
+export async function credsOf(env: Env, account: string, quiet = false): Promise<Creds> {
+  let raw: Uint8Array | null;
+  try {
+    raw = await env.secret(account, quiet);
+  } catch {
+    throw new Error('The keys are locked: unlock them to trade');
+  }
+  if (!raw) throw new Error('This account has no API key');
+  try {
+    return JSON.parse(new TextDecoder().decode(raw)) as Creds;
+  } finally {
+    raw.fill(0);
+  }
+}
+
+/** An answer left as it came, for the order core to read. tradoor's own refusal, `{error}` alone, is read; what is no JSON is none. */
+export function asItCame(text: string): any {
+  if (/^\s*\{\s*"error"/.test(text)) return JSON.parse(text);
+  if (!/^\s*[[{]/.test(text)) throw new SyntaxError('no JSON');
+  return text;
+}
+
 /** JSON whose whole numbers past what a number holds come as text, digit for digit: Binance's order ids are some of them, and all of BingX's. */
 export function exactly(text: string): any {
   try {

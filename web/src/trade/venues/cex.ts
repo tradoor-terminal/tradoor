@@ -16,6 +16,7 @@ import { positionFills } from '../position-fills';
 import { midOf, reprice } from '../reprice';
 import { childOf, clientId, emptyState, Follows, guard, isPartial, KEPT, marketBound, NO_SUCH, notNow, num, partialSize, Reading, SPOT_REDUCE, SPOT_UNREAD, spotRefusal, throttle, tpslOf, unanswered, USDC_UNREAD, type Candle, type Child, type ChildNow, type Conn, type Env, type Hub, type Look } from './common';
 import { Reach, words, type Feed } from './reach';
+import { credsOf, type Creds } from './rest';
 
 export interface Market extends MarketInfo {
   symbol: string;
@@ -372,12 +373,7 @@ export const chunks = <T>(list: T[], n: number): T[][] => Array.from({ length: M
 
 export { clientId };
 
-/** A key as it is kept: the API key, its secret, and OKX's passphrase, one JSON. */
-export interface Creds {
-  k: string;
-  s: string;
-  p?: string;
-}
+export type { Creds };
 
 export abstract class CexConn<H extends CexHub = CexHub> implements Conn {
   state = emptyState();
@@ -559,21 +555,7 @@ export abstract class CexConn<H extends CexHub = CexHub> implements Conn {
     if (!this.stopped) void this.snapshot();
   }
 
-  /** The key for one use: read, parsed, and its bytes wiped. */
-  protected async creds(quiet = false): Promise<Creds> {
-    let raw: Uint8Array | null;
-    try {
-      raw = await this.hub.env.secret(this.ref.id, quiet);
-    } catch {
-      throw new Error('The keys are locked: unlock them to trade');
-    }
-    if (!raw) throw new Error('This account has no API key');
-    try {
-      return JSON.parse(new TextDecoder().decode(raw)) as Creds;
-    } finally {
-      raw.fill(0);
-    }
-  }
+  protected creds = (quiet = false): Promise<Creds> => credsOf(this.hub.env, this.ref.id, quiet);
 
   /** Something done to the account, noted in the activity: sent, then how it went. `null`: an algo's own, not noted. */
   protected async noted(what: string | null, run: () => Promise<string | null>): Promise<string | null> {
@@ -1013,7 +995,9 @@ export abstract class CexConn<H extends CexHub = CexHub> implements Conn {
     const busy = refs.filter((r) => this.underWay(r));
     if (!busy.length) return this.dropNow(refs);
     // One on its way lands after its cancel, or under another id: it goes once it is there.
-    return (await Promise.all([this.dropNow(refs.filter((r) => !busy.includes(r))), ...busy.map((r) => this.underWay(r)!.then(() => this.dropNow([this.nowOf(r)])))])).flat();
+    const free = refs.filter((r) => !busy.includes(r));
+    const no = (await Promise.all([this.dropNow(free), ...busy.map((r) => this.underWay(r)!.then(() => this.dropNow([this.nowOf(r)])))])).flat();
+    return refs.map((r) => no[[...free, ...busy].indexOf(r)] ?? null);
   }
   /** The kill switch's: every one there is of a kind, for which an exchange may have one request. */
   protected sweep(refs: Ref[]): Promise<(string | null)[]> {
@@ -1021,12 +1005,12 @@ export abstract class CexConn<H extends CexHub = CexHub> implements Conn {
   }
   private async dropNow(refs: Ref[]): Promise<(string | null)[]> {
     const kind = (r: Ref) => (isSpot(r.m.coin) ? 2 : r.order && r.order.trigger !== null ? 1 : 0);
-    const out: (string | null)[] = [];
+    const out: (string | null)[] = refs.map(() => null);
     for (const k of [0, 1, 2]) {
       const some = refs.filter((r) => kind(r) === k);
       if (!some.length) continue;
       const no = await this.drop(some);
-      out.push(...no);
+      some.forEach((r, i) => (out[refs.indexOf(r)] = no[i] ?? null));
       // Not there, says the exchange: what is listed all the same in a moment is read again.
       const gone = some.filter((r, i) => r.id && no[i] && GONE.test(no[i]!));
       if (gone.length) setTimeout(() => !this.stopped && gone.some((r) => this.open.has(r.id!)) && void this.snapshot(), 2_000);
