@@ -13,9 +13,9 @@ pub fn nice_step(raw: f64) -> f64 {
     [1.0, 2.0, 2.5, 5.0, 10.0].into_iter().map(|m| m * pow).find(|s| *s >= raw * (1.0 - 1e-9)).unwrap_or(10.0 * pow)
 }
 
-/// Round numbers spaced about `gap` pixels apart. On a log axis they are placed
-/// evenly in log space and rounded to two significant figures. Never nearer than
-/// `least`, the step the labels are written to: closer, one was written again and again.
+/// Round numbers spaced about `gap` pixels apart. On a log axis each is a gap on from the
+/// one before, by the step that suits the prices there. Never nearer than `least`, the
+/// step the labels are written to: closer, one was written again and again.
 pub fn price_ticks(scale: &PriceScale, gap: f64, least: f64) -> Vec<f64> {
     let (p_top, p_bottom) = (scale.price(scale.top), scale.price(scale.top + scale.height));
     let (lo, hi) = (p_bottom.min(p_top), p_bottom.max(p_top));
@@ -31,14 +31,17 @@ pub fn price_ticks(scale: &PriceScale, gap: f64, least: f64) -> Vec<f64> {
             }
         }
         ScaleMode::Log => {
-            let (tlo, thi) = (scale.transform(lo.max(1e-12)), scale.transform(hi.max(1e-12)));
-            for k in 0..=count as usize {
-                let p = scale.untransform(tlo + (thi - tlo) * k as f64 / count);
-                let mag = 10f64.powi(p.log10().floor() as i32 - 1);
-                let rounded = (p / mag).round() * mag;
-                if rounded >= lo && rounded <= hi && out.last().is_none_or(|last: &f64| (rounded - last).abs() > mag * 0.5) {
-                    out.push(rounded);
+            let mut v = lo.max(1e-12);
+            let per = (scale.transform(hi.max(1e-12)) - scale.transform(v)) / count;
+            while per > 0.0 && out.len() < 64 {
+                let raw = scale.untransform(scale.transform(v) + per) - v;
+                let step = nice_step(raw).max(least);
+                // Three quarters of a gap will do, for a rounder number.
+                v = ((if out.is_empty() { v } else { v + raw * 0.75 }) / step).ceil() * step;
+                if v > hi {
+                    break;
                 }
+                out.push(v);
             }
         }
     }
@@ -167,7 +170,18 @@ mod tests {
         assert_eq!((price_ticks(&s, 48.0, 0.0).len() > 4, price_ticks(&s, 48.0, 1e-11).len() <= 3), (true, true));
         let mut l = PriceScale::new(ScaleMode::Log, 0.0, 400.0, (0.0, 0.0));
         l.fit(1.0, 100_000.0);
-        assert!(price_ticks(&l, 48.0, 0.0).len() >= 5);
+        assert_eq!(price_ticks(&l, 48.0, 0.0).iter().map(|v| v.round()).collect::<Vec<_>>(), [5.0, 20.0, 100.0, 500.0, 2000.0, 10_000.0, 50_000.0]);
+        // A day's prices on it, all alike to two figures: as many labels as on a regular one, and as round.
+        l.fit(48_600.0, 50_600.0);
+        s.fit(48_600.0, 50_600.0);
+        assert_eq!(price_ticks(&l, 30.0, 0.1), price_ticks(&s, 30.0, 0.1));
+        // Whatever the range, never so near that they touch, nor a hole of more than three gaps.
+        for (lo, hi) in [(3_000.0, 126_000.0), (0.000_012, 0.000_95), (48_900.0, 49_100.0), (0.9, 1.4), (7.0, 80.0), (1.0, 1e9)] {
+            l.fit(lo, hi);
+            let ys: Vec<f64> = price_ticks(&l, 30.0, 0.0).iter().map(|v| l.y(*v)).collect();
+            assert!(ys.len() >= 5 && ys.windows(2).all(|w| w[0] - w[1] > 22.0 && w[0] - w[1] < 90.0), "{lo} to {hi}: {ys:?}");
+            assert!(ys[0] > 310.0 && ys[ys.len() - 1] < 90.0, "to both ends: {ys:?}");
+        }
         assert_eq!(step_decimals(&[0.001, 0.002]), 3);
     }
 
