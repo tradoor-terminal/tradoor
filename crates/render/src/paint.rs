@@ -100,7 +100,7 @@ pub struct Frame {
     /// x, y per vertex, CSS pixels.
     pub positions: Vec<f32>,
     /// r, g, b, a per vertex.
-    pub colors: Vec<u8>,
+    pub colors: Vec<[u8; 4]>,
     pub batches: Vec<Batch>,
     pub texts: Vec<TextCmd>,
     pub icons: Vec<IconCmd>,
@@ -233,28 +233,33 @@ impl Frame {
 
     fn vertex(&mut self, x: f32, y: f32, c: Color) {
         self.positions.extend_from_slice(&[x, y]);
-        self.colors.extend_from_slice(&[c.r, c.g, c.b, c.a]);
-        self.batches.last_mut().unwrap().count += 1;
+        self.ink(c);
     }
 
     pub fn triangle(&mut self, a: (f32, f32), b: (f32, f32), c: (f32, f32), color: Color) {
-        self.corners(&[a.0, a.1, b.0, b.1, c.0, c.1], color);
-    }
-
-    /// Four corners as two triangles, `b` and `c` the ones they share.
-    fn quad(&mut self, a: (f32, f32), b: (f32, f32), c: (f32, f32), d: (f32, f32), color: Color) {
-        self.corners(&[a.0, a.1, b.0, b.1, c.0, c.1, b.0, b.1, d.0, d.1, c.0, c.1], color);
-    }
-
-    /// Whole triangles of one colour, stored in one go: a busy frame has a hundred thousand of them.
-    fn corners(&mut self, at: &[f32], c: Color) {
-        if c.a == 0 {
-            return;
+        if color.a > 0 {
+            self.positions.extend_from_slice(&[a.0, a.1, b.0, b.1, c.0, c.1]);
+            self.ink(color);
         }
-        let n = at.len() / 2;
-        self.positions.extend_from_slice(at);
-        self.colors.extend_from_slice(&[[c.r, c.g, c.b, c.a]; 6].as_flattened()[..n * 4]);
-        self.batches.last_mut().unwrap().count += n as u32;
+    }
+
+    fn quad(&mut self, a: (f32, f32), b: (f32, f32), c: (f32, f32), d: (f32, f32), color: Color) {
+        if color.a > 0 {
+            self.four(a, b, c, d);
+            self.ink(color);
+        }
+    }
+
+    /// Four corners as two triangles, `b` and `c` the ones they share, their colour still to come (`ink`).
+    fn four(&mut self, a: (f32, f32), b: (f32, f32), c: (f32, f32), d: (f32, f32)) {
+        self.positions.extend_from_slice(&[a.0, a.1, b.0, b.1, c.0, c.1, b.0, b.1, d.0, d.1, c.0, c.1]);
+    }
+
+    /// The colour of the corners stored without one yet: a line's or a shade's thousands in one go.
+    fn ink(&mut self, c: Color) {
+        let n = self.vertex_count();
+        self.batches.last_mut().unwrap().count += (n - self.colors.len()) as u32;
+        self.colors.resize(n, [c.r, c.g, c.b, c.a]);
     }
 
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: Color) {
@@ -300,14 +305,23 @@ impl Frame {
     }
 
     pub fn line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, color: Color) {
+        if color.a > 0 {
+            self.lay((x0, y0), (x1, y1), width);
+            self.ink(color);
+        }
+    }
+
+    /// The corners of a line, its colour still to come (`ink`).
+    fn lay(&mut self, (x0, y0): (f32, f32), (x1, y1): (f32, f32), width: f32) {
         let (dx, dy) = (x1 - x0, y1 - y0);
         // Pixels, whose squares fit: `hypot` guards against those that do not, at several times the cost.
-        let len = (dx * dx + dy * dy).sqrt();
+        // Straight up or down, as most of a line zoomed far out: its own length.
+        let len = if dx == 0.0 { dy.abs() } else { (dx * dx + dy * dy).sqrt() };
         if len == 0.0 || !len.is_finite() || self.beyond((x0, y0), (x1, y1), width) {
             return;
         }
         let (nx, ny) = (-dy / len * width / 2.0, dx / len * width / 2.0);
-        self.quad((x0 + nx, y0 + ny), (x1 + nx, y1 + ny), (x0 - nx, y0 - ny), (x1 - nx, y1 - ny), color);
+        self.four((x0 + nx, y0 + ny), (x1 + nx, y1 + ny), (x0 - nx, y0 - ny), (x1 - nx, y1 - ny));
     }
 
     /// A line with soft edges where `smooth` is on and it is slanted; see `smooth`.
@@ -438,34 +452,54 @@ impl Frame {
         if points.len() as f32 <= 2.0 + 2.1 * self.dpr * (last.0 - first.0).abs() {
             return None;
         }
-        let mut out = vec![*first];
-        // The furthest up and down of the column so far, the later of the two second.
-        let mut reach = (*first, *first);
-        for w in points.windows(2) {
-            let (a, b) = (w[0], w[1]);
-            if (a.0 * self.dpr) as i32 != (b.0 * self.dpr) as i32 {
-                out.extend([reach.0, reach.1]);
-                reach = (b, b);
-            } else {
-                let (lo, hi) = (reach.0.1.min(reach.1.1), reach.0.1.max(reach.1.1));
-                if b.1 < lo {
-                    reach = (if reach.0.1 > reach.1.1 { reach.0 } else { reach.1 }, b);
-                } else if b.1 > hi {
-                    reach = (if reach.0.1 < reach.1.1 { reach.0 } else { reach.1 }, b);
+        let column = |p: (f32, f32)| (p.0 * self.dpr) as i32;
+        let mut out: Vec<(f32, f32)> = Vec::with_capacity(4096);
+        for &p in points {
+            // A column's furthest up and down, in the order they come: its third point takes the place of one, or
+            // lies between them.
+            if let [_, .., a, b] = &mut out[..]
+                && column(*a) == column(p)
+                && column(*b) == column(p)
+            {
+                let way = b.1 - a.1;
+                if (p.1 - b.1) * way >= 0.0 {
+                    *b = p;
+                } else if (p.1 - a.1) * way < 0.0 {
+                    (*a, *b) = (*b, p);
                 }
+                continue;
             }
+            out.push(p);
         }
-        out.extend([reach.0, reach.1, *last]);
-        out.dedup();
+        if out.last() != Some(last) {
+            out.push(*last);
+        }
         Some(out)
     }
 
     pub fn polyline(&mut self, points: &[(f32, f32)], width: f32, color: Color) {
+        if color.a == 0 {
+            return;
+        }
         let fewer = self.thinned(points);
         let points = fewer.as_deref().unwrap_or(points);
-        for w in points.windows(2) {
-            self.line(w[0].0, w[0].1, w[1].0, w[1].1, width, color);
+        for (i, w) in points.windows(2).enumerate() {
+            let (a, b) = (w[0], w[1]);
+            // Pixel columns side by side, each a stroke up or down: where the next passes the end of this one,
+            // what joins them lies under the two. Half the triangles of a line zoomed far out.
+            if a.0 < b.0
+                && b.0 - a.0 <= width.min(1.0)
+                && i > 0
+                && points[i - 1].0 == a.0
+                && let Some(c) = points.get(i + 2).filter(|c| c.0 == b.0)
+                && a.1 >= b.1.min(c.1) - 0.25
+                && a.1 <= b.1.max(c.1) + 0.25
+            {
+                continue;
+            }
+            self.lay(a, b, width);
         }
+        self.ink(color);
         // Squares at the joints fill the notch a thick line leaves at each turn.
         if width > 1.5 && points.len() > 2 {
             for &p in &points[1..points.len() - 1] {
@@ -502,7 +536,6 @@ impl Frame {
         }
     }
 
-    /// A band between two lines sampled at the same x positions.
     /// A line through `points`, its dashes running on across the corners: bars
     /// closer together than a dash would otherwise draw it solid.
     pub fn dashed_polyline(&mut self, points: &[(f32, f32)], width: f32, color: Color, dash: f32, gap: f32) {
@@ -531,7 +564,11 @@ impl Frame {
         }
     }
 
+    /// A band between two lines sampled at the same x positions.
     pub fn band(&mut self, upper: &[(f32, f32)], lower: &[(f32, f32)], color: Color) {
+        if color.a == 0 {
+            return;
+        }
         let n = upper.len().min(lower.len());
         let mut j = 0;
         for i in 1..n {
@@ -539,9 +576,10 @@ impl Frame {
             if i + 1 < n && (upper[i].0 - upper[j].0).abs() * self.dpr < 0.95 && (upper[i].0 - upper[i - 1].0).abs() * self.dpr < 0.48 {
                 continue;
             }
-            self.quad(upper[j], lower[j], upper[i], lower[i], color);
+            self.four(upper[j], lower[j], upper[i], lower[i]);
             j = i;
         }
+        self.ink(color);
     }
 
     pub fn circle(&mut self, cx: f32, cy: f32, r: f32, color: Color) {
@@ -650,6 +688,39 @@ mod tests {
     }
 
     #[test]
+    fn a_line_of_many_points_a_pixel_keeps_each_columns_furthest() {
+        let mut f = Frame::default();
+        f.begin(100.0, 1000.0, 2.0, Color::hex(0));
+        let points: Vec<(f32, f32)> = (0..20_000).map(|i| (i as f32 / 200.0, ((i * 7919) % 1009) as f32)).collect();
+        let fewer = f.thinned(&points).unwrap();
+        assert!(fewer.len() <= 402, "{}", fewer.len());
+        assert_eq!((fewer[0], fewer.last()), (points[0], points.last()));
+        let ends = |of: &[(f32, f32)], c: i32| of.iter().filter(|p| (p.0 * 2.0) as i32 == c).fold((f32::MAX, f32::MIN), |m, p| (m.0.min(p.1), m.1.max(p.1)));
+        for c in 0..200 {
+            assert_eq!(ends(&fewer, c), ends(&points, c), "column {c}");
+        }
+        assert!(fewer.windows(2).all(|w| w[0].0 <= w[1].0), "in the order they come");
+        let sparse: Vec<(f32, f32)> = points.iter().step_by(100).copied().collect();
+        assert_eq!(f.thinned(&sparse), None, "few enough to draw as they are");
+    }
+
+    #[test]
+    fn strokes_side_by_side_that_touch_are_not_joined() {
+        let white = Color::hex(0xffffff);
+        let lines = |points: &[(f32, f32)]| {
+            let mut f = Frame::default();
+            f.begin(100.0, 100.0, 1.0, Color::hex(0));
+            let before = f.positions.len();
+            f.polyline(points, 1.0, white);
+            f.positions.len() - before
+        };
+        let one = lines(&[(10.0, 10.0), (10.0, 40.0)]);
+        assert_eq!(lines(&[(10.0, 10.0), (10.0, 40.0), (11.0, 30.0), (11.0, 60.0)]), 2 * one, "the second passes the first's end");
+        assert_eq!(lines(&[(10.0, 10.0), (10.0, 40.0), (11.0, 50.0), (11.0, 60.0)]), 3 * one, "a gap between them is joined");
+        assert_eq!(lines(&[(10.0, 10.0), (10.0, 40.0), (14.0, 30.0), (14.0, 60.0)]), 3 * one, "and so are two apart");
+    }
+
+    #[test]
     fn a_smooth_slanted_line_fades_out_at_its_edges() {
         let mut f = Frame::default();
         f.begin(100.0, 100.0, 1.0, Color::hex(0));
@@ -661,7 +732,7 @@ mod tests {
         f.smooth = true;
         f.smooth_line(10.0, 10.0, 90.0, 60.0, 2.0, white);
         assert_eq!(f.vertex_count(), 18, "a core and a fade each side");
-        let clear = f.colors.chunks(4).filter(|c| c[3] == 0).count();
+        let clear = f.colors.iter().filter(|c| c[3] == 0).count();
         assert_eq!(clear, 6, "the fades' outer edges are transparent");
         f.begin(100.0, 100.0, 1.0, Color::hex(0));
         f.smooth_line(10.0, 50.0, 90.0, 50.0, 2.0, white);
@@ -712,7 +783,7 @@ mod tests {
         f.rect(0.0, 0.0, 10.0, 10.0, Color::TRANSPARENT);
         assert_eq!(f.batches.len(), 2);
         assert_eq!((f.batches[0].count, f.batches[1].first, f.batches[1].count), (6, 6, 6));
-        assert_eq!(f.colors.len(), f.positions.len() * 2);
+        assert_eq!(f.colors.len() * 2, f.positions.len());
     }
 
     #[test]

@@ -889,7 +889,7 @@ mod tests {
         let quiet = Bar { time: 60_000, levels: vec![(100.0, 0.4, 0.1), (101.0, 0.05, 0.2)], ..Default::default() };
         paint(&mut f, &view, &[(0.0, &busy), (1.0, &quiet)], Options { mode: Mode::Split, value_area: false, stats: 0, profile: false }, 1.0);
         // The strongest cell of each bar carries the same weight on screen.
-        let alphas: Vec<u8> = f.colors.chunks_exact(4).map(|c| c[3]).collect();
+        let alphas: Vec<u8> = f.colors.iter().map(|c| c[3]).collect();
         let strongest = *alphas.iter().max().unwrap();
         let faintest = *alphas.iter().min().unwrap();
         assert!(strongest > 240, "the loudest level of a bar is filled: {strongest}");
@@ -993,7 +993,7 @@ mod tests {
             assert!(f.texts.is_empty(), "{mode:?}: no numbers on a few pixels");
             // A cell is two triangles, two for Split's halves; an outline would add four thin rectangles more.
             let cells = if mode == Mode::Split { 2 } else { 1 };
-            assert_eq!(f.colors.len() / 4, busy.levels.len() * 6 * cells, "{mode:?}: its own cells, every outline dropped");
+            assert_eq!(f.colors.len(), busy.levels.len() * 6 * cells, "{mode:?}: its own cells, every outline dropped");
         }
     }
 

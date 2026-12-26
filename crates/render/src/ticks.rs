@@ -1,6 +1,7 @@
 //! Where axis labels go.
 
 use tradoor_core::format::{push_clock, push_int};
+use tradoor_core::num::magnitude;
 use tradoor_core::time::{civil, DAY};
 
 use crate::scale::{PriceScale, ScaleMode};
@@ -9,7 +10,7 @@ pub fn nice_step(raw: f64) -> f64 {
     if !(raw.is_finite() && raw > 0.0) {
         return 1.0;
     }
-    let pow = 10f64.powi(raw.log10().floor() as i32);
+    let pow = 10f64.powi(magnitude(raw));
     [1.0, 2.0, 2.5, 5.0, 10.0].into_iter().map(|m| m * pow).find(|s| *s >= raw * (1.0 - 1e-9)).unwrap_or(10.0 * pow)
 }
 
@@ -54,7 +55,7 @@ pub fn step_decimals(ticks: &[f64]) -> usize {
     if !step.is_finite() || step <= 0.0 {
         return 2;
     }
-    ((-step.log10()).ceil().max(0.0) as usize).min(8)
+    (-magnitude(step)).clamp(0, 8) as usize
 }
 
 /// How significant a bar boundary is: a new year outranks a new month, and so on

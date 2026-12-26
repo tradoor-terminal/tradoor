@@ -5,6 +5,7 @@
 
 use crate::format::{fixed, plain};
 use crate::indicators::{self, Series};
+use crate::line::Line;
 use crate::time::{london, new_york, weekday, week_index, month_index, year_of, DAY, HOUR, MINUTE};
 use crate::Candle;
 
@@ -392,7 +393,7 @@ pub struct StudyLine {
     pub key: &'static str,
     pub label: String,
     pub kind: LineType,
-    pub values: Series,
+    pub values: Line,
     pub style: LineStyle,
     pub pattern: Pattern,
     /// Fixed colour for lines told apart BY colour; otherwise the chart's palette.
@@ -410,7 +411,7 @@ pub struct StudyLine {
 
 impl StudyLine {
     fn line(key: &'static str, label: impl Into<String>, values: Series) -> Self {
-        Self { key, label: label.into(), kind: LineType::Line, values, style: LineStyle::Solid, pattern: Pattern::Solid, color: None, width: 1.0, badge: true, rgba: None, bar_rgba: None, dots: false }
+        Self { key, label: label.into(), kind: LineType::Line, values: values.into(), style: LineStyle::Solid, pattern: Pattern::Solid, color: None, width: 1.0, badge: true, rgba: None, bar_rgba: None, dots: false }
     }
 
     fn inked(key: &'static str, label: &'static str, values: Series, color: &'static str) -> Self {
@@ -1047,7 +1048,7 @@ pub fn open_interest_live(spec: &StudySpec, study: &mut ComputedStudy, candles: 
     let bar = bar.map(|b| if spec.param(1) == 1 { b.map(|v| v * close) } else { b });
     for line in &mut study.lines {
         let k = ["open", "high", "low", "close"].iter().position(|key| *key == line.key).unwrap_or(3);
-        line.values[n - 1] = bar.map(|b| b[k]);
+        line.values.change(n - 1)[n - 1] = bar.map(|b| b[k]);
     }
     if let Some(last) = study.candles.last_mut() {
         *last = bar;
@@ -1289,7 +1290,7 @@ fn anchored_vwap(candles: &[Candle]) -> Vec<StudyLine> {
     let colored = |key, label, anchor, color, width| StudyLine { color: Some(color), width, ..StudyLine::line(key, label, anchored(candles, anchor).0) };
     let mut session = colored("session", "Session", 0, "#2962ff", 1.0);
     if !intraday {
-        session.values.fill(None);
+        session.values.change(0).fill(None);
     }
     vec![session, colored("weekly", "Weekly", 1, "#ffa726", 2.0), colored("monthly", "Monthly", 2, "#e040fb", 2.0), colored("yearly", "Yearly", 3, "#e8e8e8", 2.0)]
 }

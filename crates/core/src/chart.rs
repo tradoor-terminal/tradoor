@@ -3,6 +3,7 @@
 
 use crate::indicators::profile::{session_profile, session_start_back, ProfileBasis, ProfileOptions, SessionProfile};
 use crate::indicators::{cross_at, ema, Series};
+use crate::line::Line;
 use crate::{Candle, ChartTimeframe, Interval};
 use crate::time::{DAY, WEEK};
 
@@ -14,8 +15,8 @@ pub struct Cross {
 }
 
 pub struct EngineSeries {
-    pub ema12: Series,
-    pub ema25: Series,
+    pub ema12: Line,
+    pub ema25: Line,
     /// Raw EMA 12/25 crossings, by the same strict definition `ta.crossover` uses.
     pub crosses: Vec<Cross>,
 }
@@ -27,7 +28,7 @@ pub fn engine_series(candles: &[Candle]) -> EngineSeries {
 /// The same with the reader's lengths: the ribbon's fast and slow.
 pub fn engine_series_with(candles: &[Candle], (fast, slow): (usize, usize)) -> EngineSeries {
     let close: Series = candles.iter().map(|c| Some(c.close)).collect();
-    let (ema12, ema25) = (ema(&close, fast), ema(&close, slow));
+    let (ema12, ema25) = (ema(&close, fast).into(), ema(&close, slow).into());
     let mut out = EngineSeries { ema12, ema25, crosses: Vec::new() };
     out.cross_from(0);
     out
@@ -50,7 +51,7 @@ impl EngineSeries {
         for (series, len) in [(&mut self.ema12, fast), (&mut self.ema25, slow)] {
             let Some(before) = series[n - 2] else { return false };
             let alpha = 2.0 / (len as f64 + 1.0);
-            series[n - 1] = Some(alpha * last.close + (1.0 - alpha) * before);
+            series.change(n - 1)[n - 1] = Some(alpha * last.close + (1.0 - alpha) * before);
         }
         if self.crosses.last().is_some_and(|c| c.index == n - 1) {
             self.crosses.pop();
@@ -65,8 +66,9 @@ impl EngineSeries {
     /// where a bar before has an average to come yet: work out the whole.
     pub fn extend_from(&mut self, candles: &[Candle], lengths: (usize, usize), cut: usize, from: usize) -> bool {
         for line in [&mut self.ema12, &mut self.ema25] {
-            cut_front(line, cut);
-            line.truncate(from);
+            let values = line.change(if cut > 0 { 0 } else { from });
+            cut_front(values, cut);
+            values.truncate(from);
         }
         if cut > 0 {
             // Every cross moved: those of the bars standing found again, a few thousand comparisons.
@@ -77,8 +79,8 @@ impl EngineSeries {
             self.crosses.pop();
         }
         for n in from + 1..=candles.len() {
-            self.ema12.push(None);
-            self.ema25.push(None);
+            self.ema12.change(n - 1).push(None);
+            self.ema25.change(n - 1).push(None);
             if !self.move_last(&candles[..n], lengths) {
                 return false;
             }

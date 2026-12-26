@@ -41,17 +41,20 @@ impl Color {
     pub fn parse(s: &str) -> Option<Self> {
         let s = s.trim();
         if let Some(hex) = s.strip_prefix('#') {
-            let v = |i: usize, len: usize| u8::from_str_radix(hex.get(i..i + len)?, 16).ok();
+            let mut v = 0;
+            for c in hex.chars() {
+                v = v << 4 | c.to_digit(16)?;
+            }
             return match hex.len() {
-                3 => Some(Self { r: v(0, 1)? * 17, g: v(1, 1)? * 17, b: v(2, 1)? * 17, a: 255 }),
-                6 => Some(Self { r: v(0, 2)?, g: v(2, 2)?, b: v(4, 2)?, a: 255 }),
-                8 => Some(Self { r: v(0, 2)?, g: v(2, 2)?, b: v(4, 2)?, a: v(6, 2)? }),
+                3 => Some(Self::hex((v >> 8) * 0x11_0000 + (v >> 4 & 15) * 0x1100 + (v & 15) * 0x11)),
+                6 => Some(Self::hex(v)),
+                8 => Some(Self::rgba(v)),
                 _ => None,
             };
         }
         let inner = s.strip_prefix("rgba(").or_else(|| s.strip_prefix("rgb("))?.strip_suffix(')')?;
         let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
-        let channel = |i: usize| parts.get(i)?.parse::<u8>().ok();
+        let channel = |i: usize| tradoor_core::format::whole::<u8>(parts.get(i)?);
         let alpha = match parts.get(3) {
             Some(a) => ((tradoor_core::format::parse_number(a)? as f32).within(0.0, 1.0) * 255.0).round() as u8,
             None => 255,
@@ -120,7 +123,10 @@ mod tests {
         assert_eq!(Color::parse("#a4c588cc"), Some(Color::hex(0xa4c588).with_alpha(0xcc)));
         assert_eq!(Color::parse("#fff"), Some(Color::hex(0xffffff)));
         assert_eq!(Color::parse("rgba(170, 253, 53, 0.2)"), Some(Color { r: 170, g: 253, b: 53, a: 51 }));
-        assert_eq!(Color::parse("red"), None);
+        assert_eq!(Color::parse("#1aF"), Some(Color::hex(0x11aaff)));
+        for wrong in ["red", "#", "#12", "#12345", "#12345g", "#+12345", "#123456789", "rgba(1, 2)", "rgb(256, 0, 0)"] {
+            assert_eq!(Color::parse(wrong), None, "{wrong}");
+        }
         assert_eq!(Color::hex(0xffffff).contrast_text(), Color::hex(0x0f0f0f));
     }
 

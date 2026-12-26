@@ -9,8 +9,8 @@
 //! prints, poor highs and lows, and how long each level has stayed untouched
 //! ("naked"). Painting only places it.
 
-use tradoor_core::num::Within;
-use tradoor_core::format::{format_price, format_turnover};
+use tradoor_core::num::{magnitude, Within};
+use tradoor_core::format::{format_price, format_turnover, whole};
 use tradoor_core::indicators::profile::value_area;
 use tradoor_core::indicators::tpo::{tpo_session, TpoOptions, TpoSession};
 use tradoor_core::time::{civil, london, new_york, weekday, DAY, HOUR, MINUTE};
@@ -119,7 +119,7 @@ impl Session {
                 let (a, b) = times.split_once('-')?;
                 let minutes = |s: &str| -> Option<i64> {
                     let s = s.replace(':', "");
-                    let (h, m) = (s.get(..2)?.parse::<i64>().ok()?, s.get(2..4)?.parse::<i64>().ok()?);
+                    let (h, m) = (whole::<i64>(s.get(..2)?)?, whole::<i64>(s.get(2..4)?)?);
                     (s.len() == 4 && h <= 24 && m < 60 && h * 60 + m <= 1440).then_some(h * 60 + m)
                 };
                 Some(Self { start: minutes(a)?, end: minutes(b)?, color: Color::parse(&format!("#{color}"))? })
@@ -205,7 +205,7 @@ impl Edits {
         let mut e = Self::default();
         for pair in raw.split(';') {
             let Some((key, list)) = pair.split_once('=') else { continue };
-            let times = list.split(',').filter_map(|t| t.trim().parse::<i64>().ok());
+            let times = list.split(',').filter_map(|t| whole::<i64>(t.trim()));
             match key.trim() {
                 "e" => e.expanded.extend(times),
                 "m" => e.merged.extend(times),
@@ -463,7 +463,7 @@ impl Settings {
             _ => None,
         };
         let color = || Color::parse(v);
-        let count = |lo: usize, hi: usize| v.parse::<usize>().ok().filter(|n| (lo..=hi).contains(n));
+        let count = |lo: usize, hi: usize| whole::<usize>(v).filter(|n| (lo..=hi).contains(n));
         let number = |lo: f64, hi: f64| tradoor_core::format::parse_number(v).filter(|n| (lo..=hi).contains(n));
         macro_rules! apply {
             ($slot:expr, $value:expr) => {
@@ -473,7 +473,7 @@ impl Settings {
             };
         }
         match key {
-            "rowTicks" => apply!(self.row_ticks, v.parse::<u32>().ok().filter(|n| *n <= 1_000_000)),
+            "rowTicks" => apply!(self.row_ticks, whole::<u32>(v).filter(|n| *n <= 1_000_000)),
             "profileColor" => apply!(self.profile_color, color().map(Some)),
             "blockMode" => apply!(
                 self.block_mode,
@@ -492,7 +492,7 @@ impl Settings {
             "endColor" => apply!(self.end_color, color().map(Some)),
             "hideText" => apply!(self.hide_text, flag()),
             "letters" => apply!(self.letters, flag()),
-            "spacing" => apply!(self.spacing, v.parse::<u32>().ok().filter(|n| *n <= 50)),
+            "spacing" => apply!(self.spacing, whole::<u32>(v).filter(|n| *n <= 50)),
             "sessions" => self.sessions = Session::parse_list(v),
             "sessionHeader" => apply!(self.session_header, flag()),
             "poc" => apply!(self.poc, flag()),
@@ -967,7 +967,7 @@ fn row_size(bars: &[Candle], tick: f64, row_ticks: u32) -> f64 {
     }
     // The nearest round number of ticks, not the next one up.
     let ticks = (raw / tick).max(1.0);
-    let pow = 10f64.powi(ticks.log10().floor() as i32);
+    let pow = 10f64.powi(magnitude(ticks));
     let off = |a: f64| (a / ticks).max(ticks / a);
     let best = [1.0, 2.0, 2.5, 5.0, 10.0].into_iter().map(|m| m * pow).min_by(|a, b| off(*a).total_cmp(&off(*b))).unwrap_or(1.0);
     tick * best.round().max(1.0)

@@ -10,6 +10,7 @@
 pub mod candle;
 pub mod chart;
 pub mod format;
+pub mod line;
 pub mod num;
 pub mod sort;
 pub mod indicators;

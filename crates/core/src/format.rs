@@ -9,7 +9,7 @@ pub const MAX_PRICE_DECIMALS: usize = 8;
 /// The decimals that show three figures of a value under one, `0.0000312`; `least` of any other.
 pub fn three_figures(v: f64, least: usize) -> usize {
     let a = v.abs();
-    if a > 0.0 && a < 1.0 { (3 + (-a.log10()) as usize).clamp(least, 16) } else { least }
+    if a > 0.0 && a < 1.0 { (3 + crate::num::magnitude(1.0 / a) as usize).clamp(least, 16) } else { least }
 }
 
 /// The most decimals a price of this size is written with: seven figures of one under
@@ -45,10 +45,15 @@ pub fn parse_number(s: &str) -> Option<f64> {
         if b[i] != b'e' && b[i] != b'E' {
             return None;
         }
-        scale += s.get(i + 1..)?.parse::<i32>().ok()?;
+        scale += whole::<i32>(s.get(i + 1..)?)?;
     }
     let v = if scale < 0 { mantissa / 10f64.powi(-scale) } else { mantissa * 10f64.powi(scale) };
     Some(if negative { -v } else { v })
+}
+
+/// A whole number of any kind, read by the one reader for all: each kind's own is as much wasm again.
+pub fn whole<T: TryFrom<i64>>(s: &str) -> Option<T> {
+    s.parse::<i64>().ok()?.try_into().ok()
 }
 
 /// `v` to `decimals` places, as `{v:.decimals$}` writes it: a tie goes to the even

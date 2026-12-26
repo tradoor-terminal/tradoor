@@ -12,9 +12,10 @@ if command -v wasm-opt >/dev/null 2>&1; then
   # Nothing is kept in the first kilobyte of memory, the far end of the stack's megabyte: told so, it folds
   # the additions before reads and writes into them. With its branches laid out anew and a round of -Os
   # before -Oz, three kilobytes less to download at the same speed, and a third of one more where a larger
-  # function with one caller stays its own. Not --generate-global-effects: smaller still, but a chart zoomed
-  # far out then takes a fifth longer to draw.
-  wasm-opt --low-memory-unused --flatten --rereloop -Os --converge -Oz --one-caller-inline-max-function-size 300 --strip-target-features --strip-producers --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals \
+  # function with one caller stays its own, and one of up to four steps goes where it is called. Reads and
+  # writes that all name one alignment, a hint no browser goes by, pack closer: more than another half. Not
+  # --generate-global-effects: smaller still, but a chart zoomed far out then takes a fifth longer to draw.
+  wasm-opt --low-memory-unused --flatten --rereloop -Os --converge -Oz --one-caller-inline-max-function-size 300 --always-inline-max-function-size 4 --dealign --strip-target-features --strip-producers --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals \
     -o web/src/wasm/pkg/tradoor_wasm_bg.wasm web/src/wasm/pkg/tradoor_wasm_bg.wasm
 fi
 # wasm-bindgen names each import by what it is and a hash, and each says which file it is from: some

@@ -96,23 +96,25 @@ pub fn lowest(src: &[Option<f64>], len: usize) -> Series {
 fn rolling_extreme(src: &[Option<f64>], len: usize, want_max: bool) -> Series {
     assert_len(len, "highest/lowest");
     let mut out = vec![None; src.len()];
-    let mut run = 0usize;
+    // The bars that may be the furthest yet, each further than those after it, from `head` on: a bar comes in once
+    // and goes out once, however long the window. Read whole for each bar, four windows took 130 ms of 170,000 bars.
+    let (mut best, mut head, mut start) = (Vec::<usize>::new(), 0, 0);
     for i in 0..src.len() {
-        if src[i].is_none() {
-            run = 0;
+        let Some(v) = src[i] else {
+            best.clear();
+            (head, start) = (0, i + 1);
             continue;
+        };
+        while best.len() > head && src[best[best.len() - 1]].is_none_or(|w| if want_max { w <= v } else { w >= v }) {
+            best.pop();
         }
-        run = (run + 1).min(len);
-        if run < len {
-            continue;
+        best.push(i);
+        if best[head] + len <= i {
+            head += 1;
         }
-        let mut acc = src[i].expect("checked");
-        for w in src[i + 1 - len..=i].iter().map(|v| v.expect("inside a valid run")) {
-            if if want_max { w > acc } else { w < acc } {
-                acc = w;
-            }
+        if start + len <= i + 1 {
+            out[i] = src[best[head]];
         }
-        out[i] = Some(acc);
     }
     out
 }
@@ -168,6 +170,30 @@ mod tests {
         (0..src.len())
             .map(|i| (i + 1 >= len).then(|| src[i + 1 - len..=i].iter().sum::<f64>() / len as f64))
             .collect()
+    }
+
+    #[test]
+    fn rolling_highs_and_lows_are_those_of_each_window_read_whole() {
+        let mut seed = 7u64;
+        let mut random = |n: u64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) % n
+        };
+        // Up and down, gaps, stretches all the same, long climbs and falls.
+        let mut v = 500.0;
+        let src: Vec<Option<f64>> = (0..3_000)
+            .map(|i| {
+                v += if i % 900 < 300 { 1.0 } else if i % 900 < 600 { -1.0 } else { random(3) as f64 - 1.0 };
+                (random(97) > 0).then_some(v)
+            })
+            .collect();
+        for len in [1, 2, 9, 26, 52, 400] {
+            let whole = |i: usize, f: fn(f64, f64) -> f64| -> Option<f64> { src.get((i + 1).checked_sub(len)?..=i)?.iter().copied().collect::<Option<Vec<f64>>>()?.into_iter().reduce(f) };
+            let (high, low) = (highest(&src, len), lowest(&src, len));
+            for i in 0..src.len() {
+                assert_eq!((high[i], low[i]), (whole(i, f64::max), whole(i, f64::min)), "bar {i} of {len}");
+            }
+        }
     }
 
     #[test]

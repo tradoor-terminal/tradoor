@@ -143,7 +143,7 @@ impl Gl {
         // with no allocation in between that could move WASM memory.
         unsafe {
             let positions = js_sys::Float32Array::view(&frame.positions);
-            let colors = js_sys::Uint8Array::view(&frame.colors);
+            let colors = js_sys::Uint8Array::view(frame.colors.as_flattened());
             gl.bind_buffer(GL::ARRAY_BUFFER, Some(&self.positions));
             if grow {
                 gl.buffer_data_with_i32(GL::ARRAY_BUFFER, (self.capacity * 8) as i32, GL::DYNAMIC_DRAW);
@@ -222,7 +222,7 @@ pub fn fill_triangles(ctx: &web_sys::OffscreenCanvasRenderingContext2d, frame: &
             ctx.clip();
         }
         let (first, last) = (batch.first as usize, (batch.first + batch.count) as usize);
-        let mut run: Option<&[u8]> = None;
+        let mut run = None;
         // A path is begun and not yet filled.
         let mut open = false;
         let mut second = false;
@@ -231,7 +231,7 @@ pub fn fill_triangles(ctx: &web_sys::OffscreenCanvasRenderingContext2d, frame: &
                 break;
             }
             // A triangle is one colour: the engine gives its three vertices the same.
-            let color = &c[v * 4..v * 4 + 4];
+            let color = c[v];
             if run != Some(color) {
                 if open {
                     ctx.fill();
@@ -248,7 +248,7 @@ pub fn fill_triangles(ctx: &web_sys::OffscreenCanvasRenderingContext2d, frame: &
                 second = false;
                 continue;
             }
-            if v + 5 < last && c[v * 4 + 12..v * 4 + 16] == *color && a.1 == b.1 && a.0 == d.0 && b.0 > a.0 && d.1 > a.1 && at(v + 3) == b && at(v + 4) == (b.0, d.1) && at(v + 5) == d {
+            if v + 5 < last && c[v + 3] == color && a.1 == b.1 && a.0 == d.0 && b.0 > a.0 && d.1 > a.1 && at(v + 3) == b && at(v + 4) == (b.0, d.1) && at(v + 5) == d {
                 ctx.fill_rect(a.0, a.1, b.0 - a.0, d.1 - a.1);
                 second = true;
                 continue;

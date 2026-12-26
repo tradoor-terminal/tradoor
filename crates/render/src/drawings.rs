@@ -802,7 +802,7 @@ pub fn significant(value: f64) -> String {
     } else if abs == 0.0 {
         "0".into()
     } else {
-        let decimals = (2 - abs.log10().floor() as i32).max(0) as usize;
+        let decimals = (2 - tradoor_core::num::magnitude(abs)).max(0) as usize;
         fixed(value, decimals)
     }
 }

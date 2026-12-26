@@ -604,11 +604,10 @@ pub fn still(frame: &Frame) -> Value {
         let (mut v, end) = (b.first as usize, (b.first + b.count) as usize);
         while v + 3 <= end {
             // A triangle is one colour, its first vertex's.
-            let color = |v: usize| -> [u8; 4] { std::array::from_fn(|i| frame.colors[v * 4 + i]) };
-            let c = color(v);
+            let c = frame.colors[v];
             let [p0, p1, p2] = [point(v), point(v + 1), point(v + 2)];
             // Two that share an edge and lie either side of it are one four-sided shape: a bar, or a piece of a line.
-            let quad = (v + 6 <= end && color(v + 3) == c && point(v + 3) == p1 && point(v + 5) == p2).then(|| point(v + 4)).filter(|p3| turn(p0, p1, p2) * turn(p1, *p3, p2) > 0.0);
+            let quad = (v + 6 <= end && frame.colors[v + 3] == c && point(v + 3) == p1 && point(v + 5) == p2).then(|| point(v + 4)).filter(|p3| turn(p0, p1, p2) * turn(p1, *p3, p2) > 0.0);
             if shapes.last().is_none_or(|(at, had, _)| *at != clip || *had != c) {
                 shapes.push((clip, c, String::new()));
             }

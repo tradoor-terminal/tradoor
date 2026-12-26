@@ -449,7 +449,7 @@ fn series(source: &Source, candles: &[Candle], studies: &[ComputedStudy]) -> Res
             let Some(study) = studies.iter().find(|s| s.id == id) else { return fail("its study is not worked out", &id) };
             let Some(line) = study.lines.iter().find(|l| l.key == key.as_str()) else { return fail("the study has no such line", &source.text()) };
             // Lines drawn ahead of the bars (the cloud's leading spans) run past the last one.
-            let mut values = line.values.clone();
+            let mut values = line.values.to_vec();
             values.resize(candles.len(), None);
             values
         }
@@ -703,7 +703,7 @@ mod tests {
         let study = |values: &[f64]| {
             let spec = parse_studies("rsi:14", 1).pop().unwrap();
             let mut s = compute_study(&spec, &candles);
-            s.lines[0].values = values.iter().map(|v| Some(*v)).collect();
+            s.lines[0].values = values.iter().map(|v| Some(*v)).collect::<Series>().into();
             s
         };
         let rule = |text: &str| Rule::parse(text).unwrap().evaluate(&candles, &[study(&line)]).unwrap();
