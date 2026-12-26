@@ -915,6 +915,6 @@ a.om-wallet { text-decoration: none; }
 .om-remind { display: flex; gap: 6px; }
 .om-remind .dbtn { display: inline-flex; align-items: center; height: 26px; border-radius: 4px; white-space: nowrap; }
 .om-remind .dbtn > span { text-box: trim-both cap alphabetic; }
-/* Connect with Bybit: its words in the exact middle. */
+/* Connect with Bybit or Bitget: its words in the exact middle. */
 .om-oauth { display: inline-flex; align-items: center; justify-content: center; }
 .om-oauth > span { text-box: trim-both cap alphabetic; }

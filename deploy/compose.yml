@@ -33,6 +33,9 @@ x-app: &app
     # Connect with Bybit (broker OAuth): both, from Bybit's OAuth admin page, or no button.
     TRADOOR_BYBIT_CLIENT_ID: ${TRADOOR_BYBIT_CLIENT_ID:-}
     TRADOOR_BYBIT_CLIENT_SECRET: ${TRADOOR_BYBIT_CLIENT_SECRET:-}
+    # Connect with Bitget (its Fast API): both, or no button (see env.example).
+    TRADOOR_BITGET_CLIENT_ID: ${TRADOOR_BITGET_CLIENT_ID:-}
+    TRADOOR_BITGET_PRIVATE_KEY: ${TRADOOR_BITGET_PRIVATE_KEY:-}
     TRADOOR_SITE_URL: ${TRADOOR_SITE_URL:-}
     # Where the recorder and backfill read exchanges' own names for markets.
     TRADOOR_CATALOG_URL: http://server:8080/api/catalog

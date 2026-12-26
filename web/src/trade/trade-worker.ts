@@ -457,6 +457,8 @@ async function handle(m: ToWorker): Promise<{ error: string | null; data?: unkno
       return { error: 'This exchange connects with a wallet' };
     case 'bybitOauth':
       return { error: await (await import('./venues/bybit')).bybitOauth(m.label, m.code, keep, env) };
+    case 'bitgetOauth':
+      return { error: await (await import('./venues/bitget')).bitgetOauth(m.label, m.serial, keep, env.auth) };
     case 'lighterKey':
       return { error: null, data: await lighterKey(m.network, m.owner, m.accountIndex, m.apiKeyIndex) };
     case 'lighterRegister':

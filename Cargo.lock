@@ -2944,6 +2944,7 @@ name = "tradoor-server"
 version = "0.16.1"
 dependencies = [
  "anyhow",
+ "aws-lc-rs",
  "axum",
  "base64 0.22.1",
  "brotli",

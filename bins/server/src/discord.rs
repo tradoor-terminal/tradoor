@@ -442,7 +442,7 @@ fn strip(message: &str, secret: &str) -> String {
 /// The site a request came from, to send Discord back to the same one: the
 /// page's own origin. Discord itself refuses any redirect not registered with
 /// the application, so this cannot send a reader anywhere else.
-fn origin(headers: &HeaderMap) -> Option<String> {
+pub fn origin(headers: &HeaderMap) -> Option<String> {
     let origin = headers.get("origin")?.to_str().ok()?;
     let ok = (origin.starts_with("https://") || origin.starts_with("http://localhost:") || origin.starts_with("http://127.0.0.1:")) && !origin[8..].contains('/');
     ok.then(|| origin.to_string())

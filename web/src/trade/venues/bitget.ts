@@ -87,8 +87,9 @@ const RELAY_MS = 20_000;
 
 const wsOrigin = () => self.location.origin.replace(/^http/, 'ws');
 
-/** A socket, open: Bitget's own unless Bitget is blocked here, else tradoor's relay to it. */
-async function openSocket(direct: string, relayed: () => Promise<string>): Promise<WebSocket> {
+/** A socket, open: Bitget's own unless Bitget is blocked here, else tradoor's relay to it. `through`: a key bound to tradoor's server is good from there alone, so its line never moves. */
+async function openSocket(direct: string, relayed: () => Promise<string>, through = false): Promise<WebSocket> {
+  if (through) return opened(await relayed(), RELAY_MS);
   if (!ROUTE.blocked) {
     const ws = await opened(direct, DIRECT_MS).catch(() => null);
     if (ws) return ws;
@@ -135,13 +136,13 @@ async function getPublic(url: string): Promise<Response> {
 }
 
 /** A private socket, logged in: resolves once Bitget says so, rejects with its words. */
-function login(network: Network, auth: () => Record<string, string>, c: Creds): Promise<WebSocket> {
+function login(network: Network, auth: () => Record<string, string>, c: Creds, through = false): Promise<WebSocket> {
   const attempt = async (unit: 'ms' | 's') => {
     let ws: WebSocket;
     try {
-      ws = await openSocket(`${BITGET[network].ws}/private`, () => privateRelay(auth, network));
+      ws = await openSocket(`${BITGET[network].ws}/private`, () => privateRelay(auth, network), through);
     } catch (e) {
-      throw new Unreached(`Bitget could not be reached${ROUTE.blocked ? ', nor through tradoor' : ''}: ${e instanceof Error ? e.message : e}`);
+      throw new Unreached(`Bitget could not be reached${ROUTE.blocked && !through ? ', nor through tradoor' : ''}: ${e instanceof Error ? e.message : e}`);
     }
     return new Promise<WebSocket>((resolve, reject) => {
       const timer = setTimeout(() => (ws.close(), reject(new Unreached('Bitget did not answer the login'))), 10_000);
@@ -709,7 +710,7 @@ export class BitgetConn implements Conn {
   }
 
   /** A socket of the account's, logged in. */
-  private line = async () => login(this.hub.network, this.hub.env.auth, await this.creds());
+  private line = async () => login(this.hub.network, this.hub.env.auth, await this.creds(), !!this.ref.bound);
 
   private async connect() {
     if (this.stopped) return;
@@ -1603,7 +1604,8 @@ export const fixed = (v: number, decimals: number) => v.toFixed(Math.max(0, Math
 
 /**
  * A key made on Bitget's API page, pasted: kept once Bitget takes a login
- * signed with it and shows its unified account. `keep` is the worker's.
+ * signed with it and shows its unified account. `keep` is the worker's. `bound`:
+ * one Bitget made for tradoor, tried through its server.
  */
 export async function bitgetImport(
   network: Network,
@@ -1613,12 +1615,13 @@ export async function bitgetImport(
   passphrase: string,
   keep: (ref: Omit<AccountRef, 'id' | 'created'>, secret?: Uint8Array) => Promise<string | null>,
   auth: () => Record<string, string>,
+  bound = false,
 ): Promise<string | null> {
   const c: Creds = { k: apiKey.trim(), s: secret.trim(), p: passphrase };
   if (!c.k || !c.s || !c.p) return 'The API key, its secret and its passphrase are all needed';
   let ws: WebSocket;
   try {
-    ws = await login(network, auth, c);
+    ws = await login(network, auth, c, bound);
   } catch (e) {
     return e instanceof Error ? e.message : String(e);
   }
@@ -1636,10 +1639,30 @@ export async function bitgetImport(
   if (uta) return uta;
   const bytes = enc.encode(JSON.stringify(c));
   try {
-    return await keep({ venue: 'bitget', network, owner: c.k, label, mode: 'trade', agent: c.k, validUntil: 0 }, bytes);
+    return await keep({ venue: 'bitget', network, owner: c.k, label, mode: 'trade', agent: c.k, validUntil: 0, ...(bound ? { bound } : {}) }, bytes);
   } finally {
     bytes.fill(0);
   }
+}
+
+/** How long the owner has to agree on Bitget's page: the server lets the try go then. */
+const CONSENT_MS = 10 * 60_000;
+
+/** Connect with Bitget: the key Bitget makes for tradoor, waited for at tradoor's server, then tried and kept here, in the worker. */
+export async function bitgetOauth(label: string, serial: string, keep: Parameters<typeof bitgetImport>[5], auth: () => Record<string, string>): Promise<string | null> {
+  const until = Date.now() + CONSENT_MS;
+  while (Date.now() < until) {
+    // The server holds the question for twenty seconds. A line lost meanwhile, as a phone goes to sleep, is asked again.
+    const res = await fetch('/api/oauth/bitget/key', { method: 'POST', headers: { ...auth(), 'content-type': 'application/json' }, body: JSON.stringify({ serial }) }).catch(() => null);
+    if (!res || res.status === 202 || res.status === 429 || res.status >= 500) {
+      if (res?.status !== 202) await new Promise((done) => setTimeout(done, 2000));
+      continue;
+    }
+    const j = await res.json().catch(() => null);
+    if (!res.ok || typeof j?.api_key !== 'string' || typeof j?.api_secret !== 'string' || typeof j?.passphrase !== 'string') return j?.error ?? `tradoor's server answered ${res.status}`;
+    return bitgetImport('mainnet', label, j.api_key, j.api_secret, j.passphrase, keep, auth, true);
+  }
+  return 'Bitget gave no answer: press Connect with Bitget again';
 }
 
 /** Bitget's funding records, by margin mode and way: in is taken, out paid. */

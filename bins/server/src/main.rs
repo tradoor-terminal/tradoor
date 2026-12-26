@@ -63,6 +63,7 @@ mod span;
 mod telegram;
 mod trade_counts;
 mod trade_relay;
+mod bitget_oauth;
 mod bybit_oauth;
 mod trades;
 mod training;

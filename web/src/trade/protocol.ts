@@ -98,7 +98,7 @@ export interface AccountRef {
   apiKeyIndex?: number;
   /** When the exchange stops taking the key, ms; 0 for never. */
   validUntil: number;
-  /** Bybit: a key Bybit made for tradoor by Connect with Bybit, bound to tradoor's server, so every request of it goes through there. */
+  /** Bybit, Bitget: a key the exchange made for tradoor by Connect with Bybit or Bitget, bound to tradoor's server, so every request of it goes through there. */
   bound?: boolean;
   created: number;
   /** The tradoor account it is kept for (the server's one-way name of it): shown and opened only while that account is signed in. */
@@ -422,6 +422,7 @@ export type ToWorker =
   | { t: 'apiKey'; id: number; venue: Venue; network: Network; label: string; apiKey: string; secret: string; passphrase: string }
   /** Bybit's code from its consent page: tradoor's server trades it for a key, which comes to the worker alone. */
   | { t: 'bybitOauth'; id: number; label: string; code: string }
+  | { t: 'bitgetOauth'; id: number; label: string; serial: string }
   | { t: 'lighterKey'; id: number; network: Network; owner: string; accountIndex: number; apiKeyIndex: number }
   | { t: 'lighterRegister'; id: number; network: Network; owner: string; label: string; accountIndex: number; apiKeyIndex: number; l1Sig: string }
   | { t: 'rename'; account: string; label: string }

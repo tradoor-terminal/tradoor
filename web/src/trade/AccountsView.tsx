@@ -6,9 +6,10 @@
  * without an order, and a way to remove every key at once.
  */
 import { createEffect, createSignal, For, type JSX, Show } from 'solid-js';
-import { addWatch, clearPassphrase, connectApiKey, connectBybitOauth, connectHyperliquid, connectLighter, importKey, isRead, KEY_DAYS, lock, makeKeyPair, remove, removeAll, rename, setGuards, setPassphrase, trade, unlock } from './client';
+import { addWatch, clearPassphrase, connectApiKey, connectBitgetOauth, connectBybitOauth, connectHyperliquid, connectLighter, importKey, isRead, KEY_DAYS, lock, makeKeyPair, remove, removeAll, rename, setGuards, setPassphrase, trade, unlock } from './client';
 import { walletChoices, type WalletChoice } from './wallet';
-import { consent, oauthSetup, type OauthSetup } from './bybit-oauth';
+import { bitgetConsent, bitgetOauthOpen } from './bitget-oauth';
+import { consent, oauthSetup } from './bybit-oauth';
 import { short } from './format';
 import { EXCHANGES, ExchangeLogo } from '../lib/exchanges';
 import { VenueLogo } from './venue-logo';
@@ -420,19 +421,21 @@ function ApiKeyAccount(props: { venue: Venue; onNetwork?: (n: NetTag) => void; o
   const [done, setDone] = createSignal('');
   const name = () => label().trim() || `${info().name} ${trade.accounts().filter((a) => a.venue === props.venue).length + 1}`;
   const page = () => KEY_PAGE[props.venue];
-  /** Connect with Bybit, where this server has it set up for this account. */
-  const [oauth, setOauth] = createSignal<OauthSetup | null>(null);
-  if (props.venue === 'bybit') void oauthSetup().then(setOauth);
+  /** Connect with Bybit or Bitget, where this server has it set up for this account: what a press does, and why it failed. */
+  const [oauth, setOauth] = createSignal<(() => Promise<string | null>) | null>(null);
+  const why = (e: Error) => e.message;
+  if (props.venue === 'bybit') void oauthSetup().then((s) => s && setOauth(() => () => consent(s).then((code) => connectBybitOauth(name(), code), why)));
+  if (props.venue === 'bitget') void bitgetOauthOpen().then((open) => open && setOauth(() => () => bitgetConsent().then((serial) => connectBitgetOauth(name(), serial), why)));
   const [waiting, setWaiting] = createSignal(false);
-  const viaBybit = async (s: OauthSetup) => {
+  const viaOauth = async (press: () => Promise<string | null>) => {
     setError('');
     setDone('');
     setWaiting(true);
     // The window opens in the press itself, before anything is waited for.
-    const no = await consent(s).then((code) => connectBybitOauth(name(), code), (e: Error) => e.message);
+    const no = await press();
     setWaiting(false);
     if (no) return setError(no);
-    setDone('Connected with Bybit');
+    setDone(`Connected with ${info().name}`);
     setLabel('');
     props.onDone?.();
   };
@@ -472,13 +475,13 @@ function ApiKeyAccount(props: { venue: Venue; onNetwork?: (n: NetTag) => void; o
         <input class="om-input" placeholder={name()} maxlength="40" value={label()} onInput={(e) => setLabel(e.currentTarget.value)} />
       </label>
       <Show when={network() === 'mainnet' && oauth()}>
-        {(s) => (
+        {(press) => (
           <>
-            <button class="om-primary om-oauth" disabled={waiting() || busy()} onClick={() => void viaBybit(s())}>
-              <span>{waiting() ? tl('Waiting for Bybit…') : tl('Connect with Bybit')}</span>
+            <button class="om-primary om-oauth" disabled={waiting() || busy()} onClick={() => void viaOauth(press())}>
+              <span>{waiting() ? tlf('Waiting for {0}…', info().name) : tlf('Connect with {0}', info().name)}</span>
             </button>
-            <p class="dim om-note">{tl("Bybit asks you to agree, then makes a key for tradoor. It is kept only if it trades and cannot withdraw. Bybit hands it to tradoor's server once, which passes it to this browser and keeps nothing; its requests go through tradoor's server.")}</p>
-            <p class="dim om-note">{tl('Or paste a key you made on Bybit:')}</p>
+            <p class="dim om-note">{tl(props.venue === 'bitget' ? "Bitget asks you to agree, then makes a key for tradoor that trades and cannot withdraw. Bitget hands it to tradoor's server once, which passes it to this browser and keeps nothing; its requests go through tradoor's server." : "Bybit asks you to agree, then makes a key for tradoor. It is kept only if it trades and cannot withdraw. Bybit hands it to tradoor's server once, which passes it to this browser and keeps nothing; its requests go through tradoor's server.")}</p>
+            <p class="dim om-note">{tlf('Or paste a key you made on {0}:', info().name)}</p>
           </>
         )}
       </Show>
