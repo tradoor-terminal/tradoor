@@ -24,6 +24,7 @@ import type { Levels } from '../lib/footprint';
 import type { Resume } from '../lib/fp-feed';
 import { formulaRuns } from '../lib/formulas';
 import { keepTouch } from '../lib/glass';
+import { FRAME_MS, glideShare } from '../lib/glide';
 import { recordable, recordedMarkets, recordedNow, recorderSettings } from '../lib/fp-settings';
 /** The recorder, the trade streams and the minute book: a chunk of its own, loaded when a chart needs one (lib/fp-kit). */
 type FpKit = typeof import('../lib/fp-kit');
@@ -194,8 +195,6 @@ const TOOL_STEPS: Record<string, string> = {
 
 /** A wheel delta this large is a mouse's notch, glided out when zoom is smooth; a trackpad's are smaller. */
 const WHEEL_NOTCH = 40;
-/** The share of a notch still to come that each frame takes: about a fifth of a second a notch. */
-const WHEEL_GLIDE = 0.35;
 
 /** The reader's default views, one for each kind of chart, set from the chart menu; each chart is told the one for what it draws. */
 const [viewDefaults, setViewDefaults] = createSignal(Object.fromEntries(VIEW_KINDS.map((k) => [k, parseView(readPref(viewDefaultKey(k))) ? readPref(viewDefaultKey(k)) : null])) as Record<ViewKind, string | null>);
@@ -1133,15 +1132,21 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
      * With Smooth zoom (Settings, General), a mouse wheel's notch is glided out over
      * a few frames: each takes a share of what is left, so it eases out and adds up
      * to the notch. A trackpad's small deltas go straight through either way.
+     * `at` is when the last frame came; the first has none before it, and counts as
+     * long as the last one of the glide before (`ms`).
      */
-    const glide = { x: 0, y: 0, dx: 0, dy: 0, all: false, pin: false, frame: 0 };
-    const glideStep = () => {
-      const take = (v: number) => (Math.abs(v) < 1 ? v : v * WHEEL_GLIDE);
+    const glide = { x: 0, y: 0, dx: 0, dy: 0, all: false, pin: false, frame: 0, at: 0, ms: FRAME_MS };
+    const glideStep = (now: number) => {
+      const share = glideShare(glide.at ? now - glide.at : glide.ms);
+      if (glide.at) glide.ms = Math.min(now - glide.at, FRAME_MS);
+      glide.at = now;
+      const take = (v: number) => (Math.abs(v) < 1 ? v : v * share);
       const [dx, dy] = [take(glide.dx), take(glide.dy)];
       glide.dx -= dx;
       glide.dy -= dy;
       send({ t: 'wheel', id: sid, x: glide.x, y: glide.y, dx, dy, all: glide.all, pin: glide.pin });
-      glide.frame = glide.dx !== 0 || glide.dy !== 0 ? requestAnimationFrame(glideStep) : 0;
+      if (glide.dx !== 0 || glide.dy !== 0) glide.frame = requestAnimationFrame(glideStep);
+      else glide.frame = glide.at = 0;
     };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
