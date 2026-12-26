@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "check": "tsc --noEmit",
     "test": "deno test --quiet --allow-read=src/wasm,public/moved.js",
+    "test:core": "deno test --quiet --allow-read=src/wasm src/trade/venues/bybit.test.ts src/trade/venues/cex.test.ts src/trade/venues/cex.algos.test.ts src/trade/venues/unread.test.ts src/trade/venues/usdc.test.ts src/trade/venues/small-price.test.ts src/trade/venues/mmr.venues.test.ts -- core=rust",
     "size": "size-limit"
   },
   "size-limit": [
@@ -78,6 +79,12 @@
       "name": "lighter signer wasm",
       "path": "dist/assets/lighter-*.wasm",
       "limit": "24 kB",
+      "gzip": true
+    },
+    {
+      "name": "order core wasm",
+      "path": "dist/assets/order-*.wasm",
+      "limit": "155 kB",
       "gzip": true
     }
   ],

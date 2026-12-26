@@ -381,7 +381,8 @@ export class CoreConn implements Conn {
   childCancel = (children: Child[], what: string | null) => this.ask({ do: 'childCancel', children, what });
   childLook = (child: Child): Promise<Look> => this.ask({ do: 'childLook', child }).then((l) => (l === FELL ? 'unanswered' : (l as Look)));
   childState = (child: Child): ChildNow => this.core.look({ of: 'child', account: this.is.id, id: child.id }) ?? { open: false, remaining: 0, filled: 0, avg: 0, known: false };
-  childId = (_coin: string, market = false): string => this.core.look({ of: 'id', account: this.is.id, market }) ?? '';
+  // Never none: an algo keeps it, and may ask while the core starts again.
+  childId = (_coin: string, market = false): string => this.core.look({ of: 'id', account: this.is.id, market }) ?? clientId('', market);
   tick = (coin: string): number => this.hub.markets.get(coin)?.tick ?? 0;
   history = (): Promise<PastOrder[]> => this.core.ask({ do: 'history', account: this.is.id }).then(thrown);
   fundingHistory = (since: number): Promise<FundingPay[]> => this.core.ask({ do: 'funding', account: this.is.id, since }).then(thrown).then((list: FundingPay[]) => list.map((p) => ({ ...p, rate: p.rate ?? NaN })));

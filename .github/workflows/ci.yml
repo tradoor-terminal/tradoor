@@ -70,7 +70,9 @@ jobs:
       - name: Rust tests
         env:
           TRADOOR_TEST_DATABASE_URL: postgres://tradoor:tradoor@localhost:5432/tradoor_scenarios
-        run: cargo test --workspace --exclude tradoor-wasm --locked
+        run: |
+          cargo test --workspace --exclude tradoor-wasm --locked
+          cargo test -p tradoor-order --features checks --locked
 
       - name: Chart engine (WASM)
         run: ./scripts/build-wasm.sh
@@ -86,6 +88,10 @@ jobs:
       - name: Web tests
         working-directory: web
         run: deno task test
+
+      - name: Order tests on the Rust core
+        working-directory: web
+        run: deno task test:core
 
       - name: Web build
         working-directory: web

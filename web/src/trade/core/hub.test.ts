@@ -224,7 +224,8 @@ test('a core that stops on a fault answers what was under way, says so, and is o
     assertMatch(told[0]!, /asked for by a test/);
     assertEquals(await until(clock, under), FELL);
     assertEquals(says.at(-1).message, "Bybit: tradoor's order core stopped on a fault of its own and is starting again. Check your orders");
-    // Asked while it is down: refused in words, nothing sent.
+    // Asked while it is down: an id is an id all the same; the rest is refused in words, nothing sent.
+    assertMatch(c.childId('BTC'), /^td[0-9a-z]{9,}$/);
     assertEquals(await until(clock, c.cancel([{ coin: 'BTC', oid: 1 }])), FELL);
     says.length = 0;
     await clock.advance(20_000);
