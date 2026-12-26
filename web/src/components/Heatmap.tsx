@@ -298,7 +298,7 @@ export function Heatmap(own: HeatmapProps) {
   const sideColors = createMemo(() => sides().map((c) => rampOf(sideStops(hex(c)), light())));
   /** The colormap, then bids' and asks' ramps, 256 each, as the worker takes them. */
   const lut = () => words([...colors(), ...sideColors()[0]!, ...sideColors()[1]!]);
-  createEffect(() => post({ t: 'set', id, market: tapeKey(markets()), settings: settings(), lut: lut(), colors: colors().map(css), sides: sides(), bg: props.background, barMs: props.barMs, ...size() }));
+  createEffect(() => post({ t: 'set', id, market: tapeKey(markets()), settings: settings(), lut: lut(), colors: colors().map(css), sides: sides(), bg: props.background, barMs: props.barMs, axisLeft: own.panel.axisLeft === true, ...size() }));
   createEffect(() => {
     if (!settings().lens) setCell(null);
   });

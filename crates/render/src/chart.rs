@@ -2042,8 +2042,9 @@ impl Chart {
         }
     }
 
-    /// When the bar nearest `x` opened, for a replay to start from.
+    /// When the bar nearest `x` on the page opened: on a scale at the left, and past it, the first on screen.
     pub fn bar_time_at(&self, x: f32) -> Option<i64> {
+        let x = if self.axis_left { (x - self.width + self.plot_width()).max(0.0) } else { x };
         self.bar(self.time.nearest_bar(f64::from(x))?).map(|b| b.time)
     }
 
@@ -3914,7 +3915,8 @@ impl Chart {
             let monthly = self.timeframe.source().interval == Interval::Mo1;
             let text = ticks::crosshair_label(self.shown_time(time), self.timeframe.source().interval.ms(), monthly);
             let w = text.len() as f32 * self.char_width + 12.0;
-            (self.time.x(slot as f64) as f32, text, w)
+            // Held on the axis near its ends: the times it covers there make way, not those it would have covered.
+            ((self.time.x(slot as f64) as f32 - w / 2.0).within(0.0, (plot_w - w).max(0.0)), text, w)
         });
         // Under profiles, each one's day where it starts.
         if let (true, Some(profiles), Some(period)) = (tpo && labels & NO_TIMES == 0, self.tpo_profiles.as_ref(), self.tpo()) {
@@ -3931,7 +3933,7 @@ impl Chart {
                 if x < -w || x > plot_w || x < last_right + self.char_width * 2.0 {
                     continue;
                 }
-                if cross_label.as_ref().is_some_and(|(cx, _, cw)| (x + w / 2.0 - cx).abs() < (w + cw) / 2.0) {
+                if cross_label.as_ref().is_some_and(|(left, _, cw)| x < left + cw && *left < x + w) {
                     continue;
                 }
                 last_right = x + w.max(gap);
@@ -3939,13 +3941,12 @@ impl Chart {
             }
         }
         for &(x, ref label) in times.iter().filter(|_| labels & NO_TIMES == 0) {
-            if cross_label.as_ref().is_some_and(|(cx, _, w)| (cx - x).abs() < w / 2.0 + self.char_width * 3.0) {
+            if cross_label.as_ref().is_some_and(|(left, _, w)| (left + w / 2.0 - x).abs() < w / 2.0 + self.char_width * 3.0) {
                 continue;
             }
             f.text(x, avail + TIME_AXIS_HEIGHT / 2.0, label.clone(), t.text, Align::Center, Baseline::Middle, font, None, Some(time_axis));
         }
-        if let Some((x, text, w)) = cross_label {
-            let left = (x - w / 2.0).within(0.0, (plot_w - w).max(0.0));
+        if let Some((left, text, w)) = cross_label {
             f.crisp_rect(left, avail + 1.0, w, TIME_AXIS_HEIGHT - 2.0, t.label_background);
             f.text(left + w / 2.0, avail + TIME_AXIS_HEIGHT / 2.0, text, t.countdown_text.readable_on(t.label_background), Align::Center, Baseline::Middle, font, None, None);
         }
@@ -7124,6 +7125,61 @@ mod tests {
         assert_eq!(seen(NO_CROSS_TIME), (true, 1, 0, true, true));
         assert_eq!(seen(NO_TIMES), (true, 1, 1, false, true));
         assert!(!seen(NO_CROSS_PRICE).4);
+    }
+
+    #[test]
+    fn the_first_bar_on_screen_is_the_first_wherever_the_scale_stands() {
+        for back in [0, 60] {
+            let mut c = chart();
+            c.set_edge_time(c.bar(c.total_bars() - 1 - back).unwrap().time);
+            c.render(1_800_000_000_000);
+            let (first, newest) = (c.bar_time_at(0.0).unwrap(), c.candles().last().unwrap().open_time);
+            assert!(first < newest);
+            let along = |c: &Chart, by: f32| (0..=c.plot_width() as i32).step_by(7).map(|x| c.bar_time_at(x as f32 + by)).collect::<Vec<_>>();
+            let bars = along(&c, 0.0);
+            c.set_axis_left(true);
+            c.render(1_800_000_000_000);
+            let scale = c.width - c.plot_width();
+            assert!(scale > 20.0);
+            assert_eq!([0.0, scale / 2.0, scale].map(|x| c.bar_time_at(x)), [Some(first); 3], "at the page's edge, on the scale and past it");
+            assert_eq!(c.bar_time_at(1e9), Some(newest));
+            assert!(along(&c, scale) == bars, "each bar as far over as the scale is wide");
+        }
+    }
+
+    #[test]
+    fn no_time_shows_under_the_crosshairs_own_to_the_very_ends_of_the_axis() {
+        for tpo in [false, true] {
+            let mut c = chart();
+            c.set_tpo(if tpo { "1d" } else { "" });
+            let (mut held, mut hidden) = ([false; 2], false);
+            // Scrolled a little at a time, so that a time comes to stand at either end.
+            for step in 0..24 {
+                c.wheel(300.0, 200.0, 7.0, 0.0, false);
+                c.pointer_leave();
+                let now = 1_800_000_000_000;
+                c.render(now);
+                let (right, foot, char) = (c.panes[0].plot.right(), c.time_axis_top(), c.char_width);
+                let on_axis = |f: &Frame| f.texts.iter().filter(|t| t.y > foot && t.x < right).cloned().collect::<Vec<_>>();
+                let all = on_axis(c.render(now)).len();
+                for x in (0..60).chain(right as i32 - 60..right as i32).step_by(2) {
+                    c.pointer_move(x as f32, 200.0);
+                    let texts = on_axis(c.render_over(now));
+                    // The crosshair's is drawn last, in a box six pixels wider at either side.
+                    let (cross, times) = texts.split_last().unwrap();
+                    let half = cross.text.len() as f32 * char / 2.0 + 6.0;
+                    assert!(cross.x - half >= -0.01 && cross.x + half <= right + 0.01, "on the axis whole");
+                    held[usize::from(x > 60)] |= (cross.x - x as f32).abs() > half / 2.0;
+                    hidden |= times.len() < all;
+                    for t in times {
+                        let w = t.text.len() as f32 * char;
+                        let left = if t.align == Align::Left { t.x } else { t.x - w / 2.0 };
+                        assert!(left >= cross.x + half || left + w <= cross.x - half, "{} under {} at {x}, step {step}", t.text, cross.text);
+                    }
+                }
+            }
+            assert!(held == [true; 2] && hidden, "held at both ends, and over a time");
+        }
     }
 
     #[test]

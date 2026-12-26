@@ -24,7 +24,7 @@ const TIME_AXIS = 22;
 export type HeatIn =
   | { t: 'chart'; id: string; canvas: OffscreenCanvas; port: MessagePort }
   /** `lut`: the colormap, then bids' and asks' ramps, 256 colours each. */
-  | { t: 'set'; id: string; market: string; settings: HeatSettings; lut: Uint32Array; colors: string[]; sides: [string, string]; bg: string; barMs: number; width: number; height: number; dpr: number }
+  | { t: 'set'; id: string; market: string; settings: HeatSettings; lut: Uint32Array; colors: string[]; sides: [string, string]; bg: string; barMs: number; width: number; height: number; dpr: number; axisLeft: boolean }
   | { t: 'drop'; id: string }
   | { t: 'col'; market: string; time: number; step: number; mid: number; base: number; sizes: Float32Array; bid: number; reach?: [number, number] }
   | { t: 'hover'; id: string; x: number; y: number; grid: number }
@@ -213,6 +213,8 @@ class Chart {
   private width = 0;
   private height = 0;
   private dpr = 1;
+  /** The price scale on the left, the plot moved over by its width. */
+  private axisLeft = false;
   private view: number[] | null = null;
   private frame = 0;
 
@@ -246,7 +248,7 @@ class Chart {
       [this.market, this.tape] = [m.market, tape];
       letGo(was);
     }
-    Object.assign(this, { market: m.market, settings: m.settings, bg: m.bg, barMs: m.barMs, width: m.width, height: m.height, dpr: m.dpr });
+    Object.assign(this, { market: m.market, settings: m.settings, bg: m.bg, barMs: m.barMs, width: m.width, height: m.height, dpr: m.dpr, axisLeft: m.axisLeft });
     new Uint32Array(x!.memory.buffer, x!.heat_lut(), 256 * 3).set(m.lut.subarray(0, 256 * 3));
     x!.chart_colormap(this.id);
     const s = m.settings;
@@ -259,6 +261,11 @@ class Chart {
   rebuild(): void {
     x!.chart_rebuild(this.id);
     this.draw();
+  }
+
+  /** Where the plot starts on the canvas: everything here is worked out from its left edge. */
+  private left(): number {
+    return this.axisLeft && this.view ? this.width - this.view[7]! : 0;
   }
 
   /** A frame at the next animation frame, however often it is asked for. */
@@ -299,6 +306,7 @@ class Chart {
     x!.chart_clip(id);
     const [right, foot] = f64(x!.heat_out(), 2);
     ctx.save();
+    ctx.translate(this.left(), 0);
     ctx.beginPath();
     ctx.rect(0, 0, right!, foot!);
     ctx.clip();
@@ -423,7 +431,8 @@ class Chart {
   }
 
   hover(px: number, py: number, size: number): HeatHover | null {
-    if (!this.settings || !x!.chart_hover(this.id, px, py, size)) return null;
+    const at = px - this.left();
+    if (!this.settings || at < 0 || !x!.chart_hover(this.id, at, py, size)) return null;
     const n = size >= 5 ? 5 : 3;
     const o = Array.from(f64(x!.heat_out(), 3 * n * n + 2 * n + 3));
     const grid = (from: number) => Array.from({ length: n }, (_, r) => o.slice(from + r * n, from + r * n + n));

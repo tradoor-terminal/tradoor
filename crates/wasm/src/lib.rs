@@ -410,7 +410,7 @@ impl ChartEngine {
     }
 
     pub fn bar_time_at(&self, x: f32) -> Option<f64> {
-        self.chart.bar_time_at(self.chart.chart_x(x)).map(|t| t as f64)
+        self.chart.bar_time_at(x).map(|t| t as f64)
     }
 
     pub fn show_newest(&mut self) {
