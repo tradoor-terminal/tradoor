@@ -631,7 +631,8 @@ export class GateConn implements Conn {
       if (this.uid) this.state.uid = this.uid;
       this.state.twoSided = this.dual = a.data.position_mode ? a.data.position_mode === 'dual' : !!a.data.in_dual_mode;
       this.state.value = num(a.data.total) + num(a.data.unrealised_pnl);
-      this.state.marginUsed = num(a.data.position_margin) + num(a.data.order_margin);
+      // Gate's newer cross margin tells what is held in fields of its own, and leaves the older two at 0.
+      this.state.marginUsed = Math.max(num(a.data.position_margin) + num(a.data.order_margin), num(a.data.cross_initial_margin) + num(a.data.cross_order_margin) + num(a.data.isolated_position_margin));
       this.available = num(a.data.available);
       this.state.withdrawable = this.available;
     }
@@ -662,14 +663,16 @@ export class GateConn implements Conn {
       const m = this.hub.byContract.get(p.contract);
       if (!m || !num(p.size)) continue;
       const size = num(p.size) * m.q;
-      const margin = num(p.margin);
       const cross = num(p.leverage) === 0;
       const leverage = cross ? num(p.cross_leverage_limit) : num(p.leverage);
+      const value = Math.abs(num(p.value)) || Math.abs(size) * num(p.mark_price);
+      // A cross position may come with no margin of its own: what its value takes at its leverage, then.
+      const margin = num(p.margin) || num(p.initial_margin) || (cross && leverage > 0 ? value / leverage : 0);
       out.push({
         coin: m.coin,
         size,
         entry: num(p.entry_price),
-        value: Math.abs(num(p.value)) || Math.abs(size) * num(p.mark_price),
+        value,
         pnl: num(p.unrealised_pnl),
         roe: margin > 0 ? num(p.unrealised_pnl) / margin : 0,
         liquidation: num(p.liq_price) > 0 ? num(p.liq_price) : null,

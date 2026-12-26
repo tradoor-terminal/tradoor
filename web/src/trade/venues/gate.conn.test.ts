@@ -61,6 +61,20 @@ test('the account and its positions, read over REST: contracts to coins, cross w
   assertEquals(state().positions, [{ coin: 'BTC', size: 0.01, entry: 45_173.4, value: 451.35, pnl: -0.38, roe: -0.38 / 11.35, liquidation: 44_608.7, leverage: 40, cross: true, margin: 11.35, funding: -0.01 }]);
 });
 
+test('a cross position sent with no margin has what its value takes at its leverage, and its ROE by that', async () => {
+  const { c, state } = conn({ lists: { '/accounts': { ...ACCOUNT, position_margin: '0', order_margin: '0', cross_initial_margin: '0.49', cross_order_margin: '0.2' }, '/positions': [{ ...POSITION, size: -20, margin: '0', value: '98.58', cross_leverage_limit: '200', unrealised_pnl: '0.02' }] } });
+  await c.readAccount();
+  const [p] = state().positions;
+  assertEquals([p!.margin, p!.roe, p!.leverage], [98.58 / 200, 0.02 / (98.58 / 200), 200]);
+  assertEquals(state().marginUsed, 0.49 + 0.2);
+});
+
+test('an isolated position with no margin sent is not guessed at', async () => {
+  const { c, state } = conn({ lists: { '/accounts': ACCOUNT, '/positions': [{ ...POSITION, leverage: '20', margin: '0' }] } });
+  await c.readAccount();
+  assertEquals([state().positions[0]!.margin, state().positions[0]!.roe], [0, 0]);
+});
+
 test('a short is negative contracts; isolated has its own leverage; no liquidation price is none', async () => {
   const { c, state } = conn({ lists: { '/accounts': ACCOUNT, '/positions': [{ ...POSITION, size: -500, leverage: '20', liq_price: '0', pos_margin_mode: 'isolated' }] } });
   await c.readAccount();
