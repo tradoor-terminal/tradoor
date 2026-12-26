@@ -7,6 +7,7 @@ import { toast } from '../lib/toasts';
 import { holdMove, moveDraft } from './chart-live';
 import { exits, move, trade } from './client';
 import { tl, tlf } from '../lib/i18n';
+import { calledOff } from './called-off';
 import { six } from './price-text';
 import { VENUE_INFO } from './protocol';
 
@@ -55,6 +56,7 @@ const said = (coin: unknown, what: string, no: string | null, at: number) =>
  * An order's line held and dragged (the engine moves the line, and the move is sent when it is let go):
  * a band from the position's entry, or from where the line was, to the pointer, saying where it would go:
  * for a TP or SL what the position makes or loses there, for another order how far it moves.
+ * `cancel`: called off (called-off), the engine is to let the line go and draw it where it was.
  */
 /** How far from a held finger, in pixels, an order system line is the one it picks up: the engine's own reach,
  *  as the engine then takes the line where the finger is. */
@@ -87,11 +89,28 @@ export async function lineAt(y: number, lines: { id: number; shape: { style?: St
   return found;
 }
 
-export async function dragOrder(o: { style: Style; from: number; press: number; top: number; priceAt(y: number): Promise<number | null>; show(g: Ghost | ((g: Ghost) => Ghost)): void }): Promise<void> {
+export async function dragOrder(o: { style: Style; from: number; press: number; top: number; touch: boolean; cancel(at?: MouseEvent): void; priceAt(y: number): Promise<number | null>; show(g: Ghost | ((g: Ghost) => Ghost)): void }): Promise<void> {
   const s = o.style;
   const side = s.exit === 'tp' ? 'tp' : 'sl';
+  let over = false;
+  let move = (_: PointerEvent) => {};
+  const moved = (m: PointerEvent) => move(m);
+  // Listened for at once, not once the heights below are here: let go or called off by then, no band comes.
+  const up = () => {
+    over = true;
+    unwatch();
+    removeEventListener('pointermove', moved);
+    removeEventListener('pointerup', up);
+    removeEventListener('pointercancel', up);
+    o.show(null);
+  };
+  const unwatch = calledOff(o.touch, (at) => (up(), o.cancel(at)));
+  addEventListener('pointermove', moved);
+  addEventListener('pointerup', up);
+  addEventListener('pointercancel', up);
   // The entry's height, from two prices on the scale: a TP's or SL's band starts at the position's entry.
   const [p0, p1] = await Promise.all([o.priceAt(0), o.priceAt(100)]);
+  if (over) return;
   const entry = Number(s.entry);
   const start = s.exit && p0 && p1 && p0 !== p1 && entry > 0 ? ((entry - p0) / (p1 - p0)) * 100 : o.from;
   const say = (px: number | null) => {
@@ -105,7 +124,7 @@ export async function dragOrder(o: { style: Style; from: number; press: number; 
   let scale: Scale | null = null;
   void scaleOf(o.priceAt).then((f) => (scale = f));
   let asked = 0;
-  const move = (m: PointerEvent) => {
+  move = (m) => {
     // Where the line is, not the pointer: the engine moves it by as much as the pointer moved, so a line
     // held a few pixels off its middle stays that far from it, and the band and its price with the line.
     const y = o.from + (m.clientY - o.top - o.press);
@@ -114,15 +133,6 @@ export async function dragOrder(o: { style: Style; from: number; press: number; 
     const n = ++asked;
     void o.priceAt(y).then((p) => n === asked && o.show((g) => g && { ...g, text: say(p) }));
   };
-  const up = () => {
-    removeEventListener('pointermove', move);
-    removeEventListener('pointerup', up);
-    removeEventListener('pointercancel', up);
-    o.show(null);
-  };
-  addEventListener('pointermove', move);
-  addEventListener('pointerup', up);
-  addEventListener('pointercancel', up);
 }
 
 /** How far a press on a preview's line moves before it drags it: less, and it is a click or a tap there. */
@@ -133,11 +143,13 @@ const TAKEN = 5;
  * it, not the engine: its form takes the price as it goes, so all it draws goes with the pointer (a ladder's
  * orders, their average, the stop and what it loses), not only once it is let go. A ticket's TP or SL has the
  * band an order's gets too, from the ticket's entry to the line, saying how far from the entry it is.
- * `begun`: moved past a click's reach. The scale is read again as it goes: a new high may have moved it.
+ * Called off, its field has the price it had. `begun`: moved past a click's reach. The scale is read again as it goes: a new high may have moved it.
  */
-export async function dragDraft(o: { id: number; y: number; lines: { id: number; shape: { style: Style; points: { price: number }[] } }[]; last: number | undefined; pointer: number; press: number; top: number; priceAt(y: number): Promise<number | null>; show(g: Ghost): void; begun(): void }): Promise<void> {
-  const s = o.lines.find((x) => x.id === o.id)?.shape.style;
+export async function dragDraft(o: { id: number; y: number; lines: { id: number; shape: { style: Style; points: { price: number }[] } }[]; last: number | undefined; pointer: number; press: number; top: number; touch: boolean; cancel(at?: MouseEvent): void; priceAt(y: number): Promise<number | null>; show(g: Ghost): void; begun(): void }): Promise<void> {
+  const line = o.lines.find((x) => x.id === o.id)?.shape;
+  const s = line?.style;
   if (!s?.field) return;
+  const was = line!.points[0]?.price;
   const field = String(s.field);
   const side = field === 'tp' || field === 'sl' ? field : null;
   // The ticket's entry: its limit, else its trigger, else (a market order) the last price.
@@ -168,13 +180,23 @@ export async function dragDraft(o: { id: number; y: number; lines: { id: number;
   const first = read();
   const timer = setInterval(() => void read(), 250);
   // Listened for at once: a finger lifted while the scale is still being asked leaves the line where it lifted.
-  const up = (u: PointerEvent) => {
-    if (u.pointerId !== o.pointer) return;
+  const off = () => {
+    unwatch();
     removeEventListener('pointermove', move);
     removeEventListener('pointerup', up);
     removeEventListener('pointercancel', up);
     clearInterval(timer);
     cancelAnimationFrame(frame);
+  };
+  const unwatch = calledOff(o.touch, (at) => {
+    off();
+    if (moved && was) moveDraft(String(s.draft), field, was);
+    o.show(null);
+    o.cancel(at);
+  });
+  const up = (u: PointerEvent) => {
+    if (u.pointerId !== o.pointer) return;
+    off();
     void first.finally(() => (place(), o.show(null)));
   };
   addEventListener('pointermove', move);
@@ -216,14 +238,7 @@ export function dragExit(o: { press?: number; side: 'tp' | 'sl' | 'auto'; from: 
     removeEventListener('pointerup', up);
     removeEventListener('pointercancel', stop);
     removeEventListener('pointerdown', second, true);
-    removeEventListener('contextmenu', cancel, true);
-  };
-  // A right-click while it is held lets it go with nothing set, and opens no menu.
-  // A finger's long press asks for that menu too, on some phones: it goes unopened, and the drag goes on.
-  const cancel = (c: Event) => {
-    c.preventDefault();
-    c.stopImmediatePropagation();
-    if (!touch) stop();
+    unwatch();
   };
   // The phone took the touch for itself (a call, an edge swipe): nothing is set, and no later tap sets it.
   const stop = () => {
@@ -254,7 +269,8 @@ export function dragExit(o: { press?: number; side: 'tp' | 'sl' | 'auto'; from: 
   addEventListener('pointerup', up);
   addEventListener('pointercancel', stop);
   addEventListener('pointerdown', second, true);
-  addEventListener('contextmenu', cancel, true);
+  // Called off, nothing is set.
+  const unwatch = calledOff(touch, () => stop());
 }
 
 /**

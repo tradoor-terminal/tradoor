@@ -50,7 +50,7 @@ const SnapshotMenu = lazy(() => import('../components/SnapshotMenu'));
 import { VenueTag } from '../lib/exchanges';
 import { WatchlistToggle } from '../components/WatchlistToggle';
 import { liquidationVenues } from '../lib/liquidation-venues';
-import { formatAlertTime, formatClock, formatDateTime, formatFileTime, timeZone, zoneLabel } from '../lib/timezone';
+import { formatAlertTime, formatClock, formatDateTime, formatFileTime, formatHm, timeZone, zoneLabel } from '../lib/timezone';
 import { changeIndicators, dropOwner, indicatorsOf, numberOf, plotStyle, serializeStyles, splitList, withoutLayer } from '../lib/study-style';
 import { serializeTpo, tpoValue } from '../lib/tpo-settings';
 import { isRatio, symbolOf, venueLabel } from '../lib/markets';
@@ -773,7 +773,22 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
     ladderPress.on = true;
     setGrabbing(true);
     pricePick()?.hover?.(null);
-    void liveDragOf().then((m) => void (draftHeld && m.dragDraft({ ...h, lines: liveList(), last: price()?.price, pointer, press, top: box.getBoundingClientRect().top, priceAt: priceAtY, show: setExitDrag, begun: () => (onLive = true) })));
+    void liveDragOf().then((m) => void (draftHeld && m.dragDraft({ ...h, lines: liveList(), last: price()?.price, pointer, press, touch: fingers.size > 0, cancel: callOff, top: box.getBoundingClientRect().top, priceAt: priceAtY, show: setExitDrag, begun: () => (onLive = true) })));
+  };
+  /** A held line's drag called off (a right press or Escape while it is held: live-drag). The engine lets go of the
+   *  line with nothing dropped, so no order moves, and is sent the lines again, which puts it back where it was;
+   *  what is left of the press, its release too, is nobody's. `at`: the pointer, its crosshair and hand as ever there. */
+  const callOff = (at?: MouseEvent) => {
+    held_ = null;
+    held = draftHeld = false;
+    onLive = true;
+    pressFill = null;
+    setGrabbing(false);
+    if (picked !== null) (picked = null), send({ t: 'selected', id: sid, value: selected() });
+    unpin();
+    ladderPress.on = true;
+    setLiveShapes({ ...liveShapes() });
+    if (at) pointer('move', at);
   };
   /** An order's, a position's or a preview's line under the pointer: it moves when held (a position's draws out
    *  a TP or an SL), so the pointer is a hand. */
@@ -782,8 +797,11 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
     // The Scale tab's preview follows the pointer: over it is still a click for the ladder.
     return l === 'order' || l === 'entry' || (l === 'draft' && !pricePick()?.sticky);
   };
+  // Its drag is loaded as the pointer comes over it: the first one has its band, and can be called off, from the press on.
+  createEffect(() => overLiveLine() && void liveDragOf());
   const overFill = () => hoverFill() !== null;
-  /** A fill's mark under the pointer (several, merged on one bar): what it was, said beside it; a click shows it in Trades. */
+  /** A fill's mark under the pointer (several, merged on one bar): the side, how much at what price and when, said beside it. Its coin and
+   *  its day are the chart's, and the hand over it says it is clicked (its trades, in Trades). */
   const hoverFill = () => {
     const l = legend()?.live;
     const sh = l && !dragging() ? liveShape(l.id) : undefined;
@@ -792,8 +810,14 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
     const n = Number(st.n ?? 1);
     const size = Number(Number(st.size ?? 0).toPrecision(6));
     const at = sh.points[0]!;
-    const what = `${tl(st.fill === 'b' ? 'Bought' : 'Sold')} ${size} ${st.coin ?? ''} @ ${formatPrice(Number(at.price.toPrecision(7)))}`;
-    return { y: l!.y, account: String(st.account), tids: String(st.tid).split(','), text: n > 1 ? `${tlf('{0} fills', n)} · ${what} ${tl('avg')}` : `${what} · ${formatDateTime(Number(st.at ?? at.time))}` };
+    return {
+      y: l!.y,
+      account: String(st.account),
+      tids: String(st.tid).split(','),
+      side: st.fill,
+      what: `${size} @ ${formatPrice(Number(at.price.toPrecision(7)))}`,
+      when: n > 1 ? `${tl('avg')} · ${tlf('{0} fills', n)}` : formatHm(Number(st.at ?? at.time)),
+    };
   };
   /** Where a left press began: let go there over a fill's mark, its trades are shown. */
   let pressFill: { x: number; y: number } | null = null;
@@ -966,7 +990,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
       send({ t: 'selected', id: sid, value: (picked = lh.id) });
       finger('down', at);
       setGrabbing(true);
-      void m.dragOrder({ style: ls, from: lh.y, press: at.y, top: box.getBoundingClientRect().top, priceAt, show: setExitDrag });
+      void m.dragOrder({ style: ls, from: lh.y, press: at.y, touch: true, cancel: callOff, top: box.getBoundingClientRect().top, priceAt, show: setExitDrag });
     });
   const hoveredAlert = () => {
     const h = overAlert() ?? legend()?.alert ?? null;
@@ -2447,7 +2471,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             if (ls?.live === 'order' && lh) {
               setGrabbing(true);
               const top = box.getBoundingClientRect().top;
-              void liveDragOf().then((m) => void (grabbing() && m.dragOrder({ style: ls, from: lh.y, press: local(e).y, top, priceAt: priceAtY, show: setExitDrag })));
+              void liveDragOf().then((m) => void (grabbing() && m.dragOrder({ style: ls, from: lh.y, press: local(e).y, touch: false, cancel: callOff, top, priceAt: priceAtY, show: setExitDrag })));
             }
             replayPress = local(e);
             holdPointer(e.pointerId);
@@ -2602,6 +2626,8 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
           onContextMenu={(e) => {
             e.preventDefault();
             if (fingerLast) return;
+            // A line held, its drag not loaded yet: let go all the same (else live-drag hears this first).
+            if (e.button === 2 && (held_ || grabbing())) return callOff(e);
             // While drawing, a right-click cancels it, and puts the tool down.
             if (tool() !== '') {
               setTool('');
@@ -2830,9 +2856,10 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
           </Show>
           <Show when={hoverFill()}>
             {(f) => (
-              <div class="fill-tip num" classList={{ before: pointerX() > (plotLeft() + plotRight()) / 2 }} style={{ left: `${pointerX() > (plotLeft() + plotRight()) / 2 ? pointerX() - 14 : pointerX() + 14}px`, top: `${f().y - 30}px` }}>
-                {f().text}
-                <span class="dim"> · {tl('click for its trades')}</span>
+              <div class="fill-tip num" classList={{ before: pointerX() > (plotLeft() + plotRight()) / 2 }} style={{ left: `${pointerX() > (plotLeft() + plotRight()) / 2 ? pointerX() - 14 : pointerX() + 14}px`, top: `${f().y - 28}px` }}>
+                <b class={f().side}>{tl(f().side === 'b' ? 'Bought' : 'Sold')}</b>
+                <span>{f().what}</span>
+                <span class="dim">{f().when}</span>
               </div>
             )}
           </Show>

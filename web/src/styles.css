@@ -1142,8 +1142,11 @@ table.venues tr.off td { color: var(--dim); }
 .live-ghost span { white-space: nowrap; }
 .live-ghost.right span { left: auto; right: 8px; }
 .live-ghost.tp span { background: var(--bull); }
-.fill-tip { position: absolute; z-index: 8; padding: 3px 7px; border: 1px solid var(--border); border-radius: 3px; background: var(--surface); box-shadow: 0 3px 10px #0007; font-size: .6875rem; white-space: nowrap; pointer-events: none; }
+.fill-tip { position: absolute; z-index: 8; display: inline-flex; align-items: center; gap: 6px; box-sizing: border-box; height: 20px; padding: 0 7px; border: 1px solid var(--border); border-radius: 3px; background: var(--surface); box-shadow: 0 3px 10px #0007; font-size: .6875rem; white-space: nowrap; pointer-events: none; }
 .fill-tip.before { transform: translateX(-100%); }
+.fill-tip > * { text-box: trim-both cap alphabetic; }
+.fill-tip > .b { color: var(--bull); }
+.fill-tip > .s { color: var(--bear); }
 .share-pick { --c: var(--bull); position: absolute; z-index: 8; display: flex; align-items: center; gap: 3px; padding: 3px; border: 1px solid var(--c); border-radius: 4px; background: var(--chart-bg, var(--surface)); color: var(--c); box-shadow: 0 4px 14px #0008; }
 .share-pick.sl { --c: var(--bear); }
 .share-pick b { padding: 0 4px; font-size: .625rem; }
