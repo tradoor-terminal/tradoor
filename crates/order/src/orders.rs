@@ -33,7 +33,7 @@ impl Account {
     async fn send_all(&self, asks: Vec<Ask>) -> No {
         let on = asks.iter().map(|a| (a.id.clone(), a.m.clone())).collect();
         self.away(on, Box::pin(async {
-            let no = self.desk.send(self, &asks).await;
+            let no = self.sent(&asks).await;
             let wrong = |no: &No| no.as_deref().is_some_and(|x| self.desk.wrong_mode(x));
             let again: Vec<Ask> = asks.iter().zip(&no).filter(|(_, no)| wrong(no)).map(|(a, _)| a.clone()).collect();
             if again.is_empty() {
@@ -41,7 +41,7 @@ impl Account {
                 return no.into_iter().flatten().next();
             }
             self.desk.other_mode(self, &again);
-            let then = self.desk.send(self, &again).await;
+            let then = self.sent(&again).await;
             let no: Vec<No> = no.into_iter().map(|x| if wrong(&x) { None } else { x }).collect();
             self.untaken(&asks, &no);
             self.untaken(&again, &then);
@@ -50,10 +50,15 @@ impl Account {
         .await
     }
 
+    async fn sent(&self, asks: &[Ask]) -> Vec<No> {
+        let no = self.desk.send(self, asks).await;
+        #[cfg(feature = "checks")]
+        asks.iter().zip(&no).for_each(|(a, no)| self.hub.run.act(crate::run::Act::Sent { id: a.id.clone(), no: no.clone() }));
+        no
+    }
+
     /// An algo's order the exchange refused is known never to have been.
     fn untaken(&self, asks: &[Ask], no: &[No]) {
-        #[cfg(feature = "checks")]
-        asks.iter().zip(no).for_each(|(a, no)| self.hub.run.act(crate::run::Act::Sent { id: a.id.clone(), no: no.clone() }));
         let l = &mut *self.ledger.borrow_mut();
         for (a, why) in asks.iter().zip(no) {
             if why.as_deref().is_some_and(|w| !unanswered(w)) && l.kids.has(&a.id) {

@@ -76,8 +76,10 @@ async function run(name: Name, seed: number, nature: Nature, steps: number, each
   try {
     const first = mirror(t);
     if (first.length) problems.push(`at the start: ${first.join('; ')}`);
+    /** Entries filled in part: one that goes leaves its own TP / SL on the position, as the exchange has it. */
+    const leaving = () => [...x.orders.values()].filter((y) => y.filled > 0 && (y.tp || y.sl)).map((y) => ({ ...y }));
     /** One thing a trader does: what, and its answer to come. */
-    const act = (): { what: string; no: Promise<string | null>; kept?: { side: Side; tp: number | null; sl: number | null }; untouched?: Side; kill?: boolean } | null => {
+    const act = (): { what: string; no: Promise<string | null>; kept?: { side: Side; tp: number | null; sl: number | null }; untouched?: Side; kill?: boolean; left?: ReturnType<typeof leaving> } | null => {
       const kind = pick(kinds);
       const was = { long: fullOf(x, 'long'), short: fullOf(x, 'short') };
       // Two that came in one moment in one order, whichever way the list has them.
@@ -122,8 +124,7 @@ async function run(name: Name, seed: number, nature: Nature, steps: number, each
         if (!list.length) list.push(pick(shown));
         const off = new Set(list.filter((o) => o.trigger !== null && o.positionTpsl).map((o) => `${o.buy ? 'short' : 'long'}:${/take/i.test(o.kind) ? 'tp' : 'sl'}`));
         const side = SIDES.find((k) => off.has(`${k}:tp`) !== off.has(`${k}:sl`));
-        // An entry filled in part that goes leaves its own TP / SL on the position, as the exchange has it.
-        const leaves = list.some((o) => [...x.orders.values()].some((y) => y.filled > 0 && (y.tp || y.sl) && y.price === o.price));
+        const leaves = leaving().some((y) => list.some((o) => y.price === o.price));
         return { what: `cancel ${list.map((o) => `${o.kind} ${o.trigger ?? o.price}`).join(', ')}`, no: c.cancel(list.map((o) => ({ coin: o.coin, oid: o.oid }))), ...(side && !leaves ? { kept: { side, tp: off.has(`${side}:tp`) ? null : was[side].tp, sl: off.has(`${side}:sl`) ? null : was[side].sl } } : {}) };
       }
       if (kind === 'move' && shown.length) {
@@ -166,7 +167,8 @@ async function run(name: Name, seed: number, nature: Nature, steps: number, each
         const off = random() < 0.6;
         return { what: `scale ${buy ? 'buy' : 'sell'} ${kids.length}${off ? ', some off again' : ''}`, no: c.childPlace(kids, 'Scale').then((no: string | null) => no ?? (off ? c.childCancel(kids.slice(1), 'Scale') : null)) };
       }
-      if (kind === 'kill') return { what: 'kill switch', no: c.flatten(null, g), kill: true };
+      const left = leaving();
+      if (kind === 'kill') return { what: 'kill switch', no: c.flatten(null, g), kill: true, left };
       if (kind === 'reread') return { what: 'read again', no: c.snapshot().then(() => null) };
       return null;
     };
@@ -245,7 +247,8 @@ async function run(name: Name, seed: number, nature: Nature, steps: number, each
       const shut = a.untouched ? SIDES.filter((k) => k !== a.untouched) : a.kill ? SIDES : [];
       for (const side of shut) {
         const [was, now] = [full[side], fullOf(x, side)];
-        if (pos[side] > 0 && x.pos[side].size === pos[side] && (now.tp !== was.tp || now.sl !== was.sl)) tell(`the ${side} was not closed and lost its TP / SL: ${was.tp}/${was.sl} → ${now.tp}/${now.sl}`);
+        const stays = (['tp', 'sl'] as const).every((k) => now[k] === was[k] || (now[k] && a.left?.some((y) => y.side === side && y[k] === now[k])));
+        if (pos[side] > 0 && x.pos[side].size === pos[side] && !stays) tell(`the ${side} was not closed and lost its TP / SL: ${was.tp}/${was.sl} → ${now.tp}/${now.sl}`);
       }
       if (a.untouched && pos[a.untouched] > 0) {
         const was = full[a.untouched];

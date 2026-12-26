@@ -7,7 +7,7 @@ import { createSignal, For, onMount, Show } from 'solid-js';
 import { EXCHANGES, ExchangeLogo } from '../lib/exchanges';
 import { VenueLogo } from './venue-logo';
 import { AccountRow, AddAccount, GuardsBox, Vault, type NetTag } from './AccountsView';
-import { addAccountAsked, askAddAccount, chartPrefs, closePrefs, DEFAULT_PARTS, DEFAULT_PROTECT, openAccounts, protectPrefs, setChartPrefs, setClosePrefs, setJournalSync, setProtectPrefs, journalSync, trade, type FillMarks, type ProtectPrefs } from './client';
+import { addAccountAsked, askAddAccount, chartPrefs, closePrefs, DEFAULT_PARTS, DEFAULT_PROTECT, openAccounts, protectPrefs, rustCore, setChartPrefs, setClosePrefs, setJournalSync, setProtectPrefs, setRustCore, journalSync, trade, type FillMarks, type ProtectPrefs } from './client';
 import { WheelNum } from './WheelNum';
 import { FILL_KINDS, KIND_HINTS, KIND_NAMES, NOTIFY_DEFAULTS, type KindPrefs } from './fill-events';
 import { notifyPrefs, playTone, setNotifyPrefs } from './fill-notify';
@@ -109,6 +109,13 @@ export default function TradingSettings() {
                   <For each={trade.accounts()}>{(a) => <AccountRow a={a} />}</For>
                 </Show>
               </Group>
+              <Show when={trying()}>
+                <Group title="Being tried out">
+                  <Line title="Order core in Rust" desc="Bybit so far; the other exchanges stay as they are. The page opens again when this changes, and running algos stop.">
+                    <Switch on={rustCore()} label="Order core in Rust" onChange={setRustCore} />
+                  </Line>
+                </Group>
+              </Show>
             </div>
           }
         >

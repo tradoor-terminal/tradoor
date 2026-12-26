@@ -18,7 +18,7 @@ import { tl, tlf } from '../lib/i18n';
 import lighterUrl from '../wasm/lighter/lighter.wasm?url';
 import signerUrl from '../wasm/trade/trade.wasm?url';
 import { approveAgent, splitSignature } from './hyperliquid';
-import { setTradeOn } from './present';
+import { setTradeOn, trying } from './present';
 import { settle } from './settle';
 import './keypad';
 import { mayHold } from './holder';
@@ -122,7 +122,7 @@ export function start(): Worker {
   // Its use counted for the owner's status page: accounts and tradoor's own fills.
   void import('./trade-counts').then((m) => m.startTradeCounts());
   const abs = (u: string) => new URL(u, location.href).href;
-  worker.postMessage({ t: 'start', signers: { hyperliquid: abs(signerUrl), lighter: abs(lighterUrl) }, auth: authHeaders() } satisfies ToWorker);
+  worker.postMessage({ t: 'start', signers: { hyperliquid: abs(signerUrl), lighter: abs(lighterUrl) }, core: rustCore(), auth: authHeaders() } satisfies ToWorker);
   // Training's account, for a browser signed in: tradoor's server keeps it.
   if (session()) worker.postMessage({ t: 'paper', on: true, auth: authHeaders() } satisfies ToWorker);
   worker.onmessage = (e: MessageEvent<FromWorker>) => {
@@ -381,6 +381,15 @@ export const trade = { accounts, states, links, books, markets, down, activity, 
 
 /** The guards an account's orders are held to: its venue's rules on the person's own (training's: no cap). */
 export const guardsFor = (a: AccountRef): Guards => (VENUE_INFO[a.venue].uncapped ? { ...guards(), maxUsd: 0 } : guards());
+
+const CORE_KEY = 'rustCore';
+/** Orders by the order core in Rust, where it runs the exchange: the admin's to try, off until turned on in this browser. */
+export const rustCore = (): boolean => trying() && readJson(CORE_KEY) === true;
+/** The order system opens on the one or the other, so the page opens again. */
+export function setRustCore(on: boolean): void {
+  writePref(CORE_KEY, JSON.stringify(on));
+  location.reload();
+}
 
 // How a position closes from the positions list: the parts offered (as percentages of it) and
 // whether a close asks first. Kept in this browser.

@@ -73,19 +73,22 @@ export class Core {
   /** Written where the next call reads it; its length in bytes. */
   private write(text: string): number {
     // Short, it goes straight in, room made for its longest; long, its own bytes are counted first.
-    if (text.length > 65_536) {
-      const bytes = enc.encode(text);
-      new Uint8Array(this.x.memory.buffer, this.x.or_room(bytes.length), bytes.length).set(bytes);
-      return bytes.length;
-    }
-    const most = text.length * 3;
-    const at = this.x.or_room(most);
-    return enc.encodeInto(text, new Uint8Array(this.x.memory.buffer, at, most)).written;
+    if (text.length <= 65_536) return enc.encodeInto(text, this.room(text.length * 3)).written;
+    const bytes = enc.encode(text);
+    this.room(bytes.length).set(bytes);
+    return bytes.length;
+  }
+
+  private room(bytes: number): Uint8Array {
+    // Made before the memory is looked at: it may grow for it, and its old view is gone then.
+    const at = this.x.or_room(bytes);
+    return new Uint8Array(this.x.memory.buffer, at, bytes);
   }
 
   private read(len: number): string {
-    // Its place asked for after the call: the memory may have grown, and its old view gone.
-    return len ? dec.decode(new Uint8Array(this.x.memory.buffer, this.x.or_out(), len)) : '';
+    if (!len) return '';
+    const at = this.x.or_out();
+    return dec.decode(new Uint8Array(this.x.memory.buffer, at, len));
   }
 
   /** Something brought to it, and all that follows from it done. */
@@ -133,9 +136,9 @@ export class Core {
     }
   }
 
-  /** A fault inside it, told apart from one of the host's own by its kind. */
+  /** A fault inside it, or no memory or stack left for it, told apart from one of the host's own by its kind. */
   private stop(e: unknown): void {
-    if (!(e instanceof WebAssembly.RuntimeError)) throw e;
+    if (!(e instanceof WebAssembly.RuntimeError || e instanceof RangeError)) throw e;
     this.close(FELL);
     this.fell(this.x.or_check ? this.why() : String(e.message));
   }

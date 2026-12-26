@@ -124,6 +124,12 @@ const DAY = 86_400_000;
 const past = [{ symbol: 'BTCUSDT', orderId: '1', orderLinkId: 'td1', side: 'Buy', orderType: 'Limit', price: '44000', qty: '0.01', cumExecQty: '0.004', orderStatus: 'Cancelled', timeInForce: 'GTC', createdTime: '1700000000000', updatedTime: '1700000005000' }, { symbol: 'BTCUSDT', orderId: '2', orderLinkId: '', side: 'Sell', orderType: 'Market', price: '0', qty: '0.02', cumExecQty: '0.02', orderStatus: 'Filled', timeInForce: 'IOC', stopOrderType: 'TakeProfit', triggerPrice: '46000', triggerDirection: 1, createdTime: '1700000001000', updatedTime: '1700000002000' }, { symbol: 'BTCUSDT', orderId: '3', orderStatus: 'New', side: 'Buy', qty: '1' }];
 const paid = [{ symbol: 'BTCUSDT', type: 'SETTLEMENT', funding: '-0.25', feeRate: '0.0001', size: '-0.02', transactionTime: '1700000000000' }, { symbol: 'BTCUSDT', type: 'SETTLEMENT', funding: '0.5', feeRate: '', size: '0.02', transactionTime: '1700028800000' }, { symbol: 'BTCUSDT', type: 'TRADE', funding: '', transactionTime: '1700028800000' }, { symbol: 'GONEUSDT', type: 'SETTLEMENT', funding: '1', transactionTime: '1' }];
 
+/** Reads side by side, by their words: each is signed on a thread of its own, and which of them went first is a toss-up. */
+const lined = (sent: unknown[][]): unknown[][] => {
+  const [reads, rest] = [sent.filter((x) => /^GET /.test(String(x[0]))), sent.filter((x) => !/^GET /.test(String(x[0])))];
+  return [...rest, ...reads.sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1))];
+};
+
 /** One thing asked of an account on both: what was sent for it, what the person was told, and what came of it. */
 async function each(what: (r: Rig) => Promise<unknown>, answers: Record<string, unknown> = {}) {
   const [ts, rust] = await Promise.all([false, true].map(async (rust) => {
@@ -137,7 +143,7 @@ async function each(what: (r: Rig) => Promise<unknown>, answers: Record<string, 
     const came = await what(r).catch((e) => `threw ${e.message}`);
     await new Promise((done) => setTimeout(done, 30));
     const { at: _, ...state } = r.state();
-    return JSON.parse(JSON.stringify({ came, sent: r.sent.map((s) => [s.op, s.rows, s.ws]), notes: r.notes, state, told: r.says.filter((m) => m.t === 'error') }, sorted).replace(/tdx?[0-9a-z]{9,}/g, '').replace(/((?:start|end)Time":)"?\d{13}"?/g, '$10'));
+    return JSON.parse(JSON.stringify({ came, sent: lined(r.sent.map((s) => [s.op, s.rows, s.ws])), notes: r.notes, state, told: r.says.filter((m) => m.t === 'error') }, sorted).replace(/tdx?[0-9a-z]{9,}/g, '').replace(/((?:start|end)Time":)"?\d{13}"?/g, '$10'));
   }));
   assertEquals(rust, ts);
   return ts.came;
@@ -225,7 +231,7 @@ test('a core that stops on a fault answers what was under way, says so, and is o
     assert(h.core !== first);
     assertEquals(says.findLast((m) => m.t === 'markets').markets.length, 6);
     assert(says.some((m) => m.t === 'state' && m.account === 'acct') || c.state.at === 0);
-    assert(c.lines.every((l) => l.on));
+    assert((c.lines as unknown as { on: boolean }[]).every((l) => l.on));
     assertEquals(await until(clock, h.best('ETH')), { bid: 44_999.9, ask: 45_000.1 });
     await assertRejects(() => h.best('NOWHERE'));
   });

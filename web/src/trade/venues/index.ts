@@ -65,13 +65,18 @@ const LOADERS: Record<Venue, () => Promise<VenueModule>> = {
   },
 };
 
+/** Those the order core in Rust runs too (`../core`), for a browser that has it on. */
+const ON_CORE: Partial<Record<Venue, () => Promise<VenueModule>>> = {
+  bybit: async () => (await import('../core/index')).ON_CORE.bybit,
+};
+
 const loaded = new Map<Venue, Promise<VenueModule>>();
 
-/** A venue's module, loaded once. */
-export function moduleOf(venue: Venue): Promise<VenueModule> {
+/** A venue's module, loaded once: `core` says which of its two, the same all session. */
+export function moduleOf(venue: Venue, core: boolean): Promise<VenueModule> {
   let m = loaded.get(venue);
   if (!m) {
-    m = LOADERS[venue]();
+    m = ((core && ON_CORE[venue]) || LOADERS[venue])();
     loaded.set(venue, m);
     // A failed load (a deploy in between) is tried again next time.
     m.catch(() => loaded.delete(venue));

@@ -422,7 +422,7 @@ impl BybitDesk {
             "Filled" => "filled".into(),
             "Rejected" => "rejected".into(),
             "Deactivated" | "Cancelled" | "PartiallyFilledCanceled" => "canceled".into(),
-            other => other.to_lowercase().into(),
+            other => other.to_ascii_lowercase().into(),
         };
         Some(Told { id, open, past: Past { order, status, at: num(o, "updatedTime") }, why, avg: num(o, "avgPrice") })
     }

@@ -196,3 +196,14 @@ Deno.test('a list the core cannot read is refused, and the next one answered', (
   for (const bad of ['', '[', '[["nothing"]]', '{"a":1', '[[]]']) assertEquals(core.check(bad), null, bad);
   assertEquals(core.check('[["px",100.15,0.1,1,1,0,1,0,0,0]]'), '["100.2"]');
 });
+
+Deno.test('a message that the memory has to grow for goes in whole, short or long, and its answer comes out whole', () => {
+  for (const each of ['a', 'é', '€', '\u{1f989}']) {
+    // One of its own for each: what the last one made room for would be there.
+    const core = opened('bybit');
+    for (let n = 1_000; n < 6_000_000; n = Math.ceil(n * 1.7)) {
+      const text = JSON.stringify(each.repeat(n / each.length));
+      assertEquals(JSON.parse(core.check(JSON.stringify([['json', text]]))!)[0] === text, true, `${each} × ${n}`);
+    }
+  }
+});

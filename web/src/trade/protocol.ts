@@ -424,7 +424,8 @@ export type Books = Record<string, { bid: number; ask: number }>;
 
 export type ToWorker =
   /** `auth`: the headers tradoor's server knows this browser by, for the order system's relay. */
-  | { t: 'start'; signers: { hyperliquid: string; lighter: string }; auth: Record<string, string> }
+  /** `core`: on the order core in Rust, where it runs the exchange. */
+  | { t: 'start'; signers: { hyperliquid: string; lighter: string }; core: boolean; auth: Record<string, string> }
   /** The training account on or off: on for a browser signed in, where training or the order system is open. */
   | { t: 'paper'; on: boolean; auth: Record<string, string> }
   | { t: 'addWatch'; id: number; venue: Venue; network: Network; owner: string; label: string; accountIndex?: number }

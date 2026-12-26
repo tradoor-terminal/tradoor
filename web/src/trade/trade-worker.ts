@@ -40,6 +40,8 @@ const say = (m: FromWorker) => {
 };
 
 let urls = { hyperliquid: '', lighter: '' };
+/** On the order core in Rust, where it runs the exchange. */
+let core = false;
 let auth: Record<string, string> = {};
 let hlSigner: Promise<Signer> | null = null;
 const signer = () => (hlSigner ??= loadSigner(urls.hyperliquid));
@@ -113,7 +115,7 @@ async function hubOf(venue: Venue, network: Network): Promise<Hub> {
   let next = starting.get(key);
   if (!next) {
     next = (async () => {
-      const hub = (await moduleOf(venue)).hub(network, env, { hlSigner: signer, lighterSignerUrl: () => urls.lighter });
+      const hub = (await moduleOf(venue, core)).hub(network, env, { hlSigner: signer, lighterSignerUrl: () => urls.lighter });
       try {
         await hub.start();
       } catch (e) {
@@ -143,7 +145,7 @@ async function attach(ref: AccountRef) {
   const hub = await hubOf(ref.venue, ref.network);
   const old = conns.get(ref.id);
   if (old) hub.remove(ref.id);
-  const conn = (await moduleOf(ref.venue)).conn(ref, hub);
+  const conn = (await moduleOf(ref.venue, core)).conn(ref, hub);
   conns.set(ref.id, conn);
   say({ t: 'unread', account: ref.id, why: null });
   hub.add(conn);
@@ -400,6 +402,7 @@ async function handle(m: ToWorker): Promise<{ error: string | null; data?: unkno
   switch (m.t) {
     case 'start': {
       urls = m.signers;
+      core = m.core;
       auth = m.auth ?? {};
       await openFor();
       return void (await sayAccounts());
