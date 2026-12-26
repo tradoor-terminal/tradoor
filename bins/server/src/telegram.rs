@@ -47,6 +47,8 @@ pub const MAX_CLEAR_HOURS: i32 = 47;
 /// How often messages whose time is up are taken back.
 const SWEEP: Duration = Duration::from_secs(60);
 const MAX_TEXT: usize = 3500;
+/// Said once, to a new account, over a button that opens the channel.
+const HUB: &str = "Tradoor Terminal also has a channel, Tradoor Terminal Hub. Join it for new features, updates and announcements.";
 
 pub struct Chat {
     pub chat_id: i64,
@@ -517,13 +519,15 @@ async fn pressed(telegram: &Telegram, press: &Pressed) {
         let _ = telegram.call("answerCallbackQuery", json!({ "callback_query_id": press.id })).await;
         return;
     };
+    let mut hub = false;
     let (toast, text) = if yes {
         match account::confirm(&telegram.pool, code, press.user, press.chat_id, press.name.as_deref()).await {
             // The id becomes an account's when the browser collects its session
             // (`Sessions::open`), not before: until then it is still that browser's
             // own, and a request it sends in between must not be refused.
-            Ok(Some(account::Confirmed::SignedIn(owner))) => {
+            Ok(Some(account::Confirmed::SignedIn(owner, new))) => {
                 tracing::debug!(owner = crate::api::short_owner(&owner), "sign-in confirmed, waiting for the browser");
+                hub = new;
                 ("Signed in", "Signed in. Your drawings, layout and alerts are opening in that browser now, and your alerts come to this chat. Send /signout here to sign every browser out.")
             }
             Ok(Some(account::Confirmed::Linked)) => ("Linked", "Linked. This Telegram now also opens that Tradoor Terminal account, and its alerts come to this chat."),
@@ -539,7 +543,12 @@ async fn pressed(telegram: &Telegram, press: &Pressed) {
         ("Not signed in", "Not signed in. Nothing changed. If you did not ask for this, someone may have sent you their link — ignore it.")
     };
     let _ = telegram.call("answerCallbackQuery", json!({ "callback_query_id": press.id, "text": toast })).await;
-    if let Err(e) = telegram.call("editMessageText", json!({ "chat_id": press.chat_id, "message_id": press.message_id, "text": text })).await {
+    let mut body = json!({ "chat_id": press.chat_id, "message_id": press.message_id, "text": text });
+    if hub {
+        body["text"] = format!("{text}\n\n{HUB}").into();
+        body["reply_markup"] = json!({ "inline_keyboard": [[{ "text": "Join Tradoor Terminal Hub", "url": "https://t.me/tradoorterminal" }]] });
+    }
+    if let Err(e) = telegram.call("editMessageText", body).await {
         tracing::debug!(error = %e, "answering a sign-in");
     }
 }

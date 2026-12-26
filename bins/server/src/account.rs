@@ -59,8 +59,8 @@ pub async fn opened(pool: &deadpool_postgres::Pool, code: &str, user: i64) -> an
 
 /// What a yes in the chat came to.
 pub enum Confirmed {
-    /// Signed in: the account's id, for the browser to collect.
-    SignedIn(String),
+    /// Signed in: the account's id, for the browser to collect, and whether this made the account.
+    SignedIn(String, bool),
     /// Telegram is now another key to the account the asking browser is signed in to.
     Linked,
     /// This Telegram already opens another account: the browser is offered to join them.
@@ -119,15 +119,15 @@ pub async fn confirm(pool: &deadpool_postgres::Pool, code: &str, user: i64, chat
         tracing::info!(owner = crate::api::short_owner(&asker), elsewhere, "telegram linked to an account");
         return Ok(Some(if elsewhere { Confirmed::Elsewhere } else { Confirmed::Linked }));
     }
-    let owner: String = tx
+    let row = tx
         .query_one(
             "INSERT INTO account (provider, subject, telegram_user, owner, name, since) VALUES ('telegram', $1, $2, $3, $4, $5)
              ON CONFLICT (provider, subject) DO UPDATE SET name = COALESCE(EXCLUDED.name, account.name)
-             RETURNING owner",
+             RETURNING owner, since = $5",
             &[&subject, &user, &asker, &name, &now_ms()],
         )
-        .await?
-        .get(0);
+        .await?;
+    let (owner, new): (String, bool) = (row.get(0), row.get(1));
     tx.execute(
         "INSERT INTO telegram_chat (owner, chat_id, name, linked_at, utc_offset, zone) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (owner, chat_id) DO NOTHING",
         &[&owner, &chat_id, &name, &now_ms(), &offset, &zone],
@@ -136,7 +136,7 @@ pub async fn confirm(pool: &deadpool_postgres::Pool, code: &str, user: i64, chat
     tx.execute("UPDATE account_signin SET owner = $2 WHERE code = $1", &[&code, &owner]).await?;
     tx.commit().await?;
     tracing::info!(owner = crate::api::short_owner(&owner), "signed in with telegram");
-    Ok(Some(Confirmed::SignedIn(owner)))
+    Ok(Some(Confirmed::SignedIn(owner, new)))
 }
 
 /// An offer to join the account a session is signed in to with another one,
@@ -502,9 +502,9 @@ mod tests {
         assert!(!a.contains("0123456789abcdef"));
     }
 
-    fn signed_in(c: Option<Confirmed>) -> Option<String> {
+    fn signed_in(c: Option<Confirmed>) -> Option<(String, bool)> {
         match c {
-            Some(Confirmed::SignedIn(owner)) => Some(owner),
+            Some(Confirmed::SignedIn(owner, new)) => Some((owner, new)),
             _ => None,
         }
     }
@@ -551,13 +551,10 @@ mod tests {
         client.execute("DELETE FROM account WHERE owner = $1", &[&owner]).await.unwrap();
     }
 
-    /// Needs a Postgres at DATABASE_URL with the schema applied; run with
-    /// `cargo test -p tradoor-server -- --ignored`.
+    /// On the scenarios' database, which CI has.
     #[tokio::test]
-    #[ignore = "needs a Postgres at DATABASE_URL"]
     async fn a_sign_in_hands_the_account_to_the_browser_that_asked_once_confirmed() {
-        let url = std::env::var("DATABASE_URL").expect("DATABASE_URL");
-        let pool = deadpool_postgres::Config { url: Some(url), ..Default::default() }.create_pool(Some(deadpool_postgres::Runtime::Tokio1), tokio_postgres::NoTls).unwrap();
+        let Some(pool) = crate::training::scenarios::database().await else { return };
         const FIRST: &str = "zz-test-account-first";
         const LATER: &str = "zz-test-account-later";
         let (user, stranger) = (4_242_424_201_i64, 4_242_424_202_i64);
@@ -571,7 +568,7 @@ mod tests {
         assert!(opened(&pool, &code, user).await.unwrap().is_some());
         assert!(opened(&pool, &code, stranger).await.unwrap().is_none(), "only the one who opened it is asked");
         assert!(confirm(&pool, &code, stranger, stranger, None).await.unwrap().is_none(), "nor can another confirm it");
-        assert_eq!(signed_in(confirm(&pool, &code, user, user, Some("ricky")).await.unwrap()).as_deref(), Some(FIRST));
+        assert_eq!(signed_in(confirm(&pool, &code, user, user, Some("ricky")).await.unwrap()), Some((FIRST.into(), true)), "a new account");
         assert_eq!(collect(&pool, &code, LATER).await.unwrap(), Collected::Gone, "another browser cannot collect it");
         assert_eq!(collect(&pool, &code, FIRST).await.unwrap(), Collected::Done(FIRST.into(), Some("ricky".into()), user));
         assert_eq!(collect(&pool, &code, FIRST).await.unwrap(), Collected::Gone, "and it is handed over once");
@@ -582,7 +579,7 @@ mod tests {
         client.execute("INSERT INTO account (provider, subject, owner, name, since) VALUES ('discord', 'zz-test-discord', $1, 'dee', 0)", &[&FIRST]).await.unwrap();
         let code = mint(&pool, LATER, 0, None, None).await.unwrap();
         assert!(opened(&pool, &code, user).await.unwrap().is_some());
-        assert_eq!(signed_in(confirm(&pool, &code, user, user, Some("ricky")).await.unwrap()).as_deref(), Some(FIRST));
+        assert_eq!(signed_in(confirm(&pool, &code, user, user, Some("ricky")).await.unwrap()), Some((FIRST.into(), false)), "the account there was");
         assert_eq!(collect(&pool, &code, LATER).await.unwrap(), Collected::Done(FIRST.into(), Some("ricky".into()), user));
 
         // A no spends the code and changes nothing.

@@ -648,7 +648,8 @@ it collects is a session of the account (`account_session`), a random token of
 its own of which the server keeps only the SHA-256 — never the account's id,
 which alone opens nothing, so a screenshot of Settings or a pasted id gives
 nobody the account. A user's first sign-in makes the asking browser's id their
-account's, and their alerts then go to that chat. Chats linked before accounts
+account's, their alerts then go to that chat, and the bot's answer names the
+news channel, that once. Chats linked before accounts
 existed became accounts, the linked id with the most drawings standing for each
 person. Signing out of a browser ends its session (`DELETE
 /api/account/session`) and gives it a fresh id; signing out everywhere (`DELETE
