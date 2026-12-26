@@ -4,7 +4,7 @@
  * the live sockets), read into prints and book changes.
  */
 import { assertEquals } from 'jsr:@std/assert@1';
-import { bookFromRest, depthUrl, loadMoreSockets, readFrame, readFrames, socketFor, subscribeFrames, wholeBook } from './orderflow-streams.ts';
+import { OrderFlowHub, bookFromRest, depthUrl, loadMoreSockets, readFrame, readFrames, socketFor, subscribeFrames, wholeBook } from './orderflow-streams.ts';
 
 await loadMoreSockets();
 
@@ -202,4 +202,34 @@ Deno.test('bitunix: trades at the frame time, the best fifteen whole', () => {
   assertEquals(readFrame('bitunix-perp', { op: 'ping', ts: 1796220063015, pong: 1796220063, ping: 1 }), []);
   assertEquals(subscribeFrames('bitunix-perp', 'book', 'BTCUSDT').frames, [{ op: 'subscribe', args: [{ symbol: 'BTCUSDT', ch: 'depth_book15' }] }]);
   assertEquals(wholeBook('bitunix-perp'), true);
+});
+
+Deno.test('a book an exchange does not stream is not asked for: its trades are on the same socket', () => {
+  const sent: string[] = [];
+  const Real = globalThis.WebSocket;
+  let ws: { onopen?: () => void } = {};
+  globalThis.WebSocket = class {
+    readyState = 1;
+    onopen?: () => void;
+    constructor() {
+      // deno-lint-ignore no-this-alias
+      ws = this;
+    }
+    send(text: string) {
+      sent.push(text);
+    }
+    close() {}
+  } as unknown as typeof WebSocket;
+  try {
+    const hub = new OrderFlowHub();
+    const states: string[] = [];
+    const listener = (kind: string) => ({ message: () => {}, state: (s: string) => void states.push(`${kind} ${s}`) });
+    const offs = [hub.subscribe('nado-perp', 'prints', '2', listener('prints')), hub.subscribe('nado-perp', 'book', '2', listener('book'))];
+    assertEquals(states.includes('book stalled'), true);
+    ws.onopen?.();
+    assertEquals(sent.some((t) => t.includes('"type":"trade"')), true, 'the trades are asked for');
+    offs.forEach((off) => off());
+  } finally {
+    globalThis.WebSocket = Real;
+  }
 });
