@@ -72,7 +72,8 @@ impl ChartEngine {
     pub fn new(gl_canvas: web_sys::OffscreenCanvas, text_canvas: web_sys::OffscreenCanvas, over_canvas: web_sys::OffscreenCanvas, tf: &str, flat: bool) -> Result<ChartEngine, JsValue> {
         let mut chart = Chart::new(timeframe(tf)?);
         let text = text::TextLayer::new(text_canvas)?;
-        let over = text::TextLayer::new(over_canvas)?;
+        let mut over = text::TextLayer::new(over_canvas)?;
+        over.centre();
         chart.set_char_width(text.char_width(chart.theme().font_px));
         let gl = if flat { gl::Surface::Flat(gl::Flat::new(gl_canvas)?) } else { gl::Surface::new(gl_canvas)? };
         chart.set_smooth_lines(matches!(gl, gl::Surface::Gpu(_)));
@@ -110,9 +111,13 @@ impl ChartEngine {
         self.chart.set_smooth_lines(false);
         self.chart.resize(width, height, dpr * scale);
         self.chart.touch();
-        let frame = self.chart.render(now as i64);
+        // In the layers it has on screen: a label's box over what the chart says under it.
+        let frame = self.chart.render_base(now as i64);
         surface.draw(frame);
         text.draw(frame);
+        text.centre();
+        self.chart.render_over(now as i64);
+        text.draw_layer(self.chart.over(), false);
         text.draw_layer(self.chart.render_feed(now as i64), false);
         // Back to the size and the renderer it is shown at.
         self.chart.set_smooth_lines(smooth);
@@ -258,6 +263,7 @@ impl ChartEngine {
         if ok && (key == "fontPx" || key == "fontBold") {
             self.text.bold = self.chart.theme().font_bold;
             self.over.bold = self.text.bold;
+            self.over.centre();
             let width = self.text.char_width(self.chart.theme().font_px);
             self.chart.set_char_width(width);
         }

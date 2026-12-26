@@ -74,7 +74,7 @@ export interface StylePlot {
   /** Of the guides: nothing to show or hide until a level is set under Inputs. */
   guides?: boolean;
   /** A label on the price scale: a switch of its own (`1`, `0`), as every indicator's is, by this name in the theme, until set. */
-  follows?: 'indValues' | 'indEdges';
+  follows?: 'indNames' | 'indValues' | 'indEdges';
   noToggle?: boolean;
   noWidth?: boolean;
   /** Under a row with a box to tick, and lined up with it. */
@@ -94,8 +94,9 @@ export interface LayerDef extends Described {
   plots: readonly StylePlot[];
 }
 
-/** Its newest value on the price scale and, scrolled back, its value at the last bar on screen: each on or off for it alone. */
+/** Its name by the price scale, its newest value on it and, scrolled back, its value at the last bar on screen: each on or off for it alone. */
 const VALUE_ROWS: readonly StylePlot[] = [
+  { key: 'name', label: 'Name label', onlyToggle: true, follows: 'indNames' },
   { key: 'values', label: 'Latest value label', onlyToggle: true, follows: 'indValues' },
   { key: 'edge', label: 'Last visible value label', onlyToggle: true, follows: 'indEdges' },
 ];

@@ -250,7 +250,6 @@ pub fn fill_triangles(ctx: &web_sys::OffscreenCanvasRenderingContext2d, frame: &
             ctx.move_to(a.0, a.1);
             ctx.line_to(b.0, b.1);
             ctx.line_to(d.0, d.1);
-            ctx.close_path();
         }
         if run.is_some() {
             ctx.fill();

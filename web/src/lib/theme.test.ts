@@ -50,4 +50,6 @@ Deno.test('each label turned off, or on, is its own bit for the engine; none sen
   assertEquals(candleStyles({ lastLabel: '0' }), 'chart/labels=1');
   assertEquals(candleStyles({ edgeValues: '0', crossLines: '0' }), `chart/labels=${4 | 128}`);
   assertEquals(candleStyles({ labelOverlap: '1', indValues: '1', indEdges: '1' }), `chart/labels=${256 | 512 | 1024}`);
+  // As the engine has them: HIGH_LOW, HIGH_LOW_LINES, DAY_CLOSE, DAY_CLOSE_LINE and NAMES in chart.rs.
+  assertEquals(['highLow', 'highLowLines', 'dayClose', 'dayCloseLine', 'indNames'].map((k) => candleStyles({ [k]: '1' })), [11, 12, 13, 14, 15].map((b) => `chart/labels=${1 << b}`));
 });

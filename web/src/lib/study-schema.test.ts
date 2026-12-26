@@ -74,7 +74,7 @@ Deno.test('a vwap lists its value area, shading and last period’s levels', () 
 });
 
 Deno.test('each value label has a switch on every study with one, Volume as the rest', () => {
-  const rows = [['values', 'indValues'], ['edge', 'indEdges']];
+  const rows = [['name', 'indNames'], ['values', 'indValues'], ['edge', 'indEdges']];
   const of = (plots: readonly { key: string; follows?: string }[]) => plots.filter((p) => p.follows).map((p) => [p.key, p.follows]);
   assertEquals(of(withValueRows('supertrend:10:3:5:0', [])), rows);
   assertEquals(of(withValueRows('fx-tradoor.obv:0', [])), rows, 'a script too');

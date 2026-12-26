@@ -35,11 +35,14 @@ export const LABEL_GROUPS: readonly LabelGroup[] = [
       on('lastLabel', 'Last price label', 'The price now, also while scrolled back. With the newest bar on screen, the last visible label shows it too: turn off both to hide it'),
       on('edgeValues', 'Last visible price label', 'The close of the last bar on screen: the price now, or outlined once you scroll back'),
       on('countdown', 'Countdown to bar close', 'The time left in this bar, under the last price'),
+      off('highLow', 'High and low labels', 'The highest and the lowest price on screen'),
+      off('dayClose', 'Previous day close label', 'Where the day before closed, in UTC. None where the chart’s bars do not reach back to it, nor on bars longer than a day'),
     ],
   },
   {
     name: 'Indicators',
     switches: [
+      off('indNames', 'Indicator name labels', 'Each indicator’s name by its value, beside the price scale. One indicator alone is turned on or off in its settings, under Style'),
       off('indValues', 'Indicator value labels', 'Each indicator’s latest value, Volume’s too. One indicator alone is turned on or off in its settings, under Style'),
       off('indEdges', 'Last visible indicator labels', 'Each indicator’s value at the last bar on screen: its latest, or outlined once you scroll back'),
     ],
@@ -58,6 +61,8 @@ export const LABEL_GROUPS: readonly LabelGroup[] = [
 
 export const LINES: readonly LabelSwitch[] = [
   on('lastLine', 'Price line', 'Dotted across the chart at the last price'),
+  off('highLowLines', 'High and low lines', 'Dotted across the chart at the highest and the lowest price on screen'),
+  off('dayCloseLine', 'Previous day close line', 'Dotted across the chart where the day before closed, in UTC'),
   on('crossLines', 'Crosshair lines', 'The two lines that follow the pointer'),
   off('grid', 'Grid lines', 'Behind the bars; which way and what colour are in Settings, Themes'),
 ];

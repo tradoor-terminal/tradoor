@@ -52,10 +52,10 @@ export const CANDLE_PARTS = { body: 'candleBody', border: 'candleBorder', wick: 
 
 /**
  * What a chart writes or draws beside its bars, in the order of the engine's bits
- * (`NO_LAST` and on in tradoor-render): each `0` once turned off, the last three
- * `1` once turned on. What each is, chart-labels.ts says.
+ * (`NO_LAST` and on in tradoor-render): each `0` once turned off, those after the
+ * first eight `1` once turned on. What each is, chart-labels.ts says.
  */
-const LABEL_KEYS = ['lastLabel', 'countdown', 'edgeValues', 'alertLabels', 'crossPrice', 'crossTime', 'timeLabels', 'crossLines', 'labelOverlap', 'indValues', 'indEdges'] as const;
+const LABEL_KEYS = ['lastLabel', 'countdown', 'edgeValues', 'alertLabels', 'crossPrice', 'crossTime', 'timeLabels', 'crossLines', 'labelOverlap', 'indValues', 'indEdges', 'highLow', 'highLowLines', 'dayClose', 'dayCloseLine', 'indNames'] as const;
 export type LabelKey = (typeof LABEL_KEYS)[number];
 const labelBits = (theme: Record<string, string | undefined>): number => LABEL_KEYS.reduce((bits, key, i) => bits | (+(theme[key] === (i < 8 ? '0' : '1')) << i), 0);
 

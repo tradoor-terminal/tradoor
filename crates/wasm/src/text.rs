@@ -27,6 +27,9 @@ pub struct TextLayer {
     marks: Vec<Mark>,
     /// Every text in bold, as the theme asks.
     pub bold: bool,
+    /// How far under a font's own middle a digit's is, for each pixel of its size: text set by its middle
+    /// stands in the middle of its box, whatever the font. 0 until `centre`d.
+    pub middle: f32,
     /// Nothing is on it: most charts have no words of their own, and it is then not wiped with every price.
     blank: bool,
 }
@@ -38,7 +41,7 @@ fn font(size: f32, bold: bool) -> String {
 impl TextLayer {
     pub fn new(canvas: OffscreenCanvas) -> Result<Self, JsValue> {
         let ctx: Ctx = canvas.get_context("2d")?.ok_or("2D canvas is not available")?.dyn_into()?;
-        Ok(Self { canvas, ctx, marks: Vec::new(), bold: false, blank: false })
+        Ok(Self { canvas, ctx, marks: Vec::new(), bold: false, middle: 0.0, blank: false })
     }
 
     /// Exchange `index`'s mark, one path a line as `tx|ty|scale|fill|d`. An
@@ -97,6 +100,18 @@ impl TextLayer {
         self.ctx.measure_text("0").map_or(size * 0.6, |m| m.width() as f32)
     }
 
+    pub fn centre(&mut self) {
+        self.ctx.set_font(&font(100.0, self.bold));
+        // The digit's top over the font's middle, and over the line it stands on: its own middle is half that down.
+        let top = |from: &str| {
+            self.ctx.set_text_baseline(from);
+            self.ctx.measure_text("0").map_or(0.0, |m| m.actual_bounding_box_ascent()) as f32
+        };
+        let off = (top("middle") - top("alphabetic") / 2.0) / 100.0;
+        // A browser that does not measure it says no number.
+        self.middle = if off.abs() < 0.5 { off } else { 0.0 };
+    }
+
     pub fn draw(&mut self, frame: &Frame) {
         let blank = frame.texts.is_empty() && frame.icons.is_empty();
         if blank && self.blank {
@@ -104,7 +119,7 @@ impl TextLayer {
         }
         self.blank = blank;
         self.begin(frame, true);
-        self.texts(frame);
+        self.texts(frame, None);
         self.draw_marks(frame);
     }
 
@@ -114,12 +129,12 @@ impl TextLayer {
     pub fn draw_layer(&mut self, frame: &Frame, clear: bool) {
         self.begin(frame, clear);
         crate::gl::fill_triangles(&self.ctx, frame);
-        self.texts(frame);
+        self.texts(frame, None);
         self.draw_marks(frame);
     }
 
-    /// The feed moved, and nothing under it: its pane alone is wiped and drawn again, the lines `over` has there
-    /// and then the rows. None of `over`'s words are in it, and they are what costs.
+    /// The feed moved, and nothing under it: its pane alone is wiped and drawn again, the lines and the few
+    /// words `over` has there (names by the scale) and then the rows. The words beside it are what costs.
     pub fn draw_feed(&mut self, over: &Frame, feed: &Frame) {
         self.begin(feed, false);
         if let Some(pane) = feed.batches.last().and_then(|b| b.clip) {
@@ -135,6 +150,7 @@ impl TextLayer {
             ctx.clip();
             ctx.clear_rect(x, y, w, h);
             crate::gl::fill_triangles(ctx, over);
+            self.texts(over, Some(pane));
             ctx.restore();
         }
         self.draw_layer(feed, false);
@@ -159,8 +175,8 @@ impl TextLayer {
     /// The frame's text. A canvas's state is costly to change — a font is parsed
     /// again each time it is set, and a clip is a save, a path and a restore — so
     /// texts in a row under the same clip share it, and a font, alignment or
-    /// colour is set only when it is not the one already in place.
-    fn texts(&self, frame: &Frame) {
+    /// colour is set only when it is not the one already in place. With `pane`, those that reach into it alone.
+    fn texts(&self, frame: &Frame, pane: Option<Rect>) {
         let ctx = &self.ctx;
         let mut clip: Option<Rect> = None;
         // What the canvas holds now; none where a restore may have put back another.
@@ -169,6 +185,9 @@ impl TextLayer {
         let mut baseline: Option<Baseline> = None;
         let mut color: Option<Color> = None;
         for t in &frame.texts {
+            if pane.is_some_and(|p| t.x < p.x || t.x > p.right() || t.y < p.y - t.size * 0.6 || t.y > p.bottom() + t.size * 0.6) {
+                continue;
+            }
             if t.clip != clip {
                 if clip.is_some() {
                     ctx.restore();
@@ -205,7 +224,7 @@ impl TextLayer {
             // On whole device pixels: a line's height on the price scale is seldom whole, and words set between
             // two rows of pixels come out soft, smeared over both.
             let snap = |v: f32| f64::from((v * frame.dpr).round() / frame.dpr);
-            let (x, y) = (snap(t.x), snap(t.y));
+            let (x, y) = (snap(t.x), snap(if t.baseline == Baseline::Middle { t.y + self.middle * t.size } else { t.y }));
             if let Some(bg) = t.background {
                 let width = ctx.measure_text(&t.text).map_or(0.0, |m| m.width());
                 let left = match t.align {
