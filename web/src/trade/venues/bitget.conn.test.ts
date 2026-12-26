@@ -539,6 +539,20 @@ test('closed, and its TP / SL could not be taken off for another reason: said as
   }
 });
 
+test('a close refused keeps the TP / SL and the reduce-only orders of that side: one coin closed, or the kill switch', async () => {
+  for (const coin of ['BTC', null]) {
+    const { c, sent, rest } = conn((m) => (m.args[0].posSide === 'long' ? { event: 'error', id: m.id, code: '40010', msg: 'Request timed out' } : { event: 'trade', id: m.id, code: '0', args: [{ code: '0' }] }));
+    bothWays(c);
+    c.onMessage(push('strategy-order', [
+      { symbol: 'BTCUSDT', orderId: '980', posSide: 'long', status: 'live', tpslMode: 'full', stopLoss: '44000' },
+      { symbol: 'BTCUSDT', orderId: '981', posSide: 'short', status: 'live', tpslMode: 'full', stopLoss: '46000' },
+    ]));
+    c.onMessage(push('order', [{ symbol: 'BTCUSDT', orderId: '5', side: 'sell', posSide: 'long', orderType: 'limit', price: '47000', qty: '0.002', cumExecQty: '0', orderStatus: 'live', reduceOnly: 'yes' }]));
+    assertEquals(await c.flatten(coin, { maxUsd: 0, band: 0, slippage: 0.01 }), 'BTC: Request timed out (40010) (its TP / SL are kept)');
+    assertEquals([sent.map((m) => m.topic), rest.filter((r) => r.method === 'POST').map((r) => r.params.orderId)], [['place-order', 'place-order'], ['981']]);
+  }
+});
+
 test('a reduce-only order that ended with the position is no refusal of the close either, alone or among several', async () => {
   for (const ids of [['1'], ['1', '2']]) {
     const { c } = conn((m) => (m.topic === 'place-order' ? { event: 'trade', id: m.id, code: '0', args: [{ code: '0' }] } : ids.length === 1 ? { event: 'error', id: m.id, code: '25204', msg: 'Order does not exist' } : { event: 'trade', id: m.id, code: '0', args: m.args.map(() => ({ code: '25204', msg: 'Order does not exist' })) }));

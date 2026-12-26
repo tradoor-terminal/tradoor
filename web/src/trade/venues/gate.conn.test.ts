@@ -7,13 +7,13 @@
 import { assert, assertEquals } from 'jsr:@std/assert';
 import { PARTNER } from '../partner.ts';
 import { DEFAULT_GUARDS, type AccountRef, type AccountState, type OpenOrder, type OrderRequest } from '../protocol.ts';
-import { FLATTEN_AT_ONCE, GateConn } from './gate.ts';
+import { FLATTEN_AT_ONCE, GateConn, refusal } from './gate.ts';
 
 // Timers the connection keeps (its throttled notices, a request's timeout) outlive a test by design.
 const test = (name: string, fn: () => Promise<void> | void) => Deno.test({ name, fn, sanitizeOps: false, sanitizeResources: false });
 
 /** BTC_USDT: a contract is 0.0001 BTC. */
-const BTC = { coin: 'BTC', contract: 'BTC_USDT', q: 0.0001, tick: 0.1, minContracts: 1, szDecimals: 4, pxDecimals: 1, maxLeverage: 125, minUsd: 1 };
+const BTC = { coin: 'BTC', contract: 'BTC_USDT', q: 0.0001, tick: 0.1, minContracts: 1, slip: 0.05, szDecimals: 4, pxDecimals: 1, maxLeverage: 125, minUsd: 1 };
 const REF = { id: 'acct', venue: 'gate', network: 'testnet', owner: 'k', label: 'Gate 1', mode: 'trade', agent: 'k' } as unknown as AccountRef;
 
 type Rest = { method: string; path: string; params: any; json: any };
@@ -182,7 +182,7 @@ test("Gate's refusal comes back in words, and the ack alone is not the answer", 
   assert(no !== null && /something new|NEW_ODD_LABEL/.test(no), String(no));
 });
 
-test('an order is moved and cancelled on the socket by its id; a TP / SL is placed again, then the old one cancelled', async () => {
+test('an order is moved and cancelled on the socket by its id; a TP / SL is moved where it stands, its number digit for digit', async () => {
   const { c, sent, rest } = conn({ lists: { '/accounts': ACCOUNT, '/positions': [POSITION] } });
   await c.readAccount();
   c.onMessage(update('futures.orders', [ORDER]));
@@ -193,44 +193,12 @@ test('an order is moved and cancelled on the socket by its id; a TP / SL is plac
     ['futures.order_amend', { order_id: '4872460', price: '43950.0' }],
     ['futures.order_cancel', { order_id: '4872460' }],
   ]);
-  c.readTriggers([{ id: 77, status: 'open', order_type: 'close-long-position', create_time: 1, initial: { contract: 'BTC_USDT', size: 0, price: '0', tif: 'ioc', close: true, reduce_only: true, text: 't-old', id: 5, status: 'open' }, trigger: { strategy_type: 0, price_type: 1, price: '44000', rule: 2 } }]);
+  c.readTriggers([{ ...STOP, id: 2110911746238578700, id_string: '2110911746238578688' }]);
   const stop = c.state.orders.find((o: any) => o.trigger === 44_000);
   rest.length = 0;
   assertEquals(await c.move(stop, 44_100), null);
-  const [placed, gone] = rest;
-  assertEquals([placed!.method, placed!.path, placed!.json.trigger.price, placed!.json.order_type, placed!.json.initial.id, placed!.json.initial.status], ['POST', '/price_orders', '44100.0', 'close-long-position', undefined, undefined]);
-  assertEquals([gone!.method, gone!.path], ['DELETE', '/price_orders/77']);
-});
-
-test('the kill switch takes the entries off first, then closes, then the reduce-only orders: no entry fills mid-close', async () => {
-  const { c, sent } = conn({ lists: { '/accounts': ACCOUNT, '/positions': [POSITION] } });
-  await c.readAccount();
-  c.onMessage(update('futures.orders', [ORDER, { ...ORDER, id: 4_872_461, id_string: '4872461', text: 't-ro', is_reduce_only: true, size: -100, left: 100, price: 47_000 }]));
-  assertEquals(await c.flatten(null, DEFAULT_GUARDS), null);
-  assertEquals(sent.map((m) => [m.channel, m.payload.req_param.order_id ?? m.payload.req_param.reduce_only]), [
-    ['futures.order_cancel', '4872460'],
-    ['futures.order_place', true],
-    ['futures.order_cancel', '4872461'],
-  ]);
-});
-
-test('the kill switch sends at most FLATTEN_AT_ONCE requests at a time, and every entry is off before the close', async () => {
-  const { c } = conn({ lists: { '/accounts': ACCOUNT, '/positions': [POSITION] } });
-  await c.readAccount();
-  c.onMessage(update('futures.orders', Array.from({ length: 30 }, (_, i) => ({ ...ORDER, id: 5_000_000 + i, id_string: String(5_000_000 + i), text: `t-e${i}` }))));
-  let out = 0, most = 0;
-  const log: string[] = [];
-  const slow = async (what: string) => {
-    most = Math.max(most, ++out);
-    await new Promise((r) => setTimeout(r, 2));
-    out--;
-    log.push(what);
-    return null;
-  };
-  c.cancel = (os: OpenOrder[]) => slow(`cancel ${os[0].oid}`);
-  c.place = () => slow('close');
-  assertEquals(await c.flatten(null, DEFAULT_GUARDS), null);
-  assertEquals([most, log.filter((x) => x.startsWith('cancel')).length, log.indexOf('close')], [FLATTEN_AT_ONCE, 30, 30]);
+  assertEquals([rest[0]!.method, rest[0]!.path, rest[0]!.json], ['PUT', '/price_orders/amend/2110911746238578688', '{"order_id":2110911746238578688,"size":0,"price":"0","trigger_price":"44100.0","price_type":0,"close":true}']);
+  assertEquals(rest.filter((r) => r.method !== 'GET').length, 1);
 });
 
 test("a stop-limit moved by its trigger takes its limit along, the gap kept; a market stop's limit stays 0", async () => {
@@ -390,7 +358,7 @@ async function refused(c: any, label: string, run: () => Promise<unknown>) {
 const STOP = { id: 77, status: 'open', order_type: 'close-long-position', create_time: 1, initial: { contract: 'BTC_USDT', size: 0, price: '0', tif: 'ioc', close: true, reduce_only: true, text: 't-old' }, trigger: { strategy_type: 0, price_type: 0, price: '44000', rule: 2 } };
 
 test('a TP / SL gone before tradoor takes it off is no refusal: not of a close, not of one moved or replaced', async () => {
-  for (const label of ['ORDER_NOT_FOUND', 'ORDER_FINISHED']) {
+  for (const label of ['ORDER_NOT_FOUND', 'ORDER_FINISHED', 'AUTO_ORDER_NOT_FOUND']) {
     for (const what of ['close', 'move', 'replace', 'busy']) {
       const { c } = conn({ lists: { '/accounts': ACCOUNT, '/positions': [POSITION] } });
       await c.readAccount();
@@ -401,12 +369,112 @@ test('a TP / SL gone before tradoor takes it off is no refusal: not of a close, 
   }
 });
 
-test('a TP / SL replaced, the old one refused its cancel: said, not two left firing unsaid', async () => {
+/** A connection holding a long with a stop at 44,000, and what Gate says to each request that changes something. */
+const stopped = async (says: (method: string, json: any) => string | null) => {
+  const t = conn({ lists: { '/accounts': ACCOUNT, '/positions': [POSITION] } });
+  await t.c.readAccount();
+  t.c.readTriggers([STOP]);
+  const did: string[] = [];
+  const read = t.c.rest;
+  t.c.rest = async (method: string, path: string, params: any, json: any) => {
+    if (method === 'GET') return read(method, path, params, json);
+    did.push(method === 'POST' ? `POST ${json.trigger.price}` : method);
+    return { error: says(method, json), data: {} };
+  };
+  return { ...t, did };
+};
+
+test('a stop replaced goes by the one there: moved; not movable, taken off first, for Gate keeps one; refused, put back', async () => {
+  const moved = await stopped(() => null);
+  assertEquals([await moved.c.exits('BTC', null, 44_200), moved.did], [null, ['PUT']]);
+  const same = await stopped(() => null);
+  assertEquals([await same.c.exits('BTC', null, 44_000), same.did], [null, []], 'already there: nothing to ask');
+  const placed = await stopped((m) => (m === 'PUT' ? 'not a trading path tradoor carries' : null));
+  assertEquals([await placed.c.exits('BTC', null, 44_200), placed.did], [null, ['PUT', 'DELETE', 'POST 44200.0']]);
+  const stays = await stopped((m) => (m === 'POST' ? null : 'Server busy (SERVER_ERROR)'));
+  assertEquals([await stays.c.exits('BTC', null, 44_200), stays.did], ['SL: Server busy (SERVER_ERROR) (the one at 44000 stays)', ['PUT', 'DELETE']]);
+  const back = await stopped((m, j) => (m === 'PUT' ? 'odd (ODD)' : m === 'POST' && j.trigger.price === '44200.0' ? 'too many (TOO_MANY)' : null));
+  assertEquals([await back.c.exits('BTC', null, 44_200), back.did], ['SL: too many (TOO_MANY) (the one at 44000 stays)', ['PUT', 'DELETE', 'POST 44200.0', 'POST 44000.0']]);
+  const lost = await stopped((m) => (m === 'PUT' ? 'odd (ODD)' : m === 'POST' ? 'too many (TOO_MANY)' : null));
+  assert(/could not be placed again: set it again/.test(await lost.c.exits('BTC', null, 44_200)));
+  // A price Gate does not take is not asked for twice, nor the stop taken off for it.
+  const price = await stopped(() => 'invalid argument: Trigger.Price must < last_price (AUTO_TRIGGER_PRICE_LESS_LAST)');
+  assertEquals([(await price.c.exits('BTC', null, 46_000))!.endsWith('(the one at 44000 stays)'), price.did], [true, ['PUT']]);
+});
+
+test('Gate has a stop tradoor was not told of: read, and moved', async () => {
+  const { c, rest } = conn({ lists: { '/accounts': ACCOUNT, '/positions': [POSITION], '/price_orders': [STOP] } });
+  await c.readAccount();
+  const read = c.rest;
+  c.rest = async (method: string, path: string, params: any, json: any) => (method === 'POST' ? { error: refusal('AUTO_USER_EXIST_POSITION_ORDER', 'user exist close position order rule:2'), data: null } : read(method, path, params, json));
+  assertEquals(await c.exits('BTC', null, 44_200), null);
+  assertEquals(rest.filter((r) => r.method === 'PUT').map((r) => r.path), ['/price_orders/amend/77']);
+});
+
+// ---- closing, as BTC's contract is since December: 1% of slippage at most ----
+
+const slipOf = (sent: any[]) => sent.filter((m) => m.channel === 'futures.order_place').map((m) => m.payload.req_param.market_order_slip_ratio);
+
+test("a market order asks for no more slippage than the market's own limit; a lower one named in a refusal is kept", async () => {
+  const { c, sent } = conn({ lists: { '/accounts': ACCOUNT, '/positions': [POSITION] } });
+  await c.readAccount();
+  const btc = { ...BTC, slip: 0.01 };
+  c.hub.byCoin.set('BTC', btc);
+  assertEquals(await c.flatten('BTC', DEFAULT_GUARDS), null);
+  assertEquals(slipOf(sent), ['0.01']);
+  btc.slip = 0.05;
+  const old = conn({
+    lists: { '/accounts': ACCOUNT, '/positions': [POSITION] },
+    answer: (m) => (m.payload.req_param.market_order_slip_ratio > 0.01 ? { request_id: m.payload.req_id, header: { status: '400' }, data: { errs: { label: 'INVALID_SLIP_RATIO', message: 'valid range: (0, 0.01]' } } } : { request_id: m.payload.req_id, header: { status: '200' }, data: { result: {} } }),
+  });
+  old.c.hub.byCoin.set('BTC', btc);
+  await old.c.readAccount();
+  assertEquals(await old.c.flatten(null, DEFAULT_GUARDS), null);
+  assertEquals([slipOf(old.sent), btc.slip], [['0.02', '0.01'], 0.01]);
+});
+
+test('a close refused keeps the TP / SL, one coin closed or the kill switch; gone all the same, they come off', async () => {
+  const busy = (m: any) => ({ request_id: m.payload.req_id, header: { status: '400' }, data: { errs: { label: 'SERVER_ERROR', message: 'Server busy' } } });
+  for (const coin of ['BTC', null]) {
+    for (const gone of [false, true]) {
+      const positions = [POSITION];
+      const { c, rest } = conn({ lists: { '/accounts': ACCOUNT, '/positions': positions }, answer: (m) => (gone && positions.pop(), busy(m)) });
+      await c.readAccount();
+      c.readTriggers([STOP]);
+      const no = await c.flatten(coin, DEFAULT_GUARDS);
+      assertEquals([no, rest.filter((r) => r.method === 'DELETE').length], gone ? [null, 1] : ['BTC: Server busy (SERVER_ERROR) (its TP / SL are kept)', 0], `${coin} ${gone}`);
+    }
+  }
+});
+
+test('a close the book had too little for goes again for the rest, and says so when some of it stays open', async () => {
+  const left = (n: number) => (m: any) => ({ request_id: m.payload.req_id, header: { status: '200' }, data: { result: { text: m.payload.req_param.text, status: 'finished', left: Math.trunc(m.payload.req_param.size * n) } } });
+  const thin = conn({ lists: { '/accounts': ACCOUNT, '/positions': [POSITION] }, answer: left(0.3) });
+  await thin.c.readAccount();
+  thin.c.readTriggers([STOP]);
+  assertEquals(await thin.c.flatten('BTC', DEFAULT_GUARDS), 'BTC: 0.0002 still open, the book had too little near the price (its TP / SL are kept)');
+  assertEquals(thin.sent.map((m) => m.payload.req_param.size), [-100, -30, -9]);
+  assertEquals(thin.rest.filter((r) => r.method === 'DELETE'), []);
+});
+
+test("Gate's nineteen-digit numbers are read digit for digit, and asked for so", async () => {
   const { c } = conn({ lists: { '/accounts': ACCOUNT, '/positions': [POSITION] } });
   await c.readAccount();
-  c.readTriggers([{ id: 77, status: 'open', order_type: 'close-long-position', create_time: 1, initial: { contract: 'BTC_USDT', size: 0, price: '0', tif: 'ioc', close: true, reduce_only: true, text: 't-old' }, trigger: { strategy_type: 0, price_type: 1, price: '44000', rule: 2 } }]);
-  c.rest = async (method: string) => (method === 'DELETE' ? { error: 'Server busy (SERVER_ERROR)', data: null } : { error: null, data: method === 'GET' ? [] : {} });
-  assertEquals(await c.exits('BTC', null, 44_200), 'SL set at 44200, but the old one at 44000 stays: Server busy (SERVER_ERROR)');
+  delete c.rest;
+  const asked: string[] = [];
+  const was = globalThis.fetch;
+  globalThis.fetch = (async (_url: string, init: RequestInit) => {
+    const q = JSON.parse(String(init.body));
+    asked.push(`${q.method} ${q.path.split('/usdt')[1]}`);
+    return new Response(q.method === 'GET' && q.path.endsWith('/price_orders') ? JSON.stringify([STOP]).replace('"id":77', '"id":2110911746238578688') : '{}');
+  }) as typeof fetch;
+  try {
+    await c.readTriggerOrders();
+    await c.cancel([{ coin: 'BTC', oid: c.state.orders[0].oid }]);
+  } finally {
+    globalThis.fetch = was;
+  }
+  assert(asked.includes('DELETE /price_orders/2110911746238578688'), asked.join());
 });
 
 // ---- hedge mode (Gate's dual): a long and a short of one coin ----
@@ -440,7 +508,7 @@ test("a hedged TP is read on its own side, at that side's size, and replacing it
   c.readTriggers([tp(1, 'long', 1, '46000'), tp(2, 'short', 2, '44000')]);
   assertEquals(state().orders.map((o) => [o.buy, o.kind, o.size, o.positionTpsl]), [[false, 'Take Profit Market', 0.01, true], [true, 'Take Profit Market', 0.04, true]]);
   await c.exits('BTC', 47_000, null);
-  assertEquals(rest.filter((r) => r.method === 'DELETE').map((r) => r.path), ['/price_orders/1']);
+  assertEquals(rest.filter((r) => r.method !== 'GET').map((r) => [r.method, r.path, r.json]), [['PUT', '/price_orders/amend/1', '{"order_id":1,"size":0,"price":"0","trigger_price":"47000.0","price_type":0,"auto_size":"close_long"}']]);
 });
 
 test('leverage in hedge mode goes to its own route', async () => {

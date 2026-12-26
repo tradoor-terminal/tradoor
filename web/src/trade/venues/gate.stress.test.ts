@@ -10,11 +10,12 @@
 import { assertEquals } from 'jsr:@std/assert';
 import { DEFAULT_GUARDS, type AccountRef } from '../protocol.ts';
 import { GateConn, refusal } from './gate.ts';
+import { exactly } from './rest.ts';
 
 const test = (name: string, fn: () => Promise<void> | void) => Deno.test({ name, fn, sanitizeOps: false, sanitizeResources: false });
 
 /** BTC_USDT: a contract is 0.0001 BTC. */
-const BTC = { coin: 'BTC', contract: 'BTC_USDT', q: 0.0001, tick: 0.1, minContracts: 1, szDecimals: 4, pxDecimals: 1, maxLeverage: 125, minUsd: 1 };
+const BTC = { coin: 'BTC', contract: 'BTC_USDT', q: 0.0001, tick: 0.1, minContracts: 1, slip: 0.05, szDecimals: 4, pxDecimals: 1, maxLeverage: 125, minUsd: 1 };
 const REF = { id: 'acct', venue: 'gate', network: 'testnet', owner: 'k', label: 'Gate 1', mode: 'trade', agent: 'k' } as unknown as AccountRef;
 
 function rng(seed: number) {
@@ -36,7 +37,15 @@ class Gate {
   trigs = new Map<string, Trig>();
   out: unknown[] = [];
   refuse = 0;
+  /** The most slippage it takes on BTC: less than tradoor read when the page was opened. */
+  slip = 0.01;
+  /** Whether it moves a trigger order where it stands; not, tradoor takes it off and places it again. */
+  amends = true;
+  /** How much of a market order the book has, near the price. */
+  depth = 1;
   log: string[] = [];
+  /** The order just placed, as Gate answers it. */
+  private last: Record<string, unknown> = {};
   private n = 0;
   constructor(readonly random: () => number) {}
   /** Nineteen digits, as Gate's are: past what a number holds exactly. */
@@ -50,7 +59,7 @@ class Gate {
     return { contract: 'BTC_USDT', id: Number(o.id), id_string: o.id, size: o.size, left: o.left, price: o.price, fill_price: o.price || this.mark, tif: o.tif, text: o.text, status, finish_as: finishAs, is_reduce_only: o.reduce, is_close: false, create_time: 1_700_000_000, create_time_ms: 1_700_000_000_000 };
   }
   trigRow(t: Trig) {
-    return { id: t.id, status: 'open', order_type: t.orderType, create_time: 1_700_000_000, initial: { contract: 'BTC_USDT', size: t.size, price: String(t.price), tif: t.price ? 'gtc' : 'ioc', close: t.close, reduce_only: t.close || t.orderType.startsWith('plan-close'), text: t.text }, trigger: { strategy_type: 0, price_type: 1, price: String(t.trigger), rule: t.rule } };
+    return { id: `#${t.id}`, id_string: t.id, status: 'open', order_type: t.orderType, create_time: 1_700_000_000, initial: { contract: 'BTC_USDT', size: t.size, price: String(t.price), tif: t.price ? 'gtc' : 'ioc', close: t.close, reduce_only: t.close || t.orderType.startsWith('plan-close'), text: t.text }, trigger: { strategy_type: 0, price_type: 1, price: String(t.trigger), rule: t.rule } };
   }
   private touched() {
     this.out.push({ time: 1, channel: 'futures.positions', event: 'update', result: [{ contract: 'BTC_USDT', size: this.pos }] });
@@ -109,12 +118,14 @@ class Gate {
     const reduce = !!p.reduce_only;
     if (reduce && this.reducible(size) === 0) return { label: 'REDUCE_ONLY_FAIL', message: 'reduce only' };
     const price = Number(p.price);
+    if (p.market_order_slip_ratio !== undefined && !(Number(p.market_order_slip_ratio) <= this.slip)) return { label: 'INVALID_SLIP_RATIO', message: `valid range: (0, ${this.slip}]` };
     const o: Ord = { id: this.id(), text: String(p.text ?? ''), size, left: size, price, tif: p.tif, reduce };
     this.log.push(`place ${size}${reduce ? ' ro' : ''} ${price ? `@${price}` : 'market'} ${p.tif}`);
     const crosses = price === 0 || (size > 0 ? this.mark <= price : this.mark >= price);
     if (crosses && p.tif === 'poc') return { label: 'ORDER_POC_IMMEDIATE', message: 'poc' };
     if (crosses) {
-      const d = reduce ? this.reducible(size) : size;
+      let d = reduce ? this.reducible(size) : size;
+      if (!price && this.random() < 0.3) d = Math.sign(d) * Math.max(1, Math.floor(Math.abs(d) * this.depth));
       this.trade(d, price || this.mark);
       o.left = size - d;
       this.pushOrder(o, 'finished', o.left ? 'ioc' : 'filled');
@@ -124,6 +135,7 @@ class Gate {
       this.orders.set(o.id, o);
       this.pushOrder(o, 'open');
     }
+    this.last = { id_string: o.id, text: o.text, left: o.left, status: this.orders.has(o.id) ? 'open' : 'finished' };
     return null;
   }
   cancel(id: string): { label: string; message: string } | null {
@@ -147,8 +159,9 @@ class Gate {
 
   socket(m: any): unknown {
     const p = m.payload.req_param;
+    this.last = {};
     const no = m.channel === 'futures.order_place' ? this.place(p) : m.channel === 'futures.order_cancel' ? this.cancel(p.order_id) : this.amend(p.order_id, p);
-    return no ? { request_id: m.payload.req_id, header: { status: '400', channel: m.channel }, data: { errs: { label: no.label, message: no.message } } } : { request_id: m.payload.req_id, header: { status: '200', channel: m.channel }, data: { result: { req_id: m.payload.req_id } } };
+    return no ? { request_id: m.payload.req_id, header: { status: '400', channel: m.channel }, data: { errs: { label: no.label, message: no.message } } } : { request_id: m.payload.req_id, header: { status: '200', channel: m.channel }, data: { result: { req_id: m.payload.req_id, ...this.last } } };
   }
 
   rest(method: string, path: string, _params: any, json: any): { error: string | null; data: any } {
@@ -166,28 +179,46 @@ class Gate {
     }
     if (path.endsWith('/leverage')) return { error: null, data: {} };
     const word = (no: { label: string; message: string } | null) => ({ error: no ? refusal(no.label, no.message) : null, data: {} });
-    if (path === '/orders' && method === 'POST') return word(this.place(json));
+    if (path === '/orders' && method === 'POST') {
+      const no = this.place(json);
+      return no ? word(no) : { error: null, data: this.last };
+    }
     if (path.startsWith('/orders/') && method === 'DELETE') return word(this.cancel(path.slice(8)));
     if (path.startsWith('/orders/') && method === 'PUT') return word(this.amend(path.slice(8), json));
     if (this.no()) return { error: 'refused, by chance (SERVER_ERROR)', data: null };
     if (path.startsWith('/price_orders/') && method === 'DELETE') {
       const t = this.trigs.get(path.slice(14));
-      if (!t) return { error: refusal('ORDER_NOT_FOUND', 'Order not found'), data: null };
+      if (!t) return { error: refusal('AUTO_ORDER_NOT_FOUND', 'No order found with the given ID'), data: null };
       this.trigs.delete(t.id);
       this.autoorders();
       this.log.push(`cancel trig ${t.orderType} ${t.trigger}`);
       return { error: null, data: {} };
     }
+    const crossed = (rule: number, at: number) => (rule === 1 ? this.mark >= at : this.mark <= at);
+    if (path.startsWith('/price_orders/amend/') && method === 'PUT') {
+      // The body as Gate reads it: the number in it digit for digit.
+      const body = exactly(json);
+      const t = this.trigs.get(path.slice(20));
+      if (!this.amends) return { error: refusal('INVALID_REQUEST', 'not here'), data: null };
+      if (!t || body.order_id !== t.id) return { error: refusal('AUTO_ORDER_NOT_FOUND', 'No order found with the given ID'), data: null };
+      if (body.size !== t.size || !!body.close !== t.close) return { error: `amended to another order: ${json}`, data: null };
+      if (crossed(t.rule, Number(body.trigger_price))) return { error: 'trigger price already crossed (AUTO_TRIGGER_PRICE_LESS_LAST)', data: null };
+      this.log.push(`amend trig ${t.orderType} ${t.trigger} → ${body.trigger_price}`);
+      t.trigger = Number(body.trigger_price);
+      this.autoorders();
+      return { error: null, data: { id_string: t.id } };
+    }
     if (path === '/price_orders' && method === 'POST') {
       const i = json.initial;
-      const t: Trig = { id: this.id().slice(-12), size: Number(i.size), close: !!i.close, price: Number(i.price), trigger: Number(json.trigger.price), rule: json.trigger.rule, text: String(i.text ?? ''), orderType: String(json.order_type ?? '') };
+      const t: Trig = { id: this.id(), size: Number(i.size), close: !!i.close, price: Number(i.price), trigger: Number(json.trigger.price), rule: json.trigger.rule, text: String(i.text ?? ''), orderType: String(json.order_type ?? '') };
       // Fires at once: Gate refuses a trigger already crossed.
-      if (t.rule === 1 ? this.mark >= t.trigger : this.mark <= t.trigger) return { error: 'trigger price already crossed (AUTO_TRIGGER_PRICE_LESS_LAST)', data: null };
+      if (t.close && [...this.trigs.values()].some((x) => x.close && x.rule === t.rule && x.orderType === t.orderType)) return { error: refusal('AUTO_USER_EXIST_POSITION_ORDER', `user exist close position order rule:${t.rule}`), data: null };
+      if (crossed(t.rule, t.trigger)) return { error: 'trigger price already crossed (AUTO_TRIGGER_PRICE_LESS_LAST)', data: null };
       if ((t.close || t.orderType.startsWith('plan-close')) && this.pos === 0) return { error: 'no position (POSITION_EMPTY)', data: null };
       this.trigs.set(t.id, t);
       this.autoorders();
       this.log.push(`place trig ${t.orderType || 'stop'} ${t.size} ${t.trigger} r${t.rule}`);
-      return { error: null, data: { id: Number(t.id) } };
+      return { error: null, data: { id: Number(t.id), id_string: t.id } };
     }
     return { error: `unknown ${method} ${path}`, data: null };
   }
@@ -251,6 +282,8 @@ function wholeOf(ex: Gate) {
 async function run(seed: number, steps: number, refuse: number): Promise<string[]> {
   const random = rng(seed);
   const ex = new Gate(random);
+  ex.amends = seed % 2 === 0;
+  ex.depth = seed % 3 ? 1 : 0.5;
   const { c, flush } = connect(ex);
   await c.snapshot();
   await settle();
@@ -359,8 +392,14 @@ async function run(seed: number, steps: number, refuse: number): Promise<string[
       const now = wholeOf(ex);
       if (now.tp !== kept.tp || now.sl !== kept.sl) problems.push(`${where}: TP / SL should be ${kept.tp}/${kept.sl}, Gate has ${now.tp}/${now.sl}${tail()}`);
     }
+    // Not closed, it keeps the TP / SL it had.
+    if ((kind === 'close' || kind === 'kill') && ex.pos !== 0 && Math.sign(ex.pos) === Math.sign(before.pos)) {
+      const now = wholeOf(ex);
+      if (!no) problems.push(`${where}: ${ex.pos} left, nothing said${tail()}`);
+      if (now.tp !== before.tp || now.sl !== before.sl) problems.push(`${where}: left open without its TP / SL, ${before.tp}/${before.sl} → ${now.tp}/${now.sl}${tail()}`);
+    }
     if (kind === 'kill' && !no && (ex.pos !== 0 || ex.orders.size || ex.trigs.size)) problems.push(`${where}: left ${ex.pos}, ${ex.orders.size} orders, ${ex.trigs.size} triggers${tail()}`);
-    if (no && refuse === 0 && !/smallest|already cover|No BTC position|keeps a TP|Post only|crossed|position for it to reduce|POSITION_EMPTY/.test(no)) problems.push(`${where}: refused${tail()}`);
+    if (no && refuse === 0 && !/smallest|already cover|No BTC position|keeps a TP|Post only|crossed|position for it to reduce|POSITION_EMPTY|still open/.test(no)) problems.push(`${where}: refused${tail()}`);
   }
   return problems;
 }

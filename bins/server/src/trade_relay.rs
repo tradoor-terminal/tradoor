@@ -146,6 +146,7 @@ pub static EXCHANGES: [Exchange; 7] = [
             ("PUT", "/api/v4/futures/usdt/orders/{}"),
             ("DELETE", "/api/v4/futures/usdt/orders/{}"),
             ("POST", "/api/v4/futures/usdt/price_orders"),
+            ("PUT", "/api/v4/futures/usdt/price_orders/amend/{}"),
             ("DELETE", "/api/v4/futures/usdt/price_orders/{}"),
             ("POST", "/api/v4/futures/usdt/positions/{}/leverage"),
             // The same in hedge mode (Gate's dual), which refuses the one above.
@@ -684,6 +685,7 @@ mod tests {
         let g = ex("gate");
         assert_eq!(refuse(g, &signed(g, "DELETE", "/api/v4/futures/usdt/orders/58828460023836")), None);
         assert_eq!(refuse(g, &signed(g, "POST", "/api/v4/futures/usdt/positions/BTC_USDT/leverage")), None);
+        assert_eq!(refuse(g, &signed(g, "PUT", "/api/v4/futures/usdt/price_orders/amend/2110911746238578688")), None);
         assert_eq!(refuse(g, &signed(g, "POST", "/api/v4/futures/usdt/dual_comp/positions/BTC_USDT/leverage")), None);
         for p in ["/api/v4/withdrawals", "/api/v4/wallet/transfers", "/api/v4/futures/usdt/orders/1/../../../wallet", "/api/v4/futures/usdt/orders/a%2Fb", "/api/v4/futures/usdt/orders/"] {
             assert!(refuse(g, &signed(g, "DELETE", p)).is_some(), "{p}");

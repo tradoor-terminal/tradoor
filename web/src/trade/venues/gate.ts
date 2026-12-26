@@ -25,10 +25,10 @@ import { PARTNER } from '../partner';
 import { baseOf, isSpot, LEFT, type AccountRef, type Fill, type FundingPay, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position } from '../protocol';
 import { midOf, reprice } from '../reprice';
 import { alive } from './alive';
-import { clientId, emptyState, ENDED, Follows, guard, isMarketId, isPartial, NO_SUCH, notNow, num, partialSize, Reading, SPOT_UNREAD, throttle, TF_MS, tpslOf, type Candle, type Child, type ChildNow, type Conn, type Env, type Hub, type Look } from './common';
+import { clientId, emptyState, ENDED, Follows, guard, isMarketId, isPartial, KEPT, NO_SUCH, notNow, num, partialSize, Reading, SPOT_UNREAD, throttle, TF_MS, tpslOf, unanswered, type Candle, type Child, type ChildNow, type Conn, type Env, type Hub, type Look } from './common';
 import { became, GateSpot, GateSpotHub, spotWords } from './gate-spot';
 import { Kids, OrderLists, Turns, type Asked } from './lists';
-import { carry, hmac512hex, queryOf, sha512hex } from './rest';
+import { carry, exactly, hmac512hex, queryOf, sha512hex } from './rest';
 
 export const GATE: Record<Network, { ws: string; rest: string }> = {
   mainnet: { ws: 'wss://fx-ws.gateio.ws/v4/ws/usdt', rest: 'https://api.gateio.ws' },
@@ -37,6 +37,12 @@ export const GATE: Record<Network, { ws: string; rest: string }> = {
 const BASE = '/api/v4/futures/usdt';
 /** A route's whole path: the futures', but for spot's own (`/spot/…`). */
 const pathOf = (path: string) => (path.startsWith('/spot/') ? `/api/v4${path}` : `${BASE}${path}`);
+/** The slippage limit of a market that names none: the lowest there is (2026-12-27). */
+const SLIP = 0.01;
+/** Gate's refusal of a slippage past a market's limit, and the limit it names. */
+const SLIP_NO = /\(0, ?([\d.]+)\].*INVALID_SLIP_RATIO/;
+/** How often a close that the book had too little for is sent again for the rest. */
+const CLOSE_ROUNDS = 3;
 /** How long an order waits for the account's socket before it goes over REST. */
 const SOCKET_WAIT_MS = 100;
 
@@ -46,6 +52,8 @@ interface Market extends MarketInfo {
   q: number;
   tick: number;
   minContracts: number;
+  /** The most slippage Gate takes on a market order here: 0.01 on BTC, up to 0.05 on others. */
+  slip: number;
 }
 
 /** An account's key as kept: the API key and its secret, one JSON. */
@@ -77,6 +85,8 @@ const WORDS: Record<string, string> = {
   BALANCE_NOT_ENOUGH: 'Not enough balance for it',
   ORDER_NOT_FOUND: 'Gate has no such order',
   ORDER_FINISHED: 'Gate has no such order open: it filled, or was cancelled',
+  AUTO_ORDER_NOT_FOUND: 'Gate has no such order open: it fired, or was cancelled',
+  AUTO_USER_EXIST_POSITION_ORDER: 'Gate has one for the whole position already',
   ORDER_FOK: 'Fill or kill, and it could not fill at once',
   ORDER_POC_IMMEDIATE: 'Post only, and it would have crossed the book',
   REDUCE_ONLY_FAIL: 'Reduce only, and there is no position for it to reduce',
@@ -88,6 +98,9 @@ const WORDS: Record<string, string> = {
   USER_NOT_FOUND: 'This account has no futures account on Gate yet: open one there first',
 };
 export const refusal = (label: unknown, message: unknown) => WORDS[String(label)] ?? (message ? `${message}${label ? ` (${label})` : ''}` : `Refused (${label})`);
+
+/** Refused as the whole position has its TP or SL there: Gate keeps one of each a side. */
+const THERE = /has one for the whole position already/;
 
 /** A Gate WebSocket API request's signature: event, channel, the request as JSON and the time, a line each. */
 export const apiSignText = (channel: string, param: unknown, time: number) => `api\n${channel}\n${JSON.stringify(param)}\n${time}`;
@@ -116,17 +129,17 @@ function login(url: string, c: Creds): Promise<{ ws: WebSocket; uid: string }> {
   });
 }
 
-/** One signed REST request through tradoor's server: Gate's answer, or its refusal in words. */
+/** One signed REST request through tradoor's server: Gate's answer, or its refusal in words. Its numbers are read digit for digit: an order's has nineteen. */
 async function rest(env: Env, network: Network, c: Creds | null, method: Method, path: string, params: Record<string, string | number | undefined> = {}, json?: unknown): Promise<{ error: string | null; data: any }> {
   const full = pathOf(path);
   const query = queryOf(params);
-  const body = json === undefined ? '' : JSON.stringify(json);
+  const body = json === undefined ? '' : typeof json === 'string' ? json : JSON.stringify(json);
   let headers: Record<string, string> = {};
   if (c) {
     const time = now();
     headers = { KEY: c.k, Timestamp: String(time), SIGN: await hmac512hex(c.s, await restSignText(method, full, query, body, time)) };
   }
-  const r = await carry(env, 'gate', network === 'testnet', { method, path: full, query, body, headers });
+  const r = await carry(env, 'gate', network === 'testnet', { method, path: full, query, body, headers }, exactly);
   if (r.refused) return { error: r.refused, data: null };
   if (r.status >= 400 || (r.json && !Array.isArray(r.json) && r.json.label)) return { error: (path.startsWith('/spot/') ? spotWords : refusal)(r.json?.label, r.json?.message ?? r.json?.detail), data: null };
   return { error: null, data: r.json };
@@ -202,6 +215,7 @@ export class GateHub implements Hub {
         q,
         tick,
         minContracts: Math.max(1, num(c.order_size_min)),
+        slip: num(c.market_order_slip_ratio) || SLIP,
         szDecimals: decimals(q),
         pxDecimals: decimals(tick),
         maxLeverage: num(c.leverage_max) || 1,
@@ -470,6 +484,9 @@ export class GateConn implements Conn {
   private renew() {
     this.ready = new Promise((r) => (this.readyNow = r));
   }
+
+  /** By an order's own text: who is told what of it did not fill. */
+  private ends = new Map<string, (contracts: number) => void>();
 
   private idOf(id: string): number {
     let n = this.ids.get(id);
@@ -761,7 +778,7 @@ export class GateConn implements Conn {
 
   private readTriggers(list: any[]) {
     this.triggers.clear();
-    for (const t of list) if (t.status === 'open') this.triggers.set(String(t.id), t);
+    for (const t of list) if (t.status === 'open') this.triggers.set(String(t.id_string || t.id), t);
     this.listOrders();
   }
 
@@ -775,7 +792,7 @@ export class GateConn implements Conn {
     const side = /long|short/.exec(`${t.initial.auto_size ?? ''} ${t.order_type ?? ''}`)?.[0];
     const buy = size !== 0 ? size > 0 : side ? side === 'short' : (held[0]?.size ?? 0) < 0;
     const pos = held.find((p) => p.size < 0 === buy) ?? held[0];
-    const reduce = whole || !!t.initial.reduce_only;
+    const reduce = whole || !!t.initial.reduce_only || !!t.initial.is_reduce_only || /^plan-close-/.test(String(t.order_type ?? ''));
     const trigger = num(t.trigger?.price);
     // Up through the price (rule 1) closes a long at a profit; down through it (rule 2) at a loss.
     const tp = reduce && (buy ? Number(t.trigger?.rule) === 2 : Number(t.trigger?.rule) === 1);
@@ -935,6 +952,7 @@ export class GateConn implements Conn {
 
   /** An algo's order as the answer to placing it has it: Gate's id of it, known before its push comes. */
   private learn(o: any) {
+    if (o?.status === 'finished') this.ends.get(String(o.text))?.(Math.abs(num(o.left)));
     const id = o?.id_string ?? o?.id;
     if (o?.text && id) this.kids.told(String(o.text), String(id));
   }
@@ -951,7 +969,8 @@ export class GateConn implements Conn {
     return `No REST route for ${channel}`;
   }
 
-  async place(req: OrderRequest): Promise<string | null> {
+  /** `left`: told what a market order did not fill, in contracts, where Gate's answer says. */
+  async place(req: OrderRequest, left?: (contracts: number) => void): Promise<string | null> {
     if (isSpot(req.coin)) {
       if (this.ref.mode !== 'trade') return 'Watching only: this account has no API key';
       return this.spot.place(req, () => this.hub.best(req.coin).catch(() => this.hub.books[req.coin]));
@@ -975,10 +994,18 @@ export class GateConn implements Conn {
       tif: req.kind === 'market' ? 'ioc' : (TIF_IN[req.tif ?? 'Gtc'] ?? 'gtc'),
       text: textId(),
       ...(req.reduceOnly ? { reduce_only: true } : {}),
-      ...(req.kind === 'market' ? { market_order_slip_ratio: String(Math.min(0.05, Math.max(0.001, g.slippage))) } : {}),
+      ...(req.kind === 'market' ? { market_order_slip_ratio: String(Math.min(m.slip, 0.05, Math.max(0.001, g.slippage))) } : {}),
     };
     const what = `${req.buy ? 'Buy' : 'Sell'} ${coins} ${req.coin} ${req.kind === 'market' ? 'at market' : `@ ${req.price}`}`;
-    const no2 = await this.request('futures.order_place', order, what);
+    if (left) this.ends.set(order.text, left);
+    let no2 = await this.request('futures.order_place', order, what);
+    // The market's limit is lower than was read: refused, nothing was placed, and it goes once more with what Gate takes.
+    const slip = num(SLIP_NO.exec(no2 ?? '')?.[1]);
+    if (slip > 0 && order.market_order_slip_ratio && slip < num(order.market_order_slip_ratio)) {
+      m.slip = slip;
+      no2 = await this.request('futures.order_place', { ...order, market_order_slip_ratio: String(slip) }, what);
+    }
+    this.ends.delete(order.text);
     if (no2 || !(req.tp || req.sl)) return no2;
     // A market entry's TP / SL: on the position it made, once Gate shows it.
     await this.readAccount();
@@ -1026,20 +1053,78 @@ export class GateConn implements Conn {
     if (id?.startsWith('s')) return this.spot.move(o, id, price);
     if (!m || !id) return `No such ${o.coin} order`;
     if (!id.startsWith('p')) return this.request('futures.order_amend', { order_id: id, price: this.px(m, price) }, `Move ${o.coin} ${o.buy ? 'buy' : 'sell'} to ${price}`);
-    // A trigger order is moved by placing it again at the new price, then cancelling the old: never a moment without one.
     const t = this.triggers.get(id.slice(1));
     if (!t) return `No such ${o.coin} order`;
-    // A stop-limit's limit moves with its trigger, the gap kept, as in Training: the trigger alone left a buy's limit
-    // under where it now sets off, resting off the book once it fired. A market one (limit 0) stays at 0.
-    const limit = Number(t.initial.price);
-    const initial = limit > 0 && o.trigger !== null ? { ...t.initial, price: this.px(m, limit + (price - o.trigger)) } : t.initial;
-    const body = { initial: { ...initial, text: textId() }, trigger: { ...t.trigger, price: this.px(m, price) }, ...(t.order_type ? { order_type: t.order_type } : {}) };
-    for (const k of ['id', 'user', 'create_time', 'finish_time', 'trade_id', 'status', 'finish_as', 'reason', 'is_stop_order', 'stop_trigger', 'me_order_id']) delete (body.initial as Record<string, unknown>)[k];
-    const placed = await this.rested(`Move ${o.coin} ${o.kind} to ${price}`, 'POST', '/price_orders', {}, body);
+    if (o.positionTpsl) {
+      const no = await this.shift(m, o, t, price);
+      void this.snapshot();
+      return no;
+    }
+    // Any other trigger order is moved by placing it again at the new price, then cancelling the old: never a moment without one.
+    const placed = await this.rested(`Move ${o.coin} ${o.kind} to ${price}`, 'POST', '/price_orders', {}, this.anew(m, t, price));
     if (placed.error) return placed.error;
     const gone = await this.rest('DELETE', `/price_orders/${id.slice(1)}`);
     void this.snapshot();
     return gone.error && !NO_SUCH.test(gone.error) ? `Placed at ${price}, but the old one stays: ${gone.error}` : null;
+  }
+
+  /** A trigger order's limit as its trigger moves: the gap kept, as in Training. The trigger alone left a buy's limit
+   *  under where it now sets off, resting off the book once it fired. A market one (limit 0) stays at 0. */
+  private limitOf(m: Market, t: any, trigger: number): string {
+    const limit = num(t.initial.price);
+    return limit > 0 ? this.px(m, limit + (trigger - num(t.trigger.price))) : '0';
+  }
+
+  /** What closes a whole position: its side by name in hedge mode. */
+  private whole = (long: boolean) => (this.dual ? { auto_size: long ? 'close_long' : 'close_short' } : { close: true });
+
+  /** A trigger order as Gate lists it, asked for again at another price: what may be written of it, nothing it adds itself. */
+  private anew(m: Market, t: any, price: number) {
+    const i = t.initial;
+    const type = String(t.order_type ?? '');
+    const whole = !!i.close || !!i.auto_size || /^close-/.test(type);
+    const reduce = whole || !!i.reduce_only || !!i.is_reduce_only || /^plan-close-/.test(type);
+    const { strategy_type, price_type, rule, expiration } = t.trigger;
+    return {
+      initial: {
+        contract: m.contract,
+        size: whole ? 0 : num(i.size),
+        price: this.limitOf(m, t, price),
+        tif: i.tif || (num(i.price) > 0 ? 'gtc' : 'ioc'),
+        ...(whole ? (i.auto_size ? { auto_size: i.auto_size } : /long|short/.test(type) ? this.whole(/long/.test(type)) : { close: true }) : {}),
+        ...(reduce ? { reduce_only: true } : {}),
+        text: textId(),
+      },
+      trigger: { strategy_type: strategy_type ?? 0, price_type: price_type ?? 0, price: this.px(m, price), rule: Number(rule), ...(expiration ? { expiration } : {}) },
+      ...(type ? { order_type: type } : {}),
+    };
+  }
+
+  /**
+   * The whole position's TP or SL moved to another price where it stands: Gate keeps one of each a side and refuses a
+   * second (2026-12-27), so the new cannot go in before the old is off. Should Gate not move it, the old is taken off,
+   * the new placed, and the old put back if the new is refused.
+   */
+  private async shift(m: Market, o: OpenOrder, t: any, price: number): Promise<string | null> {
+    const id = String(t.id_string || t.id);
+    const body = this.anew(m, t, price);
+    const { size, close, auto_size, price: limit } = body.initial as { size: number; close?: boolean; auto_size?: string; price: string };
+    const what = `Move ${o.coin} ${/take profit/i.test(o.kind) ? 'TP' : 'SL'} from ${o.trigger} to ${price}`;
+    const fields = { size, price: limit, trigger_price: body.trigger.price, price_type: body.trigger.price_type, ...(close ? { close } : {}), ...(auto_size ? { auto_size } : {}) };
+    // Gate wants the number as a number, and it is past what one holds here: written into the text digit for digit.
+    const moved = await this.rested(what, 'PUT', `/price_orders/amend/${id}`, {}, `{"order_id":${id},${JSON.stringify(fields).slice(1)}`);
+    if (!moved.error) return null;
+    if (unanswered(moved.error)) return moved.error;
+    // A price refused here is refused again, for nothing; an order's own TP / SL can only be moved.
+    if (notNow(moved.error) || /price(?!_order)/i.test(moved.error) || /-order$/.test(String(t.order_type ?? ''))) return `${moved.error} (the one at ${o.trigger} stays)`;
+    const gone = await this.rested(`Cancel ${o.coin} trigger order`, 'DELETE', `/price_orders/${id}`);
+    const was = gone.error && NO_SUCH.test(gone.error);
+    if (gone.error && !was) return `${moved.error} (the one at ${o.trigger} stays)`;
+    const placed = await this.rested(what, 'POST', '/price_orders', {}, body);
+    if (!placed.error || unanswered(placed.error)) return placed.error;
+    if (was) return placed.error;
+    const back = await this.rested(`Put ${o.coin} ${o.trigger} back`, 'POST', '/price_orders', {}, this.anew(m, t, o.trigger!));
+    return back.error ? `${placed.error}. The one at ${o.trigger} went with it and could not be placed again: set it again. ${back.error}` : `${placed.error} (the one at ${o.trigger} stays)`;
   }
 
   async leverage(coin: string, lev: number, cross: boolean): Promise<string | null> {
@@ -1076,7 +1161,7 @@ export class GateConn implements Conn {
     const rule = (isTp: boolean) => (isTp === long ? 1 : 2);
     const place = (isTp: boolean, at: number, contracts: number | null) =>
       this.rested(`${coin} ${isTp ? 'TP' : 'SL'}${contracts ? ` ${Math.round(share * 100)}%` : ''} at ${at}`, 'POST', '/price_orders', {}, {
-        initial: contracts ? { contract: m.contract, size: long ? -contracts : contracts, price: '0', tif: 'ioc', reduce_only: true, text: textId() } : { contract: m.contract, size: 0, price: '0', tif: 'ioc', ...(this.dual ? { auto_size: long ? 'close_long' : 'close_short' } : { close: true }), reduce_only: true, text: textId() },
+        initial: contracts ? { contract: m.contract, size: long ? -contracts : contracts, price: '0', tif: 'ioc', reduce_only: true, text: textId() } : { contract: m.contract, size: 0, price: '0', tif: 'ioc', ...this.whole(long), reduce_only: true, text: textId() },
         trigger: { strategy_type: 0, price_type: 1, price: this.px(m, at), rule: rule(isTp) },
         order_type: `${contracts ? 'plan-close' : 'close'}-${long ? 'long' : 'short'}-position`,
       });
@@ -1090,18 +1175,19 @@ export class GateConn implements Conn {
       if (!(size > 0)) return isTp ? 'Partial take profits already cover the whole position' : 'Partial stops already cover the whole position';
       first = (await place(isTp, at, Math.round(size / m.q))).error;
     } else {
-      // The whole position's replaces the one there: the new placed first, the old cancelled after.
+      // The whole position's: the one there moved, or a new one where there is none.
       for (const [isTp, at] of [[true, tp], [false, sl]] as [boolean, number | null][]) {
         if (at === null) continue;
-        const old = this.state.orders.filter((o) => mine(o) && o.positionTpsl && isTp === /take profit/i.test(o.kind));
-        const r = await place(isTp, at, null);
-        first ??= r.error;
-        if (r.error) continue;
-        for (const o of old) {
-          // The old one left in place would fire beside the new: said, so it can be cancelled by hand.
-          const gone = await this.rest('DELETE', `/price_orders/${this.orderIds.get(o.oid)!.slice(1)}`);
-          if (gone.error && !NO_SUCH.test(gone.error)) first ??= `${isTp ? 'TP' : 'SL'} set at ${at}, but the old one at ${o.trigger} stays: ${gone.error}`;
+        const there = () => this.state.orders.find((o) => mine(o) && o.positionTpsl && isTp === /take profit/i.test(o.kind));
+        const to = async (o: OpenOrder) => (this.px(m, o.trigger!) === this.px(m, at) ? null : this.shift(m, o, this.triggers.get(this.orderIds.get(o.oid)!.slice(1)), at));
+        const old = there();
+        let no = old ? await to(old) : (await place(isTp, at, null)).error;
+        // Gate has one tradoor was not told of yet: read, and moved.
+        if (!old && no && THERE.test(no) && !(await this.readTriggerOrders())) {
+          const found = there();
+          if (found) no = await to(found);
         }
+        first ??= no && `${isTp ? 'TP' : 'SL'}: ${no}`;
       }
     }
     void this.snapshot();
@@ -1120,13 +1206,30 @@ export class GateConn implements Conn {
     // closed could fill and open one again. Each step a few at a time: one after another, many orders took seconds;
     // all at once, Gate takes a request per order, and hundreds would run into its rate limit.
     if (coin === null) await off(this.state.orders.filter((x) => !x.reduceOnly));
+    // Positions still there after: their TP / SL stay on them.
+    const open = new Set<string>();
     await pooled(this.state.positions.filter((x) => x.size !== 0 && (coin === null || x.coin === coin) && (long === undefined || x.size > 0 === long)), FLATTEN_AT_ONCE, async (p) => {
-      const no = await this.place({ coin: p.coin, buy: p.size < 0, size: Math.abs(p.size), kind: 'market', reduceOnly: true, guards: { ...g, maxUsd: 0, slippage: Math.max(g.slippage, 0.02) } });
-      if (no) errors.push(`${p.coin}: ${no}`);
+      const q = this.hub.byCoin.get(p.coin)?.q ?? 0;
+      let rest = Math.abs(p.size);
+      let no: string | null = null;
+      // Gate takes 1% of slippage at most on some markets: what the book had too little for within it goes again.
+      for (let i = 0; i < CLOSE_ROUNDS && !no && rest > 0; i++) {
+        const size = rest;
+        rest = 0;
+        no = await this.place({ coin: p.coin, buy: p.size < 0, size, kind: 'market', reduceOnly: true, guards: { ...g, maxUsd: 0, slippage: Math.max(g.slippage, 0.02) } }, (left) => (rest = left * q));
+      }
+      if (!no && rest > 0) no = `${+rest.toFixed(8)} still open, the book had too little near the price`;
+      if (!no) return;
+      // Refused, or not answered: its TP / SL come off only where Gate shows the position gone all the same.
+      await this.readAccount();
+      if (!this.state.positions.some((x) => x.coin === p.coin && x.size !== 0 && x.size > 0 === p.size > 0)) return;
+      open.add(`${p.coin} ${p.size > 0}`);
+      const kept = this.state.orders.some((x) => x.coin === p.coin && x.reduceOnly && x.buy === p.size < 0);
+      errors.push(`${p.coin}: ${no}${kept ? KEPT : ''}`);
     });
     const closed = coin !== null && !errors.length;
     // Then the exits, once the closes are through: the rest of the orders, or one coin's reduce-only ones and TP / SL.
-    await off(this.state.orders.filter((x) => (coin === null ? x.reduceOnly : x.coin === coin && x.reduceOnly && (long === undefined || x.buy !== long))));
+    await off(this.state.orders.filter((x) => x.reduceOnly && (coin === null || (x.coin === coin && (long === undefined || x.buy !== long))) && !open.has(`${x.coin} ${!x.buy}`)));
     return errors.length ? `${closed ? `${LEFT}: ` : ''}${errors.join('; ')}` : null;
   }
 

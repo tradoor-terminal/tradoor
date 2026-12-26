@@ -9,7 +9,7 @@ import { actions, API, assetsOf, isMarketCloid, isPerp, newCloid, Nonces, orderW
 import { isExit, LEFT, type AccountRef, type Fill, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position, type FundingPay } from '../protocol';
 import type { Signer } from '../signer';
 import { alive } from './alive';
-import { emptyState, Follows, guard, isPartial, num, partialSize, throttle, tpslOf, triggerLimit, type Candle, type Child, type Conn, type Env, type Hub } from './common';
+import { emptyState, Follows, guard, isPartial, KEPT, num, partialSize, throttle, tpslOf, triggerLimit, type Candle, type Child, type Conn, type Env, type Hub } from './common';
 
 export class HlHub implements Hub {
   markets = new Map<string, MarketInfo>();
@@ -624,7 +624,7 @@ export class HlConn implements Conn {
     }
     if (wires.length) {
       const no = await this.send(actions.order(wires), coin ? `Close ${coin} at market` : `Close ${wires.length} position${wires.length > 1 ? 's' : ''} at market`);
-      if (no) return exits.length ? `${no} (its TP / SL are kept)` : no;
+      if (no) return exits.length ? `${no}${KEPT}` : no;
     }
     // Hyperliquid takes them off with the position, maybe before it is asked to.
     const no = exits.length ? await this.cancel(exits, true) : null;

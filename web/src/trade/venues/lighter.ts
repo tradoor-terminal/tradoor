@@ -14,7 +14,7 @@ import { loadLighterSigner } from '../lighter-signer';
 import { fromHex, toHex } from '../signer';
 import { isSpot, LEFT, type AccountRef, type Fill, type FundingPay, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position } from '../protocol';
 import { alive } from './alive';
-import { emptyState, Follows, guard, isPartial, num, partialSize, throttle, tpslOf, triggerLimit, type Candle, type Child, type Conn, type Env, type Hub } from './common';
+import { emptyState, Follows, guard, isPartial, KEPT, num, partialSize, throttle, tpslOf, triggerLimit, type Candle, type Child, type Conn, type Env, type Hub } from './common';
 import { LIGHTER_TAG } from '../counted';
 
 export const LIGHTER: Record<Network, { http: string; ws: string; chain: number; app: string }> = {
@@ -694,7 +694,7 @@ export class LighterConn implements Conn {
     const m = this.market(coin);
     if (closes.length) {
       const no = await this.send(`Close ${coin} at market`, async (sign) => [await sign({ op: 'order', order: closes[0]! })]);
-      if (no) return exits.length ? `${no} (its TP / SL are kept)` : no;
+      if (no) return exits.length ? `${no}${KEPT}` : no;
     }
     if (!exits.length || !m) return null;
     const no = await this.send(`Cancel ${coin}'s TP / SL`, async (sign) => {

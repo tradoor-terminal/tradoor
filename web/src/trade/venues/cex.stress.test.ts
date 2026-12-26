@@ -237,6 +237,12 @@ async function run(name: Name, seed: number, nature: Nature, steps: number): Pro
         const is = (k: 'tp' | 'sl', at: number | null) => at === null || now[k] === at || (nature.refuse > 0 && [...x.algos.values()].some((o) => o.reduce && o.side === a.kept!.side && o[k]?.trigger === at && o[k]!.size >= x.pos[o.side].size));
         if (!is('tp', a.kept.tp) || !is('sl', a.kept.sl)) tell(`the ${a.kept.side}'s TP / SL should be ${a.kept.tp}/${a.kept.sl}, the exchange has ${now.tp}/${now.sl}, nothing said`);
       }
+      // Not closed, whatever it was refused for: its TP / SL stay on it.
+      const shut = a.untouched ? SIDES.filter((k) => k !== a.untouched) : a.kill ? SIDES : [];
+      for (const side of shut) {
+        const [was, now] = [full[side], fullOf(x, side)];
+        if (pos[side] > 0 && x.pos[side].size === pos[side] && (now.tp !== was.tp || now.sl !== was.sl)) tell(`the ${side} was not closed and lost its TP / SL: ${was.tp}/${was.sl} → ${now.tp}/${now.sl}`);
+      }
       if (a.untouched && pos[a.untouched] > 0) {
         const was = full[a.untouched];
         const now = fullOf(x, a.untouched);

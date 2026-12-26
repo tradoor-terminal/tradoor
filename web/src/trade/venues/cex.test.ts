@@ -307,6 +307,19 @@ each('one coin closed keeps its entries and takes its exits off', async (r) => {
   assertEquals(readOrder(r, r.asked()[0]!).buy, true);
 });
 
+each('a close refused keeps the TP / SL: one coin closed, or the kill switch', async (r) => {
+  for (const coin of ['BTC', null]) {
+    r.position(-0.02);
+    r.exit('91', false, 46_000);
+    const from = r.asked().length;
+    // Refused however often it is asked: the kill switch tries more than once.
+    r.refuse(/order/, { binance: -2019, bybit: 110007, okx: 51008, bingx: 101204, bitunix: 20003 }[r.name], '', 9);
+    const no = (await r.c.flatten(coin, DEFAULT_GUARDS))!;
+    assertMatch(no, /BTC: .*\(its TP \/ SL are kept\)/);
+    assertEquals([...new Set(r.asked().slice(from).map((s) => kindOf(r, s.op, s.rows[0])))], ['close']);
+  }
+});
+
 each('the kill switch says so when the spot orders were not read', async (r) => {
   r.c.spotKnown = false;
   assertMatch((await r.c.flatten(null, DEFAULT_GUARDS))!, /spot orders are not read yet/);

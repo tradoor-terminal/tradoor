@@ -211,6 +211,9 @@ export function spotRefusal(req: OrderRequest): string | null {
   return req.reduceOnly ? SPOT_REDUCE : null;
 }
 
+/** Said with a close that did not go through: an exit taken off all the same would leave the position without a stop. */
+export const KEPT = ' (its TP / SL are kept)';
+
 /** The kill switch pressed before an account's spot orders were read: what it could not cancel is said, never taken for done. */
 export const SPOT_UNREAD = 'Its spot orders are not read yet, none of them was cancelled. Try again in a moment';
 /** The same for its positions in the perpetuals priced in USDC. */

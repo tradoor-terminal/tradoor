@@ -436,6 +436,8 @@ async function run(seed: number, hedge: boolean, steps: number, refuse: number):
   return problems;
 }
 
+export { run };
+
 // Kept short here; a longer run (60 seeds of 80 steps each) passed before this went in.
 for (const hedge of [false, true]) {
   for (const refuse of [0, 0.15]) {
