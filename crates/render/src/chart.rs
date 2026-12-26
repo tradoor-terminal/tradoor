@@ -487,6 +487,8 @@ struct Kept {
     levels: [f64; 3],
     /// Where the volume stands, its height, the most it reaches there, and its colours.
     volume: Option<(f32, f32, f64, Color, Color)>,
+    /// The ribbon's two colours, while it is drawn.
+    ribbon: Option<[Color; 2]>,
 }
 
 /// The second `now` is in, one that a countdown writes alike throughout: on the dot it is still the one before.
@@ -1386,7 +1388,7 @@ impl Chart {
                         color: None,
                         // Tenths: a whole number, as no float is read in the engine.
                         width: int(width) as f32 / 10.0,
-                        badge: *kind == "line" && style != 4,
+                        badge: style != 4,
                         rgba: color.parse::<u32>().ok(),
                         bar_rgba: colors.map(|c| colours(&moved(c))),
                         dots: style == 4,
@@ -2644,7 +2646,7 @@ impl Chart {
                 let (key, theirs) = if b[3] >= b[0] { ("up", t.study_up) } else { ("down", t.study_down) };
                 self.styles.color(&study.id, key, theirs)
             }),
-            None => self.shown_color(&study.id, line, index, li),
+            None => self.shown_color(&study.id, line, index, li, end),
         }
     }
 
@@ -3057,14 +3059,14 @@ impl Chart {
     /// The colour a line's legend value and axis tag are shown in: what it is
     /// drawn in at its last value. A script's line coloured bar by bar takes
     /// that bar's, `upcolor` and `downcolor` the theme's; a histogram with no
-    /// colour named is the theme's up or down by the value's sign.
-    fn shown_color(&self, owner: &str, line: &tradoor_core::studies::StudyLine, study_index: usize, line_index: usize) -> Color {
+    /// colour named is the theme's up or down by the value's sign. As of the bar before `end`.
+    fn shown_color(&self, owner: &str, line: &tradoor_core::studies::StudyLine, study_index: usize, line_index: usize, end: usize) -> Color {
         let own = self.styles.of(owner, line.key).color;
         let named = line.rgba.filter(|c| *c > 2).is_some() || line.color.is_some();
         if own.is_some() || named {
             return self.line_color(owner, line, study_index, line_index);
         }
-        let last = line.values.iter().enumerate().rev().find_map(|(i, v)| v.map(|v| (i, v)));
+        let last = line.values[..line.values.len().min(end)].iter().enumerate().rev().find_map(|(i, v)| v.map(|v| (i, v)));
         if let (Some(bars), Some((i, _))) = (line.bar_rgba.as_deref(), last)
             && let Some(c) = bars.get(i).copied().filter(|c| *c != 0)
         {
@@ -3405,6 +3407,7 @@ impl Chart {
             tpo_tags = tpo::paint(f, &view, profiles, &self.tpo_settings);
         }
         let ribbon_style = |bullish: bool| self.styles.of("ribbon", if bullish { "bull" } else { "bear" });
+        let mut ribbon = None;
         self.paint_backgrounds(f, i0, i1);
         if !tpo && !foot && !self.hidden.contains("ribbon") {
             let mut ribbon_marks = self.marks(f.dpr);
@@ -3429,6 +3432,7 @@ impl Chart {
                 f.band(&upper, &lower, color);
             }
             ribbon_marks.done(f);
+            ribbon = Some([(true, t.ribbon_fast), (false, t.ribbon_slow)].map(|(bullish, theirs)| ribbon_style(bullish).color.unwrap_or(theirs).with_alpha(255)));
         }
         let dpr = f.dpr;
         let (body_dev, wick) = candle_widths(self.time.bar_spacing, dpr);
@@ -3878,14 +3882,14 @@ impl Chart {
 
         drawing_tags.extend(tpo_tags.iter().map(|l| (l.price, l.color)));
         drawing_tags.extend(self.alerts.iter().map(|a| (a.price, a.color.unwrap_or(t.alert))).filter(|_| self.labels() & NO_ALERTS == 0));
-        Kept { pointed, times: time_marks, guides, tags: drawing_tags, held, levels: self.levels(HIGH_LOW, DAY_CLOSE), volume: volume_scale }
+        Kept { pointed, times: time_marks, guides, tags: drawing_tags, held, levels: self.levels(HIGH_LOW, DAY_CLOSE), volume: volume_scale, ribbon }
     }
 
     /// What follows the pointer and the clock, and the scales, whose labels make room for both: over the chart as
     /// `paint` left it (`kept`).
     fn paint_over(&self, f: &mut Frame, now: i64) {
         let t = &self.theme;
-        let Kept { times, guides, tags, held, levels, volume, .. } = &self.kept;
+        let Kept { times, guides, tags, held, levels, volume, ribbon, .. } = &self.kept;
         let n = self.total_bars();
         let price = self.panes[0];
         let plot_w = price.plot.w;
@@ -3961,6 +3965,7 @@ impl Chart {
                 [!self.text.is_empty(), !self.name[0].is_empty()]
             }
         }
+        let lengths: [String; 2];
         let mut badges: Vec<Badge> = Vec::new();
         /// A tag on a pane's axis, its words the ones that read on its colour unless given.
         #[inline(never)]
@@ -4016,6 +4021,25 @@ impl Chart {
                 }
             }
         }
+        // The ribbon's two averages, in the band's colour there.
+        if let Some(inks) = *ribbon {
+            let want = self.study_labels("ribbon", labels);
+            let (on, alone) = self.label_places(want, shown + 1 < n);
+            let (fast, slow, _) = self.styles.lengths();
+            lengths = [fast, slow].map(|n| if want[2] { tradoor_core::format::fixed(n as f64, 0) } else { String::new() });
+            for (i, outline) in [(n - 1, false), (shown, true)] {
+                if let (true, Some(&Some(fast)), Some(&Some(slow))) = (on[usize::from(outline)], self.engine.ema12.get(i), self.engine.ema25.get(i)) {
+                    let color = inks[usize::from(fast < slow)];
+                    let color = if outline { color.readable_on(t.background) } else { color };
+                    for (v, which) in [(fast, &lengths[0]), (slow, &lengths[1])] {
+                        tag(&mut badges, 0, price.scale.y(v) as f32, if alone { String::new() } else { self.axis_text(Group::Price, v) }, (color, None), None, outline);
+                        if want[2] {
+                            name(&mut badges, ["EMA", which]);
+                        }
+                    }
+                }
+            }
+        }
         // Scrolled back, a study's value at the plot's right edge is written too, outlined;
         // a series shifted on into the future is read as far as the plot shows it.
         let edge = self.time.visible().1.round().max(0.0) as usize + 1;
@@ -4026,7 +4050,7 @@ impl Chart {
             if want == [false; 3] {
                 continue;
             }
-            for (li, line) in study.lines.iter().enumerate().filter(|(_, l)| l.kind == LineType::Line && l.badge && !self.styles.of(&study.id, l.key).off) {
+            for (li, line) in study.lines.iter().enumerate().filter(|(_, l)| l.badge && !self.styles.of(&study.id, l.key).off) {
                 let mark = study.art.as_ref().and(MARK_NAMES.iter().position(|m| line.label.eq_ignore_ascii_case(m))).map(|m| m as u8);
                 let (on, alone) = self.label_places(want, edge < line.values.len());
                 for outline in [false, true] {
@@ -4037,7 +4061,7 @@ impl Chart {
                         tag(&mut badges, pane_index, pane.scale.y(v) as f32, if alone { String::new() } else { self.axis_text(study.group, v) }, (color, None), mark, outline);
                         if want[2] {
                             // Of several lines each is named, after the study without its numbers: BB Upper.
-                            let many = study.lines.iter().filter(|l| l.kind == LineType::Line && l.badge).count() > 1;
+                            let many = study.lines.iter().filter(|l| l.badge).count() > 1;
                             let end = study.label.as_bytes().windows(2).position(|w| w[0] == b' ' && w[1].is_ascii_digit()).filter(|_| many);
                             let whose = end.and_then(|i| study.label.get(..i)).unwrap_or(&study.label);
                             name(&mut badges, [whose, if many && line.label != whose { &line.label } else { "" }]);
@@ -4987,7 +5011,7 @@ impl Chart {
                 label: s.label.clone(),
                 group: s.group.as_str(),
                 hidden,
-                lines: s.lines.iter().enumerate().map(|(li, l)| (format!("{}:{}", s.id, l.key), l.label.clone(), if l.style == LineStyle::None { self.badge_color(s, l, index, li, usize::MAX) } else { self.shown_color(&s.id, l, index, li) }, self.styles.of(&s.id, l.key).width.unwrap_or(l.width))).collect(),
+                lines: s.lines.iter().enumerate().map(|(li, l)| (format!("{}:{}", s.id, l.key), l.label.clone(), if l.style == LineStyle::None { self.badge_color(s, l, index, li, usize::MAX) } else { self.shown_color(&s.id, l, index, li, usize::MAX) }, self.styles.of(&s.id, l.key).width.unwrap_or(l.width))).collect(),
                 stats: s.stats.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(),
             });
         }
@@ -7423,6 +7447,67 @@ mod tests {
         assert!(outlined(&mut c, &newest.0).is_empty() && outlined(&mut c, &edge.0).is_empty());
     }
 
+    /// Every word on the panes' axes.
+    fn on_the_axis(c: &mut Chart) -> Vec<String> {
+        let right = c.panes[0].plot.right();
+        c.render(1_800_000_000_000).texts.iter().filter(|t| t.x > right).map(|t| t.text.clone()).collect()
+    }
+
+    #[test]
+    fn every_indicator_with_a_label_switch_writes_its_value() {
+        // Those drawn as tags, segments, boxes or marks have none, and no switch either (`NO_SCALE_LABELS`, study-schema.ts).
+        const NONE: [&str; 6] = ["vwaplevels", "vpvr", "liqmap", "sessions", "moon", "flow"];
+        for def in &tradoor_core::studies::STUDIES {
+            let kind = def.kind.as_str();
+            let mut c = chart();
+            c.set_hidden("ribbon,volume");
+            c.set_studies(kind);
+            if kind == "oi" {
+                c.set_open_interest((0..c.total_bars()).map(|i| (c.bar(i).unwrap().time, [5.0, 9.0, 4.0, 7.0])).collect());
+            }
+            let plain = on_the_axis(&mut c);
+            c.set_styles(&format!("chart/labels={VALUES}"));
+            let labels: Vec<_> = on_the_axis(&mut c).into_iter().filter(|w| !plain.contains(w)).collect();
+            assert_eq!(!labels.is_empty(), !NONE.contains(&kind), "{kind}: {labels:?}");
+        }
+    }
+
+    #[test]
+    fn the_ribbon_writes_both_its_averages_and_scrolled_back_those_on_screen() {
+        let mut c = chart();
+        let n = c.total_bars();
+        let said = |c: &Chart, i: usize| [&c.engine.ema12, &c.engine.ema25].map(|s| c.price_text(s[i].unwrap(), 0.0));
+        let [fast, slow] = said(&c, c.engine.ema12.len() - 1);
+        c.set_styles("ribbon/values=1");
+        assert_eq!((outlined(&mut c, &fast), outlined(&mut c, &slow)), (vec![false], vec![false]), "both, filled");
+        let last = c.bar(n - 1).unwrap();
+        c.set_live(Some(LiveBar { open_time: last.time + HOUR, open: last.close, high: last.close + 9.0, low: last.close, close: last.close + 9.0, volume: 1.0, closed: false }));
+        c.render(1_800_000_000_000);
+        let live = said(&c, n);
+        assert!(live[0] != fast && outlined(&mut c, &live[0]) == [false] && outlined(&mut c, &live[1]) == [false], "with the bar still forming in it");
+        c.set_live(None);
+        c.set_styles("ribbon/edge=1;ribbon/name=1");
+        c.set_edge_time(c.bar(n - 60).unwrap().time);
+        c.render(1_800_000_000_000);
+        let [then_fast, then_slow] = said(&c, c.last_shown());
+        assert_eq!((outlined(&mut c, &then_fast), outlined(&mut c, &then_slow)), (vec![true], vec![true]), "scrolled back: of the last bar on screen, outlined");
+        assert!(outlined(&mut c, &fast).is_empty());
+        let words: Vec<String> = c.render(1_800_000_000_000).texts.iter().map(|t| t.text.clone()).collect();
+        assert!(words.iter().any(|w| w.contains("EMA") && w.contains("12")) && words.iter().any(|w| w.contains("EMA") && w.contains("25")), "named by their lengths: {words:?}");
+        c.set_hidden("ribbon");
+        assert!(outlined(&mut c, &then_fast).is_empty(), "hidden with it");
+    }
+
+    #[test]
+    fn a_scripts_histogram_writes_its_value() {
+        let mut c = chart();
+        let values: Vec<f64> = (0..c.candles.len()).map(|i| i as f64 - 1e6).collect();
+        c.set_formula("fx-a", "Premium", "pane\t1\nplot\thistogram\t-\t10\t0\t0\t0\tPremium\n", &values, false);
+        let plain = on_the_axis(&mut c);
+        c.set_styles("fx-a/values=1");
+        assert_eq!(on_the_axis(&mut c).iter().filter(|w| !plain.contains(w)).count(), 1, "its newest value");
+    }
+
     #[test]
     fn each_label_of_the_price_and_the_crosshair_can_be_turned_off() {
         let mut c = chart();
@@ -7600,15 +7685,15 @@ mod tests {
             out.sort();
             out
         };
-        let all = |on: bool| ["BB Basis", "BB Lower", "BB Upper", "EMA 20", "MACD", "MACD Signal", "RSI 14", "Volume"].map(|n| (n.to_string(), on)).to_vec();
+        let all = |on: bool| ["BB Basis", "BB Lower", "BB Upper", "EMA 12", "EMA 20", "EMA 25", "MACD", "MACD Histogram", "MACD Signal", "RSI 14", "Volume"].map(|n| (n.to_string(), on)).to_vec();
         assert!(said("").is_empty() && said(&format!("chart/labels={}", VALUES | EDGES)).is_empty(), "off as it comes");
         assert_eq!(said(&format!("chart/labels={NAMES}")), all(false), "the names alone");
         assert_eq!(said(&format!("chart/labels={}", NAMES | VALUES)), all(true), "each beside its value");
         assert_eq!(said(&format!("chart/labels={}", NAMES | EDGES)), all(true));
         assert_eq!(said("rsi:14/name=1"), [("RSI 14".to_string(), false)], "one alone");
         assert_eq!(said("rsi:14/name=1;rsi:14/values=1;volume/name=1"), [("RSI 14".to_string(), true), ("Volume".to_string(), false)]);
-        assert_eq!(said(&format!("chart/labels={NAMES};volume/name=0;bb:20:2/name=0;macd:12:26:9/name=0")), [("EMA 20".to_string(), false), ("RSI 14".to_string(), false)], "every one but these");
-        assert_eq!(said(&format!("chart/labels={NAMES};bb:20:2/upper=,,1")).len(), 7, "none for a line that is hidden");
+        assert_eq!(said(&format!("chart/labels={NAMES};volume/name=0;ribbon/name=0;bb:20:2/name=0;macd:12:26:9/name=0")), [("EMA 20".to_string(), false), ("RSI 14".to_string(), false)], "every one but these");
+        assert_eq!(said(&format!("chart/labels={NAMES};bb:20:2/upper=,,1")).len(), 10, "none for a line that is hidden");
         // A name alone takes nothing from the axis: its times and prices are as they were.
         let mut axis = |styles: &str| {
             c.set_styles(styles);
@@ -7676,7 +7761,7 @@ mod tests {
             let all = names(&mut c);
             let y = all.iter().find(|n| n.0 == "RSI 14").unwrap().1;
             c.pointer_move(300.0, y + 5.0);
-            assert_eq!(names(&mut c).iter().map(|n| n.0.as_str()).collect::<Vec<_>>(), ["Volume"], "gone under the crosshair's price");
+            assert_eq!(names(&mut c).iter().map(|n| n.0.as_str()).collect::<Vec<_>>(), ["EMA 12", "EMA 25", "Volume"], "gone under the crosshair's price");
             c.pointer_move(300.0, y + 14.0);
             assert_eq!(names(&mut c), all, "back beside it");
             c.set_styles(&format!("chart/labels={}", bits | NO_CROSS_PRICE));

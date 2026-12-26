@@ -17,18 +17,40 @@ if command -v wasm-opt >/dev/null 2>&1; then
   wasm-opt --low-memory-unused --flatten --rereloop -Os --converge -Oz --one-caller-inline-max-function-size 300 --strip-target-features --strip-producers --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals \
     -o web/src/wasm/pkg/tradoor_wasm_bg.wasm web/src/wasm/pkg/tradoor_wasm_bg.wasm
 fi
-# wasm-bindgen names each import after a hash: some ninety names with sixteen random digits each,
-# in the glue and again in the wasm, which hardly compress. Numbered in the glue's order instead,
-# at the same length, both files are smaller and the same from one build to the next.
+# wasm-bindgen names each import by what it is and a hash, and each says which file it is from: some
+# ninety long names, in the glue and again in the wasm, which hardly compress. Only the two of them ever
+# read these: numbered in the glue's order instead, `i0` on, from `w`, a kilobyte less to download, and
+# the same from one build to the next.
 perl -e '
+  use strict;
   local $/;
   my ($js, $wasm) = @ARGV;
-  my $name = qr/(__wb[A-Za-z0-9_]*_)([0-9a-f]{16})(?![0-9A-Za-z_])/;
   my (%to, $n);
   open my $f, "<", $js or die "$js: $!"; my $glue = <$f>; close $f;
-  $glue =~ s/$name/$to{"$1$2"} \/\/= $1 . sprintf("%016x", ++$n)/ge;
+  $glue =~ s/(__wb[A-Za-z0-9_]*_[0-9a-f]{16})(?![0-9A-Za-z_])/$to{$1} \/\/= "i" . ($n++ \/\/ 0)/ge;
+  $glue =~ s/"\.\/tradoor_wasm_bg\.js"/"w"/g == 1 or die "the glue names its file more than once, or never\n";
   open $f, "<:raw", $wasm or die "$wasm: $!"; my $bin = <$f>; close $f;
-  $bin =~ s/$name/$to{"$1$2"} \/\/ die "an import the glue does not name: $1$2\n"/ge;
+  my $at = 8;
+  my $read = sub { my ($v, $shift) = (0, 0); while (1) { my $b = ord substr $bin, $at++, 1; $v |= ($b & 127) << $shift; return $v if $b < 128; $shift += 7 } };
+  my $leb = sub { my ($v, $out) = (shift, ""); do { my $b = $v & 127; $v >>= 7; $out .= chr($v ? $b | 128 : $b) } while $v; $out };
+  my $word = sub { my $len = $read->(); my $s = substr $bin, $at, $len; $at += $len; $s };
+  while ($at < length $bin) {
+    my $id = ord substr $bin, my $from = $at++, 1;
+    my $size = $read->();
+    my $body = $at;
+    if ($id != 2) { $at += $size; next }
+    my $count = $read->();
+    my $out = $leb->($count);
+    for (1 .. $count) {
+      $word->();
+      my $name = $word->();
+      $name = $to{$name} // die "an import the glue does not name: $name\n" if $name =~ /_[0-9a-f]{16}$/;
+      ord substr($bin, $at++, 1) and die "an import that is no function: $name\n";
+      $out .= "\1w" . $leb->(length $name) . $name . "\0" . $leb->($read->());
+    }
+    substr($bin, $from, $body + $size - $from) = "\2" . $leb->(length $out) . $out;
+    last;
+  }
   open $f, ">", $js or die; print $f $glue; close $f;
   open $f, ">:raw", $wasm or die; print $f $bin; close $f;
 ' web/src/wasm/pkg/tradoor_wasm.js web/src/wasm/pkg/tradoor_wasm_bg.wasm

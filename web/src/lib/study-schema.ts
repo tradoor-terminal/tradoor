@@ -118,6 +118,7 @@ export const LAYER_DEFS: readonly LayerDef[] = [
       { key: 'bull', label: 'Fast above slow', theme: 'ribbonFast', alpha: '33', noWidth: true },
       { key: 'bear', label: 'Fast below slow', theme: 'ribbonSlow', alpha: '33', noWidth: true },
       { key: 'marks', label: 'Cross marks', onlyToggle: true },
+      ...VALUE_ROWS,
     ],
   },
   {
@@ -395,7 +396,7 @@ export function toHex(css: string): string {
 }
 
 /** The ones with no value on the axis to show or hide: drawn as tags, segments, boxes or marks. */
-const NO_SCALE_LABELS = new Set(['vwaplevels', 'keylevels', 'vpvr', 'liqmap', 'sessions', 'moon', 'flow']);
+const NO_SCALE_LABELS = new Set(['vwaplevels', 'vpvr', 'liqmap', 'sessions', 'moon', 'flow']);
 
 /** Its Style rows and, where it has values for the price scale, their labels'. */
 export const withValueRows = (id: string, plots: StylePlot[]): StylePlot[] => (NO_SCALE_LABELS.has(id.split(':')[0]!) ? plots : [...plots, ...VALUE_ROWS]);

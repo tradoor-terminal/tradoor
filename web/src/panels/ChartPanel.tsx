@@ -2074,6 +2074,16 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   /** A name with its settings after it, or the name alone: `Stochastics 80 20 …` is `Stochastics`. */
   const named = (label: string) => (shows(LEGEND.inputs) ? label : label.replace(/(\s+[-+]?[\d.,/]+%?)+$/, '').replace(/ [\d/]+ ribbon$/, ' ribbon') || label);
 
+  /** A study's figures in its legend row. SuperTrend's two sides take turns: the one in force alone, as a narrow chart has room for no more. */
+  const figures = (s: StudyMeta) => {
+    // VWAP levels are read off their labels: two dozen figures would fill the row.
+    if (s.hidden || !shows(LEGEND.values) || s.id.startsWith('vwaplevels')) return [];
+    const lines = s.lines.filter((line) => !plotStyle(props.panel.studyStyles, s.id, line.id.slice(s.id.length + 1)).off);
+    const said = (id: string) => legend()?.values[id];
+    if (lines.length < 2 || !s.id.startsWith('supertrend')) return lines.map((line) => ({ color: line.color, text: () => said(line.id) ?? '—' }));
+    const held = () => lines.find((line) => (said(line.id) ?? '—') !== '—') ?? lines[0]!;
+    return [{ get color() { return held().color; }, text: () => said(held().id) ?? '—' }];
+  };
   /** A study's row in a legend: its name, its figures, and its buttons. */
   const studyRow = (s: StudyMeta) => (
     <LayerRow
@@ -2084,8 +2094,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
       // The strategy tester's rows: taken off by the tester, set in it.
       onRemove={() => (s.id === 'bt' ? patchTester(btKit()!.OFF) : s.id === 'bt-trades' ? patchTester({ draw: false }) : takeOff(() => removeStudy(s.id)))}
       onSettings={() => (s.id.startsWith('bt') ? patchTester({ open: true, tab: 'strategy' }) : editStudy(s.id))}
-      // VWAP levels are read off their labels: two dozen figures would fill the row.
-      values={s.hidden || !shows(LEGEND.values) || s.id.startsWith('vwaplevels') ? [] : s.lines.filter((line) => !plotStyle(props.panel.studyStyles, s.id, line.id.slice(s.id.length + 1)).off).map((line) => ({ color: line.color, text: () => legend()?.values[line.id] ?? '—' }))}
+      values={figures(s)}
       stats={s.hidden || !shows(LEGEND.values) || plotStyle(props.panel.studyStyles, s.id, 'stats').off ? [] : s.stats}
     />
   );
