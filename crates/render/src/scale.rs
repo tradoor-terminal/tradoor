@@ -86,7 +86,13 @@ impl TimeScale {
 
     /// The x of a bar's centre.
     pub fn x(&self, logical: f64) -> f64 {
-        self.column_x(self.column(logical))
+        self.xs()(logical)
+    }
+
+    /// `x` of many bars: what they have in common is worked out once.
+    pub fn xs(&self) -> impl Fn(f64) -> f64 + '_ {
+        let (right, plain) = (self.right_column(), self.warp.is_empty());
+        move |logical| self.width - (right - if plain { logical } else { self.column(logical) } + 0.5) * self.bar_spacing
     }
 
     /// The x of a bar edge: where bar `edge` starts.
@@ -246,10 +252,15 @@ impl PriceScale {
     }
 
     pub fn y(&self, price: f64) -> f64 {
+        self.ys()(price)
+    }
+
+    /// `y` of many prices: what they have in common is worked out once.
+    pub fn ys(self) -> impl Fn(f64) -> f64 {
         let (top, h) = self.inner();
         let (lo, hi) = self.range;
-        let t = self.transform(price);
-        top + (if self.invert { t - lo } else { hi - t }) / (hi - lo) * h
+        let (from, each) = if self.invert { (lo, h / (hi - lo)) } else { (hi, h / (lo - hi)) };
+        move |price| top + (self.transform(price) - from) * each
     }
 
     pub fn price(&self, y: f64) -> f64 {

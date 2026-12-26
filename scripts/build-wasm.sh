@@ -52,6 +52,9 @@ perl -e '
     substr($bin, $from, $body + $size - $from) = "\2" . $leb->(length $out) . $out;
     last;
   }
+  # A panic in the standard library names its file by the hash of the compiler, one in a dependency by that of
+  # the registry: noise that no one reads and nothing packs. As many zeros, so that nothing moves.
+  $bin =~ s/(?<=\/rustc\/)([0-9a-f]{40})(?=\/)|(?<=index\.crates\.io-)([0-9a-f]{16})(?=\/)/"0" x length($1 \/\/ $2)/ge;
   open $f, ">", $js or die; print $f $glue; close $f;
   open $f, ">:raw", $wasm or die; print $f $bin; close $f;
 ' web/src/wasm/pkg/tradoor_wasm.js web/src/wasm/pkg/tradoor_wasm_bg.wasm

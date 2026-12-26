@@ -117,6 +117,37 @@ impl Line {
         (lo.0 <= hi.0).then_some(if low <= high { [lo, hi] } else { [hi, lo] })
     }
 
+    /// The lowest and highest of every run of `size` bars, for `column`; none where they are not known.
+    pub fn runs(&self, size: usize) -> &[[f64; 2]] {
+        size.ilog2().checked_sub(RUN.ilog2()).and_then(|n| self.runs.get(n as usize)).map_or(&[], Vec::as_slice)
+    }
+
+    /// `reach` without its bars: read off `runs`, of `size` bars each, where the column is one or two whole ones. There
+    /// are thousands to every line of a frame.
+    pub fn column(&self, runs: &[[f64; 2]], size: usize, a: usize, b: usize) -> Option<[f64; 2]> {
+        if a == b {
+            return self.values.get(a).copied().flatten().filter(|v| v.is_finite()).map(|v| [v, v]);
+        }
+        let (first, past) = (a / size, (b + 1) / size);
+        if (a | (b + 1)) % size != 0 || past > runs.len() || past - first > 2 {
+            return self.reach(None, a, b).map(|[one, two]| [one.0, two.0]);
+        }
+        let (one, two) = (runs[first], runs[past - 1]);
+        // Neither run has a value where its first is not a number.
+        if two[0].is_nan() || one[0].is_nan() {
+            let known = if one[0].is_nan() { two } else { one };
+            return (!known[0].is_nan()).then_some(known);
+        }
+        let ends = |r: [f64; 2]| if r[0] <= r[1] { (r[0], r[1]) } else { (r[1], r[0]) };
+        let ((lo, hi), (low, high)) = (ends(one), ends(two));
+        Some(match (low < lo, high > hi) {
+            (false, false) => one,
+            (true, true) => two,
+            (true, false) => [hi, low],
+            (false, true) => [lo, high],
+        })
+    }
+
     /// The longest run known that starts at bar `i` and is no longer than `room`, 8 bars or more, after its size.
     fn run_at(&self, i: usize, room: usize) -> Option<(usize, [f64; 2])> {
         // Runs start where their size divides the bar: so many of its last bits are 0. Worked out, not looked for:
@@ -167,6 +198,12 @@ mod tests {
                     let found = line.reach(None, a, b);
                     assert_eq!(values(found), values(plain(&line, None, a, b)), "{a}..={b} of {}", line.len());
                     assert!(found.is_none_or(|r| r.iter().all(|v| v.1 >= a && v.1 <= b)), "{found:?} in {a}..={b}");
+                    // As a chart asks: whole runs of a size, one, two or more, or whatever bars there are.
+                    let size = 1 << (random(&mut seed) % 9);
+                    let (from, to) = (a - a % size, a - a % size + size * (1 + random(&mut seed) % 3) - 1);
+                    for (a, b) in [(from, to), (a, b), (from, b), (a, a)] {
+                        assert_eq!(line.column(line.runs(size), size, a, b), values(plain(&line, None, a, b)), "{a}..={b} of {} by {size}", line.len());
+                    }
                     assert_eq!(line.reach(Some(&inks), a, b.min(line.len().max(1) - 1)), plain(&line, Some(&inks), a, b.min(line.len().max(1) - 1)), "in colours, {a}..={b}");
                 }
                 // A few of the last bars worked out again, some bars more or fewer.

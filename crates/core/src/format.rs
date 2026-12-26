@@ -51,9 +51,25 @@ pub fn parse_number(s: &str) -> Option<f64> {
     Some(if negative { -v } else { v })
 }
 
-/// A whole number of any kind, read by the one reader for all: each kind's own is as much wasm again.
+/// A whole number of any kind, as the standard parser reads it, by the one reader for all: each kind's own is as
+/// much wasm again.
 pub fn whole<T: TryFrom<i64>>(s: &str) -> Option<T> {
-    s.parse::<i64>().ok()?.try_into().ok()
+    signed(s.as_bytes())?.try_into().ok()
+}
+
+fn signed(b: &[u8]) -> Option<i64> {
+    let negative = *b.first()? == b'-';
+    let digits = &b[usize::from(negative || b[0] == b'+')..];
+    let mut v = 0i64;
+    for c in digits {
+        let digit = i64::from(c.wrapping_sub(b'0'));
+        if digit > 9 {
+            return None;
+        }
+        // Downwards, where there is room for one more.
+        v = v.checked_mul(10)?.checked_sub(digit)?;
+    }
+    if digits.is_empty() { None } else if negative { Some(v) } else { v.checked_neg() }
 }
 
 /// `v` to `decimals` places, as `{v:.decimals$}` writes it: a tie goes to the even
@@ -317,6 +333,16 @@ pub fn format_countdown(ms: i64) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_whole_number_reads_as_the_standard_parser_reads_it() {
+        let max = i64::MAX.to_string();
+        let min = i64::MIN.to_string();
+        for s in ["", "-", "+", "0", "-0", "+7", "12", "-12", "007", "1.5", " 1", "1 ", "1e3", "--1", "+-1", "a", "１", "9223372036854775808", "-9223372036854775809", "99999999999999999999", max.as_str(), min.as_str()] {
+            assert_eq!(super::whole::<i64>(s), s.parse().ok(), "{s:?}");
+            assert_eq!(super::whole::<u8>(s), s.parse::<i64>().ok().and_then(|v| v.try_into().ok()), "{s:?}");
+        }
+    }
+
     #[test]
     fn fixed_writes_what_the_standard_printer_writes() {
         use super::{fixed, plain};

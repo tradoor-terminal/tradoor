@@ -43,7 +43,7 @@ impl std::fmt::Display for CodecError {
             Self::BadMagic => write!(f, "not a tradoor partition (bad magic)"),
             Self::Truncated => write!(f, "partition is truncated"),
             Self::TrailingBytes => write!(f, "partition has trailing bytes"),
-            Self::UnknownInterval(c) => write!(f, "unknown interval code {c}"),
+            Self::UnknownInterval(c) => write!(f, "unknown interval code {}", i64::from(*c)),
             Self::BadNumber(s) => write!(f, "not a decimal number: {s}"),
             Self::NotAscending(t) => write!(f, "open times are not ascending at {t}"),
             Self::Misaligned(t) => write!(f, "open time {t} is not on an interval boundary"),

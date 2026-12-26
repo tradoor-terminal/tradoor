@@ -24,13 +24,18 @@ impl Rect {
     }
 }
 
-/// A run of triangles sharing one clip rectangle.
+/// A run of triangles sharing one clip rectangle, or a line's points.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Batch {
     pub first: u32,
     pub count: u32,
     pub clip: Option<Rect>,
+    /// `first` and `count` are of `points`: a line this wide through them, in this colour.
+    pub line: Option<(f32, Color)>,
 }
+
+/// The height of a point that is none: a line breaks there.
+pub const GAP: f32 = 1e9;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Align {
@@ -101,6 +106,8 @@ pub struct Frame {
     pub positions: Vec<f32>,
     /// r, g, b, a per vertex.
     pub colors: Vec<[u8; 4]>,
+    /// The points of long lines, for the graphics chip to widen (`strip`): an eighth of what their triangles take.
+    pub points: Vec<[f32; 2]>,
     pub batches: Vec<Batch>,
     pub texts: Vec<TextCmd>,
     pub icons: Vec<IconCmd>,
@@ -163,11 +170,14 @@ impl Frame {
         self.background = background;
         self.positions.clear();
         self.colors.clear();
+        self.points.clear();
+        // Every stretch asks after the point before it and the one beyond, the first and the last too.
+        self.points.push([-9.0, GAP]);
         self.batches.clear();
         self.texts.clear();
         self.icons.clear();
         self.strokes.clear();
-        self.batches.push(Batch { first: 0, count: 0, clip: None });
+        self.batches.push(Batch { first: 0, count: 0, clip: None, line: None });
     }
 
     pub fn vertex_count(&self) -> usize {
@@ -183,7 +193,7 @@ impl Frame {
         if last.count == 0 {
             last.clip = clip;
         } else {
-            self.batches.push(Batch { first, count: 0, clip });
+            self.batches.push(Batch { first, count: 0, clip, line: None });
         }
     }
 
@@ -203,6 +213,14 @@ impl Frame {
         };
         for b in &mut self.batches {
             let whole = side(&mut b.clip);
+            if b.line.is_some() {
+                // A line is the plot's, clipped to it or not.
+                let d = whole.unwrap_or(width - split);
+                for p in &mut self.points[b.first as usize..(b.first + b.count) as usize] {
+                    p[0] += d;
+                }
+                continue;
+            }
             let (from, to) = (b.first as usize * 2, (b.first + b.count) as usize * 2);
             for tri in self.positions[from..to].chunks_exact_mut(6) {
                 let d = whole.unwrap_or_else(|| shift(tri[0].min(tri[2]).min(tri[4]), tri[0].max(tri[2]).max(tri[4])));
@@ -282,7 +300,8 @@ impl Frame {
     }
 
     pub fn snap(&self, v: f32) -> f32 {
-        (v * self.dpr).round() / self.dpr
+        // A half goes up, as `round` has it for all that shows, which costs the wasm a call.
+        (v * self.dpr + 0.5).floor() / self.dpr
     }
 
     /// Edges snapped to device pixels, so a one-pixel line is one device row
@@ -445,44 +464,29 @@ impl Frame {
         (t0 < t1).then(|| ((t0 * len / period).floor() * period, t1 * len))
     }
 
-    /// A line's points where more than two of them fall on each pixel column, less those that would not
-    /// show: of a column the furthest up and down, in the order they come. None: as few as they come.
-    fn thinned(&self, points: &[(f32, f32)]) -> Option<Vec<(f32, f32)>> {
-        let (first, last) = (points.first()?, points.last()?);
-        if points.len() as f32 <= 2.0 + 2.1 * self.dpr * (last.0 - first.0).abs() {
-            return None;
-        }
-        let column = |p: (f32, f32)| (p.0 * self.dpr) as i32;
-        let mut out: Vec<(f32, f32)> = Vec::with_capacity(4096);
-        for &p in points {
-            // A column's furthest up and down, in the order they come: its third point takes the place of one, or
-            // lies between them.
-            if let [_, .., a, b] = &mut out[..]
-                && column(*a) == column(p)
-                && column(*b) == column(p)
-            {
-                let way = b.1 - a.1;
-                if (p.1 - b.1) * way >= 0.0 {
-                    *b = p;
-                } else if (p.1 - a.1) * way < 0.0 {
-                    (*a, *b) = (*b, p);
-                }
-                continue;
-            }
-            out.push(p);
-        }
-        if out.last() != Some(last) {
-            out.push(*last);
-        }
-        Some(out)
+    /// Whether a line of so many points is one for `strip`. A short one is not worth a draw of its own, and one
+    /// seen through shows where its stretches lie over each other.
+    pub fn strips(&self, points: usize, color: Color) -> bool {
+        self.smooth && points > 32 && color.a == 255
+    }
+
+    /// A line through `points`, broken at each `GAP`: the graphics chip makes its corners.
+    pub fn strip(&mut self, points: &[(f32, f32)], width: f32, color: Color) {
+        let clip = self.batches.last().unwrap().clip;
+        self.batches.push(Batch { first: self.points.len() as u32, count: points.len() as u32, clip, line: Some((width, color)) });
+        self.batches.push(Batch { first: self.vertex_count() as u32, count: 0, clip, line: None });
+        self.points.extend(points.iter().map(|p| [p.0, p.1]));
+        self.points.push([-9.0, GAP]);
     }
 
     pub fn polyline(&mut self, points: &[(f32, f32)], width: f32, color: Color) {
         if color.a == 0 {
             return;
         }
-        let fewer = self.thinned(points);
-        let points = fewer.as_deref().unwrap_or(points);
+        if self.strips(points.len(), color) {
+            self.strip(points, width, color);
+            return;
+        }
         for (i, w) in points.windows(2).enumerate() {
             let (a, b) = (w[0], w[1]);
             // Pixel columns side by side, each a stroke up or down: where the next passes the end of this one,
@@ -540,8 +544,7 @@ impl Frame {
     /// closer together than a dash would otherwise draw it solid.
     pub fn dashed_polyline(&mut self, points: &[(f32, f32)], width: f32, color: Color, dash: f32, gap: f32) {
         let (mut on, mut left) = (true, dash);
-        let fewer = self.thinned(points);
-        for w in fewer.as_deref().unwrap_or(points).windows(2) {
+        for w in points.windows(2) {
             let (dx, dy) = (w[1].0 - w[0].0, w[1].1 - w[0].1);
             let len = dx.hypot(dy);
             if len <= 0.0 || !len.is_finite() {
@@ -685,23 +688,6 @@ mod tests {
         assert_eq!(xs(6), 90.0, "the plot's run moves by the scale's width");
         assert_eq!(f.batches[1].clip.map(|r| r.x), Some(20.0));
         assert_eq!(xs(12), 2.0, "the scale's label to the left edge");
-    }
-
-    #[test]
-    fn a_line_of_many_points_a_pixel_keeps_each_columns_furthest() {
-        let mut f = Frame::default();
-        f.begin(100.0, 1000.0, 2.0, Color::hex(0));
-        let points: Vec<(f32, f32)> = (0..20_000).map(|i| (i as f32 / 200.0, ((i * 7919) % 1009) as f32)).collect();
-        let fewer = f.thinned(&points).unwrap();
-        assert!(fewer.len() <= 402, "{}", fewer.len());
-        assert_eq!((fewer[0], fewer.last()), (points[0], points.last()));
-        let ends = |of: &[(f32, f32)], c: i32| of.iter().filter(|p| (p.0 * 2.0) as i32 == c).fold((f32::MAX, f32::MIN), |m, p| (m.0.min(p.1), m.1.max(p.1)));
-        for c in 0..200 {
-            assert_eq!(ends(&fewer, c), ends(&points, c), "column {c}");
-        }
-        assert!(fewer.windows(2).all(|w| w[0].0 <= w[1].0), "in the order they come");
-        let sparse: Vec<(f32, f32)> = points.iter().step_by(100).copied().collect();
-        assert_eq!(f.thinned(&sparse), None, "few enough to draw as they are");
     }
 
     #[test]

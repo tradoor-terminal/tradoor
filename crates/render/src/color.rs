@@ -64,7 +64,9 @@ impl Color {
 
     /// What a 2D canvas takes as `fillStyle`.
     pub fn css(self) -> String {
-        format!("rgba({},{},{},{})", self.r, self.g, self.b, tradoor_core::format::fixed(f64::from(self.a) / 255.0, 3))
+        // Each kind of whole number has a printer of its own in the wasm: the one that is there anyway.
+        let [r, g, b] = [self.r, self.g, self.b].map(i64::from);
+        format!("rgba({r},{g},{b},{})", tradoor_core::format::fixed(f64::from(self.a) / 255.0, 3))
     }
 
     /// Dark or light text, whichever reads on this background.

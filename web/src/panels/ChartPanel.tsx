@@ -356,7 +356,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   const setTool = setArmedTool;
   const [autoScale, setAutoScale] = createSignal(true);
   const [selected, setSelected] = createSignal<number | null>(null);
-  /** The indicator picked, by a click on its line or its name: its dots on the chart, its buttons in the legend. */
+  /** The indicator picked, by a click on its line or its name: its line thicker on the chart, its buttons in the legend. */
   const [pickedStudy, pickStudy] = createSignal('');
   /** The legend row a press began on: a click there picks its indicator, not what lies under it. */
   let rowPress = '';

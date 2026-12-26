@@ -118,7 +118,7 @@ impl Session {
                 let (times, color) = part.trim().split_once('#')?;
                 let (a, b) = times.split_once('-')?;
                 let minutes = |s: &str| -> Option<i64> {
-                    let s = s.replace(':', "");
+                    let s: String = s.chars().filter(|c| *c != ':').collect();
                     let (h, m) = (whole::<i64>(s.get(..2)?)?, whole::<i64>(s.get(2..4)?)?);
                     (s.len() == 4 && h <= 24 && m < 60 && h * 60 + m <= 1440).then_some(h * 60 + m)
                 };
@@ -687,7 +687,7 @@ pub struct Profile {
     /// D, P, b or DD: where its brackets sit in its range.
     pub shape: &'static str,
     /// Rotation factor: each bracket's high and low against the one before, +1 up and -1 down.
-    pub rotation: i32,
+    pub rotation: i64,
     /// Where it opened against the last profile's value area: 1 above, -1 below, 0 inside.
     pub open_vs: Option<i8>,
     /// The 80% rule: opened outside the last value area and back in it for an
@@ -829,7 +829,7 @@ fn touched(bars: &[Candle], after: usize, low: f64, high: f64) -> Option<usize> 
     bars.iter().enumerate().skip(after + 1).find(|(_, b)| b.low <= high && b.high >= low).map(|(i, _)| i)
 }
 
-fn sign(x: f64) -> i32 {
+fn sign(x: f64) -> i64 {
     if x > 0.0 {
         1
     } else if x < 0.0 {
