@@ -10,7 +10,7 @@
 import type { BingxHub } from './bingx';
 import { cidIn, GONE, idIn, isOpen, KEY_REFUSED, movedOf, offOn, SPOT_PING, statusOf, TIF_IN, unmoved, Word, type Api } from './bingx-api';
 import { clientId, pooled, px, qty, type Ask, type Market, type Ref, type Seen, type Told, type ToldFill } from './cex';
-import { num, throttle, unanswered } from './common';
+import { isMarketId, num, throttle, unanswered } from './common';
 import { Line } from './reach';
 
 /** What the wallet needs of its account's connection, and tells it. */
@@ -25,7 +25,6 @@ export interface SpotAccount {
   own(list: { asset: string; amount: number; available: number; value: number }[], asked: number): void;
   filled(list: ToldFill[]): void;
   usdOf(asset: string, coin: string, at: number): number;
-  atMarket: Set<string>;
   /** Its open orders were read, or it has none tradoor may see. */
   known(): void;
   /** Something of it could not be read: the account is read again in a while. */
@@ -225,7 +224,7 @@ export class BingxSpot {
     if (!m) return null;
     const cid = this.ours.get(o.cid) ?? o.cid;
     const stop = o.stop > 0 && /STOP|TRIGGER|PROFIT/.test(o.type);
-    const market = !stop && (o.type === 'MARKET' || this.account.atMarket.has(cid));
+    const market = !stop && (o.type === 'MARKET' || isMarketId(cid));
     return {
       id: o.id,
       open: isOpen(o.status),

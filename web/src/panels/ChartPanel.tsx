@@ -60,7 +60,7 @@ import { keyLabel, wheelWays } from '../lib/keys';
 import { toast } from '../lib/toasts';
 import { tfLabel, tfMs } from '../lib/timeframes';
 import { tfSay } from '../lib/timeframe-say';
-import { collapseFills } from '../lib/fill-marks';
+import { blinkedOff, collapseFills } from '../lib/fill-marks';
 import { tabsOf, TPO_SPLITS, tpoFits, type ChartPanelState } from '../workspace/model';
 import { behindMaximized, doc, focusedPanelId, keptPaused, marketOf, maximized, minimapAt, onStopped, patchPanel, setPanelMarket, setPanelTimeframe, showMinimap, timeframeOf, toggleMaximized } from '../workspace/store';
 import { tl, tlf, tlx } from '../lib/i18n';
@@ -752,8 +752,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
     const all = collapseFills((liveShapes()[liveKey()] ?? []).filter((s) => !s.style.fill || s.points[0]!.time < until), timeframe(), chartPrefs().stackFills);
     // A fill picked in Trades: its arrow (a trade's, its entry's) blinks a moment, off and on.
     const f = fillLit() ? null : pickedFill();
-    const shown = f ? all.filter((s) => !String(s.style.tid ?? '').split(',').includes(f.tid)) : all;
-    return shown.map((shape, i) => ({ id: shape.id ?? -2_000_000 - i, shape }));
+    return (f ? blinkedOff(all, f) : all).map((shape, i) => ({ id: shape.id ?? -2_000_000 - i, shape }));
   };
   const liveById = createMemo(() => new Map(liveList().map((x) => [x.id, x.shape])));
   const liveShape = (id: number) => liveById().get(id);

@@ -421,7 +421,7 @@ class Chase extends Algo {
       const bs = sides(this.book(), s.buy);
       if (bs && !this.small(left, bs.far)) {
         const px = this.onGrid(s.buy ? bs.far * (1 + this.guards.slippage) : bs.far * (1 - this.guards.slippage));
-        const child: Child = { id: c.childId(s.coin), coin: s.coin, buy: s.buy, size: left, price: px, tif: 'Ioc', reduceOnly: s.reduceOnly };
+        const child: Child = { id: c.childId(s.coin, true), coin: s.coin, buy: s.buy, size: left, price: px, tif: 'Ioc', reduceOnly: s.reduceOnly };
         const no = await c.childPlace([child], null);
         if (no && !unanswered(no)) return this.finish('failed', `${why}, and the rest was refused at the market: ${no}`);
         this.children.push(child);
@@ -586,7 +586,7 @@ class Twap extends Algo {
       return null;
     }
     const px = this.onGrid(s.buy ? bs.far * (1 + this.guards.slippage) : bs.far * (1 - this.guards.slippage));
-    const child: Child = { id: c.childId(s.coin), coin: s.coin, buy: s.buy, size, price: px, tif: 'Ioc', reduceOnly: s.reduceOnly };
+    const child: Child = { id: c.childId(s.coin, true), coin: s.coin, buy: s.buy, size, price: px, tif: 'Ioc', reduceOnly: s.reduceOnly };
     const no = await c.childPlace([child], null);
     if (!no || unanswered(no)) this.children.push(child);
     return no;
@@ -673,7 +673,7 @@ class OneShot extends Algo {
       const w = Array.from({ length: n }, () => 1 + irregular * (Math.random() * 2 - 1));
       const sizes = split(s.size, w, this.market()?.szDecimals ?? 8);
       const px = this.onGrid(s.buy ? bs.far * (1 + this.guards.slippage) : bs.far * (1 - this.guards.slippage));
-      const out = sizes.map((size): Child => ({ id: c.childId(s.coin), coin: s.coin, buy: s.buy, size, price: px, tif: 'Ioc', reduceOnly: s.reduceOnly }));
+      const out = sizes.map((size): Child => ({ id: c.childId(s.coin, true), coin: s.coin, buy: s.buy, size, price: px, tif: 'Ioc', reduceOnly: s.reduceOnly }));
       if (out.some((o) => this.small(o.size, bs.far))) return `${n} slices are under the smallest order, ${this.leastText(bs.far)}: fewer slices, or a larger size`;
       return out;
     }

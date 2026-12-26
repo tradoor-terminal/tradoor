@@ -192,7 +192,7 @@ function lineKey(): string {
   }
   for (const a of trade.algos()) key += `a${a.id},${a.status}|`;
   // A fill picked in Trades is drawn however old.
-  return `${key}t${fillOnChart()?.tid ?? ''}`;
+  return `${key}t${fillOnChart()?.account ?? ''}|${fillOnChart()?.tid ?? ''}`;
 }
 
 /** One of the chart's own colours, as the workspace has it. */
@@ -399,7 +399,8 @@ type State = NonNullable<ReturnType<typeof trade.states>[string]>;
  * fills, a position's size or the pick change: the lines are drawn four times a second.
  */
 function marksOf(account: string, s: State): Map<string, Fill[]> {
-  const picked = fillOnChart();
+  const on = fillOnChart();
+  const picked = on?.account === account ? on : null;
   const pick = new Set([picked?.tid, ...(picked?.tids ?? [])]);
   const key = `${s.positions.map((p) => `${p.coin}:${p.size}`).join()}|${[...pick].join()}`;
   const had = marksHad.get(account);

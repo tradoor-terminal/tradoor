@@ -14,7 +14,7 @@ import { isSpot, usdcPerp, type AccountRef, type FundingPay, type Network, type 
 import { HOSTS, isOpen, KEY_REFUSED, PING, refusal, signedParams, signedQuery, statusOf, TIF_IN, TIF_OUT, WORDS, type Params } from './binance-api';
 import { BinanceSpot } from './binance-spot';
 import { CexConn, CexHub, clientId, decimals, keepKey, pooled, px, qty, type Ask, type Creds, type Held, type Leg, type Market, type Ref, type Seen, type StopAsk, type Told, type ToldFill } from './cex';
-import { num, TF_MS, type Candle, type Env } from './common';
+import { isMarketId, num, TF_MS, type Candle, type Env } from './common';
 import { Feed, Line, Reach } from './reach';
 
 type Answer = { error: string | null; result: any };
@@ -203,7 +203,6 @@ export class BinanceConn extends CexConn<BinanceHub> {
       own: (list, asked) => this.own(list, asked === undefined ? undefined : { asked }),
       filled: (list) => this.filled(list),
       usdOf: (asset, coin, at) => this.usdOf(asset, coin, at),
-      atMarket: this.atMarket,
       known: () => ((this.spotKnown = true), this.changed()),
       unread: () => this.unread(),
       complain: (why) => this.complain(why),
@@ -212,9 +211,9 @@ export class BinanceConn extends CexConn<BinanceHub> {
   }
 
   /** Futures and spot each have a code of their own. */
-  override childId(coin: string): string {
+  override childId(coin: string, market = false): string {
     const code = isSpot(coin) ? PARTNER.binanceSpot : PARTNER.binance;
-    return clientId(code ? `x-${code}` : '');
+    return clientId(code ? `x-${code}` : '', market);
   }
 
   protected begin() {
@@ -430,7 +429,7 @@ export class BinanceConn extends CexConn<BinanceHub> {
     const m = this.hub.bySymbol.get(o.symbol);
     if (!m) return null;
     const open = isOpen(o.status);
-    const market = o.type === 'MARKET' || this.atMarket.has(o.cid);
+    const market = o.type === 'MARKET' || isMarketId(o.cid);
     return {
       id: o.id,
       open,

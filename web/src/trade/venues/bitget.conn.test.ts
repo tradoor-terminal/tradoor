@@ -82,6 +82,16 @@ test('an ended position leaves the list', () => {
   assertEquals(state().positions, []);
 });
 
+test('an algo’s slice at the market, a limit to Bitget, is called a market order, after a refresh too', async () => {
+  const { c, sent } = conn();
+  await c.childPlace([{ id: c.childId('BTC', true), coin: 'BTC', buy: true, size: 0.01, price: 45_450, tif: 'Ioc', reduceOnly: false }, { id: c.childId('BTC'), coin: 'BTC', buy: true, size: 0.01, price: 44_000, tif: 'Gtc', reduceOnly: false }], 'Swarm');
+  const [slice, rung] = sent.at(-1).args;
+  assertEquals([slice.orderType, slice.timeInForce, slice.price], ['limit', 'ioc', '45450.0']);
+  const { c: fresh } = conn();
+  fresh.onMessage(push('order', [slice, rung].map((o, i) => ({ ...o, orderId: `${i + 1}`, cumExecQty: '0.0100', orderStatus: 'filled', createdTime: '1700000000000', updatedTime: '1700000001000' }))));
+  assertEquals(fresh.lists.closed.map((o: any) => [o.cloid === slice.clientOid, o.kind]).sort(), [[false, 'Limit'], [true, 'Market']]);
+});
+
 test('a live order is open with what is left of it; filled, it leaves the open list for the history', () => {
   const { c, state } = conn();
   const o = { symbol: 'BTCUSDT', orderId: '1234567890123456789', clientOid: 'td1', side: 'buy', orderType: 'limit', price: '44000', qty: '0.0100', cumExecQty: '0.0040', timeInForce: 'post_only', reduceOnly: 'no', createdTime: '1700000000000', updatedTime: '1700000001000' };

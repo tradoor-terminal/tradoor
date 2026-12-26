@@ -11,6 +11,7 @@ import { coins, price } from './format';
 import { inFull } from './price-text';
 import { baseOf, isSpot, type AlgoSpec, type AlgoState, type BoundsAction } from './protocol';
 import { tl, tlf } from '../lib/i18n';
+import { Owner } from './owner';
 import { Slider } from './Slider';
 
 export type AlgoKind = 'chase' | 'twap' | 'scale' | 'swarm';
@@ -313,12 +314,12 @@ export function AlgoForm(props: { kind: AlgoKind; account: string; coin: string;
 const KIND_NAME: Record<AlgoSpec['kind'], string> = { chase: 'Chase', twap: 'TWAP', scale: 'Scale', swarm: 'Swarm', when: 'When' };
 
 /** Algorithms of an account (and a coin), running first: how far each has got, and a stop. */
-export function AlgoList(props: { account?: string; coin?: string; szDecimals?: number; all?: boolean }) {
+export function AlgoList(props: { account?: string; coin?: string; szDecimals?: number; all?: boolean; /** Several accounts' together: each says whose it is. */ many?: boolean }) {
   const list = () => trade.algos().filter((a) => (!props.account || a.spec.account === props.account) && (!props.coin || a.spec.coin === props.coin) && (props.all || a.status === 'running' || a.status === 'paused' || Date.now() - a.ended < 60_000));
   return (
     <Show when={list().length}>
       <div class="om-algos">
-        <For each={list()}>{(a) => <AlgoRow a={a} szDecimals={props.szDecimals ?? 4} />}</For>
+        <For each={list()}>{(a) => <AlgoRow a={a} szDecimals={props.szDecimals ?? 4} many={props.many} />}</For>
       </div>
     </Show>
   );
@@ -337,7 +338,7 @@ const clock = (ms: number): string => {
  * average, and for a TWAP its slices, the time to the next (a ring emptying, the seconds beside it) and to
  * its end. Its own words only where they say more than the card: waiting, paused, why it ended.
  */
-export function AlgoRow(props: { a: AlgoState; szDecimals: number }) {
+export function AlgoRow(props: { a: AlgoState; szDecimals: number; many?: boolean }) {
   const a = () => props.a;
   const live = () => a().status === 'running' || a().status === 'paused';
   const share = () => (a().spec.size > 0 ? Math.min(1, a().filled / a().spec.size) : 0);
@@ -355,6 +356,7 @@ export function AlgoRow(props: { a: AlgoState; szDecimals: number }) {
           {tl(KIND_NAME[a().spec.kind])} {tl(a().spec.buy ? 'buy' : 'sell')}
         </b>
         <span class="dim">{a().spec.coin}</span>
+        <Show when={props.many && trade.accounts().find((x) => x.id === a().spec.account)}>{(x) => <Owner a={x()} />}</Show>
         <span class="spacer" />
         <Show when={live()}>
           <button class="tb" data-tip="Stop it: what is filled stays, nothing more is sent" onClick={() => stopAlgo(a().id)}>

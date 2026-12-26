@@ -72,8 +72,8 @@ export interface Conn {
    * `refused`, it would not say; `unanswered`, no word came.
    */
   childLook?(child: Child): Promise<Look>;
-  /** A new id for a child order of that coin. */
-  childId(coin: string): string;
+  /** A new id for a child order of that coin; `market`, for one to fill at once whatever the price. */
+  childId(coin: string, market?: boolean): string;
 }
 
 export interface Candle {
@@ -229,6 +229,16 @@ export function childOf(id: string, orders: OpenOrder[], fills: Fill[], closed: 
   const over = closed.find((o) => o.cloid === id);
   return { open: false, remaining: 0, filled: over ? Math.max(told, over.origSize - over.size) : told, avg, known: told > 0 || !!over, sure: !!over };
 }
+
+/**
+ * A client order id of tradoor's own: letters and digits, 32 at most, `prefix` before it where an exchange counts a
+ * partner by it. A market order's has an x after the mark: it goes as a limit that fills at once or not at all, and the
+ * exchange calls it a limit; this is how tradoor knows it again, after a refresh too. No time starts with x before 2051.
+ */
+export const clientId = (prefix = '', market = false): string => `${prefix}td${market ? 'x' : ''}${Date.now().toString(36)}${crypto.getRandomValues(new Uint32Array(1))[0]!.toString(36)}`;
+
+/** Whether this id is a market order tradoor sent (see clientId). */
+export const isMarketId = (id: string | null | undefined): boolean => /^(?:t-|x-\w+?)?td(x?)/.exec(id ?? '')?.[1] === 'x';
 
 /** The worst price a market order may fill at: the slippage guard past the best, 5% at most. */
 export const marketBound = (req: OrderRequest, best: number): number => best * (1 + (req.buy ? 1 : -1) * Math.min(0.05, Math.max(0.001, req.guards.slippage)));

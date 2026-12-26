@@ -27,7 +27,7 @@ import { baseOf, isSpot, isUsdc, kindOf, LEFT, spotPair, usdcPerp, type AccountR
 import { midOf, reprice } from '../reprice';
 import { alive } from './alive';
 import { carry, hmac256b64, queryOf } from './rest';
-import { emptyState, ENDED, Follows, guard, isPartial, marketBound, NO_SUCH, notNow, num, ownFault, partialSize, Reading, SPOT_REDUCE, SPOT_UNREAD, spotRefusal, USDC_UNREAD, throttle, TF_MS, type Candle, type Child, type ChildNow, type Conn, type Env, type Hub, type Look } from './common';
+import { clientId, emptyState, ENDED, Follows, guard, isMarketId, isPartial, marketBound, NO_SUCH, notNow, num, ownFault, partialSize, Reading, SPOT_REDUCE, SPOT_UNREAD, spotRefusal, USDC_UNREAD, throttle, TF_MS, type Candle, type Child, type ChildNow, type Conn, type Env, type Hub, type Look } from './common';
 import { Kids, noneOr, OrderLists, Turns, type Asked } from './lists';
 
 export const BITGET: Record<Network, { ws: string; app: string }> = {
@@ -529,7 +529,7 @@ export class BitgetHub implements Hub {
 }
 
 /** A client order id of tradoor's own: Bitget takes up to 32 of [0-9A-Za-z_:#-+]. */
-const clientOid = () => `td${Date.now().toString(36)}${crypto.getRandomValues(new Uint32Array(1))[0]!.toString(36)}`;
+const clientOid = (market = false) => clientId('', market);
 
 const TIF_IN: Record<string, string> = { Gtc: 'gtc', Alo: 'post_only', Ioc: 'ioc' };
 const TIF_OUT: Record<string, string> = { gtc: 'Gtc', post_only: 'Alo', ioc: 'Ioc', fok: 'Ioc' };
@@ -592,8 +592,6 @@ export class BitgetConn implements Conn {
   private owned = new Map<string, Holding>();
   /** Its open spot orders were read, or the key may not read them. */
   private spotKnown = false;
-  /** tradoor's market orders on spot, sent as limits that fill at once or not at all. */
-  private atMarket = new Set<string>();
   private page = new Reading((why) => this.hub.env.say({ t: 'unread', account: this.ref.id, why }));
   private changed = throttle(50, () => {
     this.state.at = Date.now();
@@ -956,7 +954,7 @@ export class BitgetConn implements Conn {
       price: num(o.price) || num(o.avgPrice),
       size: Math.max(0, qty - num(o.cumExecQty)),
       origSize: qty,
-      kind: o.orderType === 'market' || this.atMarket.has(String(o.clientOid)) ? 'Market' : 'Limit',
+      kind: o.orderType === 'market' || isMarketId(o.clientOid) ? 'Market' : 'Limit',
       trigger: null,
       triggerCondition: '',
       // In hedge mode a close may say so by its side and posSide alone: a sell of the long, a buy of the short.
@@ -1233,8 +1231,7 @@ export class BitgetConn implements Conn {
     const best = req.buy ? (book?.ask ?? 0) : (book?.bid ?? 0);
     const not = guard(m, book, req.buy, size, market ? best : (req.price ?? 0), req.guards, false);
     if (not) return not;
-    const id = clientOid();
-    if (market) this.atMarket.add(id);
+    const id = clientOid(market);
     const order: Record<string, string> = {
       symbol: m.symbol, side: req.buy ? 'buy' : 'sell', qty: this.qty(m, req.size), orderType: 'limit', clientOid: id,
       // Bitget refuses a limit past its own band: a market order's is brought inside it instead.
@@ -1485,8 +1482,8 @@ export class BitgetConn implements Conn {
     return this.hub.byCoin.get(coin)?.tick ?? 0;
   }
 
-  childId(): string {
-    return clientOid();
+  childId(_coin: string, market = false): string {
+    return clientOid(market);
   }
 
   private childOrder(c: Child): Record<string, string> {
@@ -1503,10 +1500,7 @@ export class BitgetConn implements Conn {
     // One coin's to a call: the request says whose market it is for, and spot's symbols are the perpetuals' too.
     if (children.some((c) => kindOf(c.coin) !== kindOf(coin))) return 'Spot and perpetual orders go apart';
     if (spot && children.some((c) => c.reduceOnly)) return SPOT_REDUCE;
-    for (const c of children) {
-      this.kids.add(c.id);
-      if (spot && c.tif === 'Ioc') this.atMarket.add(c.id);
-    }
+    for (const c of children) this.kids.add(c.id);
     const orders = children.map((c) => this.childOrder(c));
     // A batch takes no reduce-only (nor, so, a hedge-mode close): those go one by one.
     const apart = orders.length === 1 || orders.some((o) => o.reduceOnly || (!spot && this.hedge && o.posSide !== (o.side === 'buy' ? 'long' : 'short')));

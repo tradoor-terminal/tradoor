@@ -25,7 +25,7 @@ import { PARTNER } from '../partner';
 import { baseOf, isSpot, LEFT, type AccountRef, type Fill, type FundingPay, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position } from '../protocol';
 import { midOf, reprice } from '../reprice';
 import { alive } from './alive';
-import { emptyState, ENDED, Follows, guard, isPartial, NO_SUCH, notNow, num, partialSize, Reading, SPOT_UNREAD, throttle, TF_MS, tpslOf, type Candle, type Child, type ChildNow, type Conn, type Env, type Hub, type Look } from './common';
+import { clientId, emptyState, ENDED, Follows, guard, isMarketId, isPartial, NO_SUCH, notNow, num, partialSize, Reading, SPOT_UNREAD, throttle, TF_MS, tpslOf, type Candle, type Child, type ChildNow, type Conn, type Env, type Hub, type Look } from './common';
 import { became, GateSpot, GateSpotHub, spotWords } from './gate-spot';
 import { Kids, OrderLists, Turns, type Asked } from './lists';
 import { carry, hmac512hex, queryOf, sha512hex } from './rest';
@@ -367,7 +367,7 @@ export const decimals = (step: number): number => {
 };
 
 /** An order's text, tradoor's id for it: `t-` and at most 28 of letters, digits, `_`, `-`, `.`. */
-const textId = () => `t-td${Date.now().toString(36)}${crypto.getRandomValues(new Uint32Array(1))[0]!.toString(36)}`;
+const textId = (market = false) => clientId('t-', market);
 
 const TIF_IN: Record<string, string> = { Gtc: 'gtc', Alo: 'poc', Ioc: 'ioc' };
 const TIF_OUT: Record<string, string> = { gtc: 'Gtc', poc: 'Alo', ioc: 'Ioc', fok: 'Ioc' };
@@ -718,7 +718,7 @@ export class GateConn implements Conn {
       price: price || num(o.fill_price),
       size: Math.abs(num(o.left)) * m.q,
       origSize: Math.abs(size) * m.q,
-      kind: price === 0 ? 'Market' : 'Limit',
+      kind: price === 0 || isMarketId(o.text) ? 'Market' : 'Limit',
       trigger: null,
       triggerCondition: '',
       reduceOnly: !!(o.is_reduce_only ?? o.reduce_only) || !!(o.is_close ?? o.close),
@@ -1151,8 +1151,8 @@ export class GateConn implements Conn {
     return (isSpot(coin) ? this.hub.spot?.byCoin.get(coin)?.tick : this.hub.byCoin.get(coin)?.tick) ?? 0;
   }
 
-  childId(): string {
-    return textId();
+  childId(_coin: string, market = false): string {
+    return textId(market);
   }
 
   async childPlace(children: Child[], what: string | null): Promise<string | null> {

@@ -14,7 +14,7 @@ import { baseOf, freeFor, isSpot, LEFT, spotPair, SPOT_QUOTE, VENUE_INFO, type A
 import { decimalsOf } from '../../lib/format';
 import { positionFills } from '../position-fills';
 import { midOf, reprice } from '../reprice';
-import { childOf, emptyState, Follows, guard, isPartial, marketBound, NO_SUCH, notNow, num, partialSize, Reading, SPOT_REDUCE, SPOT_UNREAD, spotRefusal, throttle, tpslOf, unanswered, USDC_UNREAD, type Candle, type Child, type ChildNow, type Conn, type Env, type Hub, type Look } from './common';
+import { childOf, clientId, emptyState, Follows, guard, isPartial, marketBound, NO_SUCH, notNow, num, partialSize, Reading, SPOT_REDUCE, SPOT_UNREAD, spotRefusal, throttle, tpslOf, unanswered, USDC_UNREAD, type Candle, type Child, type ChildNow, type Conn, type Env, type Hub, type Look } from './common';
 import { Reach, words, type Feed } from './reach';
 
 export interface Market extends MarketInfo {
@@ -363,8 +363,7 @@ export async function pooled<T, R>(items: T[], n: number, run: (item: T) => Prom
 
 export const chunks = <T>(list: T[], n: number): T[][] => Array.from({ length: Math.ceil(list.length / n) }, (_, i) => list.slice(i * n, i * n + n));
 
-/** A client order id of tradoor's own: letters and digits, 32 at most, `prefix` before it where an exchange counts a partner by it. */
-export const clientId = (prefix = ''): string => `${prefix}td${Date.now().toString(36)}${crypto.getRandomValues(new Uint32Array(1))[0]!.toString(36)}`;
+export { clientId };
 
 /** A key as it is kept: the API key, its secret, and OKX's passphrase, one JSON. */
 export interface Creds {
@@ -399,8 +398,6 @@ export abstract class CexConn<H extends CexHub = CexHub> implements Conn {
   protected spotKnown = false;
   /** Something is held in the perpetuals priced in USDC that could not be read. */
   protected usdcUnread = false;
-  /** tradoor's orders at the market: limits on the exchange. */
-  protected atMarket = new Set<string>();
   /** The client ids of algos' orders. */
   private kids = new Set<string>();
   /** What the exchange pushed of each order and position, numbered: a list asked for before a push is older than it. */
@@ -930,7 +927,8 @@ export abstract class CexConn<H extends CexHub = CexHub> implements Conn {
     const size = onStep(m, held > 0 ? Math.min(req.size, held) : req.size);
     if (!(size > 0) || size < m.minQty) return `Below ${m.coin}'s smallest size on ${name}, ${Math.max(m.minQty, m.step)}`;
     const side = req.buy ? 'Buy' : 'Sell';
-    const id = this.childId(req.coin);
+    const market = req.kind === 'market';
+    const id = this.childId(req.coin, market);
     if (req.kind === 'stop' || req.kind === 'stopLimit') {
       const trigger = req.trigger ?? 0;
       if (!(trigger > 0)) return 'A stop needs its trigger price';
@@ -942,11 +940,9 @@ export abstract class CexConn<H extends CexHub = CexHub> implements Conn {
       const tp = tpslOf(req.buy, trigger, book) === 'tp';
       return this.noted(`${side} ${size} ${m.coin} stop @ ${trigger}${limit ? `, limit ${req.price}` : ''}`, () => this.stopAway({ m, buy: req.buy, size, trigger, rise: tp !== req.buy, tp, limit, price: req.price ?? 0, reduceOnly, id }));
     }
-    const market = req.kind === 'market';
     const best = req.buy ? (book?.ask ?? 0) : (book?.bid ?? 0);
     const no = guard(m, book, req.buy, size, market ? best : (req.price ?? 0), g, reduceOnly);
     if (no) return no;
-    if (market) this.atMarket.add(id);
     const ask: Ask = { m, buy: req.buy, size, price: market ? this.within(m, req.buy, marketBound(req, best)) : (req.price ?? 0), tif: market ? 'Ioc' : (req.tif ?? 'Gtc'), reduceOnly, id, market, ...(req.tp ? { tp: req.tp } : {}), ...(req.sl ? { sl: req.sl } : {}) };
     return this.noted(`${side} ${size} ${m.coin} ${market ? 'at market' : `@ ${req.price}`}${req.tp ? `, TP ${req.tp}` : ''}${req.sl ? `, SL ${req.sl}` : ''}`, () => this.sendAll([ask]));
   }
@@ -1188,8 +1184,8 @@ export abstract class CexConn<H extends CexHub = CexHub> implements Conn {
     return this.hub.byCoin.get(coin)?.tick ?? 0;
   }
 
-  childId(_coin: string): string {
-    return clientId();
+  childId(_coin: string, market = false): string {
+    return clientId('', market);
   }
 
   async childPlace(children: Child[], what: string | null): Promise<string | null> {
@@ -1201,7 +1197,6 @@ export abstract class CexConn<H extends CexHub = CexHub> implements Conn {
       const m = markets[i]!;
       this.kids.add(c.id);
       const market = c.tif === 'Ioc';
-      if (market) this.atMarket.add(c.id);
       return { m, buy: c.buy, size: onStep(m, c.size), price: market ? this.within(m, c.buy, c.price) : c.price, tif: c.tif, reduceOnly: c.reduceOnly, id: c.id, market };
     });
     return this.noted(what, () => this.sendAll(asks));

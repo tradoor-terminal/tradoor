@@ -433,8 +433,8 @@ export class HlConn implements Conn {
     return Math.max(10 ** (Math.floor(Math.log10(price)) - 4), 10 ** -Math.max(0, 6 - a.szDecimals));
   }
 
-  childId(): string {
-    return newCloid();
+  childId(_coin: string, market = false): string {
+    return newCloid(market);
   }
 
   private childWire(c: Child) {

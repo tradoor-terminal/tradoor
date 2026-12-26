@@ -11,7 +11,7 @@
 import type { BinanceHub } from './binance';
 import { isOpen, PING, refusal, signedParams, statusOf, TIF_OUT, type Params } from './binance-api';
 import { clientId, pooled, px, qty, restOf, type Ask, type Creds, type Market, type Ref, type Seen, type Told, type ToldFill } from './cex';
-import { num, unanswered } from './common';
+import { isMarketId, num, unanswered } from './common';
 import { Line, loggedIn } from './reach';
 
 /** What the wallet needs of its account's connection, and tells it. */
@@ -25,7 +25,6 @@ export interface SpotAccount {
   own(list: { asset: string; amount: number; available: number; value: number }[], asked?: number): void;
   filled(list: ToldFill[]): void;
   usdOf(asset: string, coin: string, at: number): number;
-  atMarket: Set<string>;
   /** Its open orders were read, or it has none tradoor may see. */
   known(): void;
   /** Something of it could not be read: the account is read again in a while. */
@@ -218,7 +217,7 @@ export class BinanceSpot {
     const m = this.hub.spotBySymbol.get(o.symbol);
     if (!m) return null;
     const buy = o.side === 'BUY';
-    const market = o.type === 'MARKET' || this.account.atMarket.has(o.cid);
+    const market = o.type === 'MARKET' || isMarketId(o.cid);
     // A stop placed on Binance itself: listed, and cancelled like any other.
     const stop = o.stop > 0 && /STOP_LOSS|TAKE_PROFIT/.test(o.type);
     const tp = /TAKE_PROFIT/.test(o.type);

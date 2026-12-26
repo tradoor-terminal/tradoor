@@ -13,7 +13,7 @@ import { isSpot, isUsdc, usdcPerp, type AccountRef, type FundingPay, type Networ
 import { Api, cidIn, GONE, HOSTS, idIn, isOpen, json, KEY_REFUSED, MODE, movedOf, offOn, PING, refusal, SPOT_PING, statusOf, TAKEN, TIF_IN, unmoved, Word, WORDS, yes, type Answer, type Op, type Params } from './bingx-api';
 import { BingxSpot } from './bingx-spot';
 import { CexConn, CexHub, chunks, decimals, fixed, keepKey, pooled, px, qty, type Ask, type Creds, type Held, type Leg, type Market, type Ref, type Seen, type StopAsk, type Told, type ToldFill } from './cex';
-import { num, ownFault, TF_MS, throttle, unanswered, type Candle, type Env } from './common';
+import { isMarketId, num, ownFault, TF_MS, throttle, unanswered, type Candle, type Env } from './common';
 import { Feed, Line, Reach } from './reach';
 
 /** Requests at once: their pace is kept in `Api`. */
@@ -214,7 +214,6 @@ export class BingxConn extends CexConn<BingxHub> {
       own: (list, asked) => this.own(list, { asked }),
       filled: (list) => this.filled(list),
       usdOf: (asset, coin, at) => this.usdOf(asset, coin, at),
-      atMarket: this.atMarket,
       known: () => ((this.spotKnown = true), this.changed()),
       unread: () => this.unread(),
       reopen: () => this.reopen(),
@@ -475,7 +474,7 @@ export class BingxConn extends CexConn<BingxHub> {
     const sent = this.sent.get(o.cid);
     const cid = this.mine(o.cid);
     const stop = !!KINDS[o.type];
-    const market = !stop && (o.type === 'MARKET' || this.atMarket.has(cid));
+    const market = !stop && (o.type === 'MARKET' || isMarketId(cid));
     const reduceOnly = o.reduce || o.whole || !!was?.reduceOnly || !!sent?.reduceOnly || (this.hedge && o.side !== 'BOTH' && (o.side === 'LONG') !== o.buy);
     const base = { coin: m.coin, cloid: cid || null, buy: o.buy, size: Math.max(0, num((o.size - o.filled).toFixed(m.szDecimals))), origSize: o.size, reduceOnly, time: o.made || was?.time || o.at, status: statusOf(o.status), statusTime: o.at };
     if (!stop) return { id: o.id, open, order: { ...base, price: market ? 0 : o.price, kind: market ? 'Market' : 'Limit', trigger: null, triggerCondition: '', positionTpsl: false, tif: market ? null : (sent?.tif ?? o.tif ?? was?.tif ?? 'Gtc') } };

@@ -14,7 +14,7 @@
 import { isUsdc, usdcPerp, type AccountRef, type FundingPay, type Network, type OpenOrder, type PastOrder } from '../protocol';
 import { Api, GONE, HOSTS, KEY_REFUSED, login, loginRefusal, refusal, type Answer, type Op, type Params } from './bitunix-api';
 import { CexConn, CexHub, chunks, fixed, keepKey, onStep, pooled, px, qty, type Ask, type Creds, type Held, type Leg, type Market, type Ref, type Seen, type StopAsk, type Told, type ToldFill } from './cex';
-import { num, ownFault, TF_MS, throttle, unanswered, type Candle, type Env } from './common';
+import { isMarketId, num, ownFault, TF_MS, throttle, unanswered, type Candle, type Env } from './common';
 import { Feed, Line, loggedIn, Reach } from './reach';
 
 /** Requests at once: their pace is kept in `Api`. */
@@ -466,7 +466,7 @@ export class BitunixConn extends CexConn<BitunixHub> {
     const [was, sent] = [this.open.get(id), this.sent.get(cid)];
     const status = plain(o.status ?? o.orderStatus);
     const size = num(o.qty);
-    const market = (o.orderType ?? o.type) === 'MARKET' || this.atMarket.has(cid);
+    const market = (o.orderType ?? o.type) === 'MARKET' || isMarketId(cid);
     const legs = legsOf(o);
     if (isOpen(status) && Object.keys(legs).length) this.carried.set(id, legs);
     const made = when(o.ctime);

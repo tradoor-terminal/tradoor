@@ -338,6 +338,22 @@ each('an algo’s order is placed, moved and cancelled by tradoor’s own id unt
   assertEquals([s.open, s.known], [true, true]);
 });
 
+each('an algo’s slice at the market is called a market order, as a plain one is, after a refresh too; an IOC limit of the user’s own is not', async (r) => {
+  const slice = { id: r.c.childId('BTC', true), coin: 'BTC', buy: true, size: 0.01, price: 45_100, tif: 'Ioc' as const, reduceOnly: false };
+  assertEquals(await r.c.childPlace([slice], 'Swarm'), null);
+  await r.c.place(req({ kind: 'market', price: undefined }));
+  await r.c.place(req({ tif: 'Ioc' }));
+  // Another connection, as after a refresh: all it knows of an order is what the exchange says.
+  const fresh = rig(r.name);
+  const kinds = r.asked().map((s, i) => {
+    const o = readOrder(r, s);
+    assertEquals([o.tif, o.id.length <= 32], ['Ioc', true]);
+    fresh.order({ id: `9${i}`, cid: o.id, buy: true, price: 45_100, size: 0.01, state: 'open', tif: 'Ioc' });
+    return fresh.state().orders.find((x) => x.cloid === o.id)!.kind;
+  });
+  assertEquals(kinds, ['Market', 'Market', 'Limit']);
+});
+
 each('a move keeps the order’s whole size, what has filled with it', async (r) => {
   const child = { id: 'td9', coin: 'BTC', buy: true, size: 0.006, price: 44_010, tif: 'Alo' as const, reduceOnly: false };
   r.order({ id: '77', cid: 'td9', buy: true, price: 44_000, size: 0.01, filled: 0.004, state: 'open' });

@@ -15,7 +15,7 @@
 import { PARTNER } from '../partner';
 import { alive } from './alive';
 import { baseOf, spotPair, type Books, type Fill, type Holding, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder } from '../protocol';
-import { ENDED, guard, marketBound, notNow, num, SPOT_REDUCE, spotRefusal, throttle, TF_MS, type Candle, type Child, type ChildNow, type Look } from './common';
+import { ENDED, guard, isMarketId, marketBound, notNow, num, SPOT_REDUCE, spotRefusal, throttle, TF_MS, type Candle, type Child, type ChildNow, type Look } from './common';
 import { Kids, noneOr, OrderLists, Turns, type Asked } from './lists';
 import { hmac512hex } from './rest';
 
@@ -204,7 +204,7 @@ export interface SpotEnv {
   /** Notes a request in the activity. */
   note: (what: string) => (state: 'sent' | 'ok' | 'refused', detail: string, late?: boolean) => void;
   idOf: (id: string) => number;
-  textId: () => string;
+  textId: (market?: boolean) => string;
   network: Network;
   /** Its orders or what it owns changed. */
   changed: () => void;
@@ -228,7 +228,6 @@ export class GateSpot {
   private seq = 0;
   private up = false;
   private waiting = new Map<string, (m: any) => void>();
-  private atMarket = new Set<string>();
   private balances = new Turns();
   /** Algos' orders, by their text. */
   private kids = new Kids();
@@ -394,7 +393,7 @@ export class GateSpot {
       price: num(o.price) || num(o.avg_deal_price),
       size: num(o.left),
       origSize: num(o.amount),
-      kind: market || this.atMarket.has(text ?? '') ? 'Market' : 'Limit',
+      kind: market || isMarketId(text) ? 'Market' : 'Limit',
       trigger: null,
       triggerCondition: '',
       reduceOnly: false,
@@ -512,8 +511,7 @@ export class GateSpot {
     const at = req.buy ? (book?.ask ?? 0) : (book?.bid ?? 0);
     const not = guard(m, book, req.buy, size, market ? at : (req.price ?? 0), req.guards, false);
     if (not) return not;
-    const text = this.env.textId();
-    if (market) this.atMarket.add(text);
+    const text = this.env.textId(market);
     const order = { text, currency_pair: m.pair, type: 'limit', side: req.buy ? 'buy' : 'sell', amount: this.qty(m, req.size), price: this.px(m, market ? marketBound(req, at) : (req.price ?? 0)), time_in_force: market ? 'ioc' : (TIF_IN[req.tif ?? 'Gtc'] ?? 'gtc') };
     return this.request('spot.order_place', order, `${req.buy ? 'Buy' : 'Sell'} ${size} ${m.coin} ${market ? 'at market' : `@ ${req.price}`}`);
   }
@@ -539,7 +537,6 @@ export class GateSpot {
       children.map((c) => {
         const m = hub!.byCoin.get(c.coin)!;
         this.kids.add(c.id);
-        if (c.tif === 'Ioc') this.atMarket.add(c.id);
         return this.request('spot.order_place', { text: c.id, currency_pair: m.pair, type: 'limit', side: c.buy ? 'buy' : 'sell', amount: this.qty(m, c.size), price: this.px(m, c.price), time_in_force: TIF_IN[c.tif] ?? 'gtc' }, what ?? '', what === null);
       }),
     );

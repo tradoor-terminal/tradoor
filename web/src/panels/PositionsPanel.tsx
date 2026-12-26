@@ -16,7 +16,7 @@ import { distance, exitPnl, markOf } from '../trade/liq';
 import { waitingExits } from '../trade/waiting-exits';
 import { fundingWhileOpen, realizedOf } from '../trade/realized';
 import { coins, pct, price, usd } from '../trade/format';
-import { baseOf, isExit, isSpot, isUsdc, LEFT, spotOn, VENUE_INFO, VENUE_NAME, type AccountRef, type Fill, type FundingPay, type Holding, type OpenOrder, type PastOrder, type Position } from '../trade/protocol';
+import { baseOf, isExit, isSpot, isUsdc, LEFT, spotOn, VENUE_INFO, type AccountRef, type Fill, type FundingPay, type Holding, type OpenOrder, type PastOrder, type Position } from '../trade/protocol';
 import { tickerOf } from '../trade/names';
 import { Opening } from '../trade/Opening';
 import '../trade/trade.css';
@@ -34,7 +34,7 @@ import { setPanelMarket, targetChart } from '../workspace/store';
 import { fillFocus, mobile, setFillOnChart, setPositionsPanels, TRAINING_CHART } from '../app/ui';
 import { tl, tlf, tlx } from '../lib/i18n';
 import { EXCHANGES, ExchangeLogo, exchangeOfVenue } from '../lib/exchanges';
-import { VenueLogo } from '../trade/venue-logo';
+import { Owner } from '../trade/owner';
 import { fillNames, moveOf, roundTrips, type Trip } from '../trade/round-trips';
 import { tableSort, type SortTh } from './sort-table';
 import type { Shot } from '../trade/PnlCard';
@@ -329,7 +329,7 @@ export default function PositionsPanel(props: { panel: PositionsPanelState; extr
             <Show when={tab() === 'algos'}>
               <Show when={trade.algos().some((x) => shown().some((a) => a.id === x.spec.account))} fallback={<p class="empty">{tl('Chases, TWAPs, scales and swarms started from a Trade panel show here while they run.')}</p>}>
                 <div class="om-algos-tab">
-                  <AlgoList account={chosen() || undefined} all />
+                  <AlgoList account={chosen() || undefined} all many={many()} />
                 </div>
               </Show>
             </Show>
@@ -350,8 +350,8 @@ const mark = (a: AccountRef, coin: string) => {
 function Who(props: { a: AccountRef; many: boolean }) {
   return (
     <Show when={props.many}>
-      <td class="om-who" data-l={tl('Account')} data-tip={`${props.a.venue} · ${props.a.owner}`}>
-        {props.a.label}
+      <td class="om-who" data-l={tl('Account')}>
+        <Owner a={props.a} />
       </td>
     </Show>
   );
@@ -614,10 +614,7 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
       <Coin a={a()} coin={p().coin} long={p().size > 0}>
         <span class="om-lev-x">{p().leverage}×</span>
         {/* Whose it is, on every row: with several accounts a position says its own. */}
-        <span class="om-owner" data-tip={`${VENUE_NAME[a().venue] ?? a().venue} · ${a().label}`}>
-          <VenueLogo venue={a().venue} size={12} />
-          <span>{a().label}</span>
-        </span>
+        <Owner a={a()} size={12} />
       </Coin>
       {/* One line a cell, in the exchange's own order: size, value, entry, mark, PnL, liquidation, margin, funding. */}
       <td class="num om-size" data-l={tl('Size')} classList={{ bull: p().size > 0, bear: p().size < 0 }}>
@@ -882,7 +879,7 @@ function History(props: { accounts: AccountRef[]; many: boolean }) {
 async function showFill(a: AccountRef, f: Fill, trade?: readonly Fill[]): Promise<void> {
   const chart = chartFor(a);
   const m = await showCoin(a, f.coin);
-  if (chart && m) setFillOnChart({ chart, market: m, time: f.time, tid: String(f.tid), ...(trade ? { tids: trade.map((x) => String(x.tid)) } : {}) });
+  if (chart && m) setFillOnChart({ chart, market: m, time: f.time, account: a.id, tid: String(f.tid), ...(trade ? { tids: trade.map((x) => String(x.tid)) } : {}) });
 }
 
 /** A position's leverage as the account last said it: none once a trade is closed and its coin not followed. */
@@ -1173,8 +1170,8 @@ function Activity(props: { accounts: AccountRef[]; many: boolean }) {
             {(x) => (
               <tr>
                 <td class="num dim">{formatClock(x.at)}</td>
-                <Show when={props.many}>
-                  <td class="om-who">{byId().get(x.account)?.label ?? ''}</td>
+                <Show when={byId().get(x.account)} fallback={props.many && <td />}>
+                  {(a) => <Who a={a()} many={props.many} />}
                 </Show>
                 <td>{x.what}</td>
                 <td classList={{ warn: x.state === 'refused', dim: x.state === 'sent' }}>{x.state === 'sent' ? tl('Sent…') : x.state === 'ok' ? x.detail || tl('Done') : x.detail}</td>

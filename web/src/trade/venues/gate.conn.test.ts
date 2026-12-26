@@ -78,6 +78,13 @@ test('an open order is in coins, what is left of it, post-only; finished, it goe
   assertEquals([c.lists.closed[0].status, c.lists.closed[0].statusTime], ['filled', 1_700_000_005_000]);
 });
 
+test('an algo’s slice at the market, a limit to Gate, is called a market order, after a refresh too', () => {
+  const { c } = conn();
+  const { c: fresh, state } = conn();
+  fresh.onMessage(update('futures.orders', [c.childId('BTC', true), c.childId('BTC')].map((text, i) => ({ ...ORDER, id_string: `${i + 5}`, text, tif: 'ioc' }))));
+  assertEquals(state().orders.map((o) => o.kind), ['Market', 'Limit']);
+});
+
 test('a sell is negative contracts, a market order has price 0, reduce-only and close both reduce', () => {
   const { c, state } = conn();
   c.onMessage(update('futures.orders', [{ ...ORDER, id_string: '2', size: -100, left: -100, price: 0, tif: 'ioc', is_reduce_only: true }, { ...ORDER, id_string: '3', size: -100, left: -100, is_close: true }]));

@@ -8,7 +8,7 @@
 import { PARTNER } from '../partner';
 import { isSpot, isUsdc, kindOf, spotPair, usdcPerp, type AccountRef, type FundingPay, type Network, type OpenOrder, type PastOrder, type Tif } from '../protocol';
 import { chunks, CexConn, CexHub, clientId, decimals, keepKey, pooled, px, qty, type Ask, type Creds, type Held, type Leg, type Market, type Ref, type Seen, type StopAsk, type Told, type ToldFill } from './cex';
-import { num, ownFault, type Candle, type Env } from './common';
+import { isMarketId, num, ownFault, type Candle, type Env } from './common';
 import { Feed, Line, loggedIn, Reach } from './reach';
 import { hmac256hex, type Carried } from './rest';
 
@@ -486,7 +486,7 @@ export class BybitConn extends CexConn<BybitHub> {
     const waits = at > 0 && (!open || o.orderStatus === 'Untriggered');
     const rises = num(o.triggerDirection) === 1 || (!num(o.triggerDirection) && /TakeProfit$/.test(type) !== buy);
     const tp = exit ? /TakeProfit$/.test(type) : rises !== buy;
-    const market = o.orderType === 'Market' || this.atMarket.has(o.orderLinkId);
+    const market = o.orderType === 'Market' || isMarketId(o.orderLinkId);
     const whole = exit && !type.startsWith('Partial') && o.tpslMode !== 'Partial';
     if (spot && waits) this.filters.set(o.orderId, type === 'Stop' ? 'StopOrder' : /^(Oco|Bidirectional)/.test(type) ? type : 'tpslOrder');
     const ended = QUIET.test(o.cancelType) ? undefined : (WHY[o.rejectReason] ?? WHY[o.cancelType] ?? (o.orderStatus === 'Rejected' ? `no reason given (${o.rejectReason})` : o.timeInForce === 'IOC' && num(o.cumExecQty) < size ? 'what did not fill at once was cancelled' : undefined));

@@ -14,7 +14,7 @@ import { PARTNER } from '../partner';
 import { isSpot, spotPair, type AccountRef, type FundingPay, type Network, type OpenOrder, type PastOrder, type Tif } from '../protocol';
 import { midOf } from '../reprice';
 import { chunks, CexConn, CexHub, clientId, decimals, keepKey, pooled, px, qty, type Ask, type Creds, type Held, type Leg, type Market, type Ref, type Seen, type StopAsk, type Told, type ToldFill } from './cex';
-import { num, ownFault, unanswered, type Candle, type Env } from './common';
+import { isMarketId, num, ownFault, unanswered, type Candle, type Env } from './common';
 import { Feed, Line, loggedIn, Reach } from './reach';
 import { hmac256b64, type Carried } from './rest';
 
@@ -426,7 +426,7 @@ export class OkxConn extends CexConn<OkxHub> {
     const buy = o.side === 'buy';
     const open = o.state === 'live' || o.state === 'partially_filled';
     const coins = (contracts: number) => Math.max(0, num((contracts * m.lot).toFixed(m.szDecimals)));
-    const market = o.ordType === 'market' || o.ordType === 'optimal_limit_ioc' || this.atMarket.has(o.clOrdId);
+    const market = o.ordType === 'market' || o.ordType === 'optimal_limit_ioc' || isMarketId(o.clOrdId);
     // A market buy on spot may be sized in USDT: what it bought is all there is to say of it.
     const size = spot && o.tgtCcy === 'quote_ccy' ? num(o.accFillSz) : num(o.sz);
     return {

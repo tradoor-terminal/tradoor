@@ -278,5 +278,6 @@ export const [fillFocus, setFillFocus] = createSignal<{ account: string; tids: s
 /** How many Positions panels are open: a fill's mark clicked with none says where its trades would show. */
 export const [positionsPanels, setPositionsPanels] = createSignal(0);
 /** A fill picked in the Trades tab: the chart it goes to brings its bar into view and blinks its arrow a moment.
- *  `tids`, a trade's: all its fills drawn, however old, `tid` (its entry) the one in the middle. */
-export const [fillOnChart, setFillOnChart] = createSignal<{ chart: string; market: string; time: number; tid: string; tids?: string[] } | null>(null);
+ *  `tids`, a trade's: all its fills drawn, however old, `tid` (its entry) the one in the middle. Each account numbers
+ *  its fills from one, so a number alone is another account's fill too. */
+export const [fillOnChart, setFillOnChart] = createSignal<{ chart: string; market: string; time: number; account: string; tid: string; tids?: string[] } | null>(null);

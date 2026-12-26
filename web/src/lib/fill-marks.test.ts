@@ -1,5 +1,5 @@
 import { assertEquals } from 'jsr:@std/assert';
-import { collapseFills } from './fill-marks.ts';
+import { blinkedOff, collapseFills } from './fill-marks.ts';
 
 const fill = (time: number, price: number, side: 'b' | 's', size = 1, label: string | null = null) => ({
   kind: side === 'b' ? 'markup' : 'markdown',
@@ -48,4 +48,24 @@ Deno.test("a fill's mark stands over its bar, its own time kept for its hover bo
   assertEquals(s!.style.at, at);
   assertEquals(other!.points[0]!.time, at, 'not a fill: left where it is');
   assertEquals(collapseFills([fill(at, 100, 's'), fill(at + 5_000, 101, 's')], '1m', true).length, 2, 'stacked, each its own');
+});
+
+Deno.test('a fill blinked off keeps its place in its column, and only its own mark is unseen', () => {
+  const list = ['1', '2', '3'].map((tid) => {
+    const f = fill(0, 100, 's');
+    return { ...f, style: { ...f.style, tid, color: '#ff0000' } };
+  });
+  const seen = (l: { style: Record<string, unknown> }[]) => l.map((s) => s.style.color === '#ff0000');
+  const stacked = collapseFills(list, '1h', true);
+  // Every mark still there, in order: one left out would let the rest close up, and the far end blink instead.
+  for (const [i, tid] of ['1', '2', '3'].entries()) {
+    const off = blinkedOff(stacked, { account: 'a', tid });
+    assertEquals(off.map((s) => s.style.tid), ['1', '2', '3']);
+    assertEquals(seen(off), [0, 1, 2].map((n) => n !== i));
+  }
+  // One mark for the bar: it blinks for any fill in it, and for no other's ('1' is not '11').
+  assertEquals(seen(blinkedOff(collapseFills(list, '1h'), { account: 'a', tid: '2' })), [false]);
+  assertEquals(seen(blinkedOff(collapseFills(list, '1h'), { account: 'a', tid: '11' })), [true]);
+  // Another account's fill of the same number is not it.
+  assertEquals(seen(blinkedOff(stacked, { account: 'b', tid: '2' })), [true, true, true]);
 });
