@@ -3,6 +3,7 @@ import { assertEquals, assertRejects } from 'jsr:@std/assert';
 import type { FromWorker } from '../protocol.ts';
 import { rig, type Name } from './cex.harness.ts';
 import { Reading } from './common.ts';
+import type { Route } from './route.ts';
 
 const NAMES: Name[] = ['binance', 'bybit', 'okx', 'bingx', 'bitunix'];
 const whys = (says: FromWorker[]) => says.flatMap((m) => (m.t === 'unread' ? [m.why] : []));
@@ -75,13 +76,11 @@ for (const name of NAMES) {
 
 Deno.test('turned away: the user’s own connection is told apart from tradoor’s server', async () => {
   const { hub } = rig('bybit');
-  const h = hub as unknown as { read(url: string): Promise<unknown>; reach: { get(url: string): Promise<Response>; blocked: boolean } };
+  const h = hub as unknown as { read(url: string): Promise<unknown>; reach: { get(url: string): Promise<Response>; route: Route } };
   h.reach.get = async () => new Response('{}', { status: 403 });
-  h.reach.blocked = false;
   await assertRejects(() => h.read('https://api.bybit.com/x'), Error, 'Bybit does not serve this network (403)');
-  h.reach.blocked = true;
+  h.reach.route.fail();
   await assertRejects(() => h.read('https://api.bybit.com/x'), Error, "Bybit refused tradoor's server (403)");
-  h.reach.blocked = false;
 });
 
 Deno.test('refused for its time, or a network left behind: the clock and the way are read again, and the account at once', async () => {

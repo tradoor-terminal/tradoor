@@ -55,6 +55,8 @@ export interface Trip {
   notes: string[];
   until: <T>(p: Promise<T>) => Promise<T>;
   price: (to: number) => void;
+  /** The network lets the exchange through again: every line goes back to it by itself, and those that did not in twenty minutes. */
+  home: () => Promise<string[]>;
 }
 
 /** An account on a pretend exchange, its lines up and read once. */
@@ -134,6 +136,17 @@ export async function open(name: Any, seed: number, nature: Nature): Promise<Tri
     if ('e' in over) throw (over as { e: unknown }).e;
     return (over as { v: T }).v;
   };
+  // Off tradoor's relay as a started hub does it.
+  const route = hub.reach?.route ?? hub.route;
+  if (nature.block) Object.assign(route, { blocked: false, tries: 0, backAt: -Infinity, triedAt: -Infinity });
+  const leave = nature.block ? route.start() : () => {};
+  if (nature.block) hub.setClock?.().catch(() => {});
+  const home = async () => {
+    net.blockedUntil = 0;
+    const round = () => [...net.socks].filter((s) => s.round && s.readyState === 1).map((s) => s.url);
+    for (let i = 0; i < 40 && (round().length || route.blocked); i++) await clock.advance(30_000);
+    return [...round(), ...(route.blocked ? ['the route itself'] : [])];
+  };
   hub.followed = new Set([coin, 'BTC/USDT']);
   hub.add(c);
   quote();
@@ -165,5 +178,5 @@ export async function open(name: Any, seed: number, nature: Nature): Promise<Tri
     });
     return no;
   };
-  return { c, hub, coin, x, net, clock, problems, notes, until, price, close: () => (c.unsubscribe(), undo()) };
+  return { c, hub, coin, x, net, clock, problems, notes, until, price, home, close: () => (c.unsubscribe(), leave(), nature.block && route.back(), undo()) };
 }

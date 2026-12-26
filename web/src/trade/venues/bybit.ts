@@ -237,6 +237,7 @@ export class BybitConn extends CexConn<BybitHub> {
       hear: (m) => this.hear(m),
       up: () => {
         this.downEvery = 1;
+        this.upAt = Date.now();
         this.user.tell({ op: 'subscribe', args: ['order', 'execution', 'position', 'wallet'] });
         void this.snapshot();
       },

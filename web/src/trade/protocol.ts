@@ -449,8 +449,8 @@ export type FromWorker =
   /** An account that could not be read, and why; null once it has been. */
   | { t: 'unread'; account: string; why: string | null }
   | { t: 'link'; venue: Venue; network: Network; link: Link }
-  /** How long the exchange's socket took to answer a ping, ms. */
-  | { t: 'rtt'; venue: Venue; network: Network; ms: number }
+  /** How long the exchange's socket took to answer a ping, ms; `relayed`: through tradoor's server, until the exchange answers this network itself. */
+  | { t: 'rtt'; venue: Venue; network: Network; ms: number; relayed?: boolean }
   | { t: 'books'; venue: Venue; network: Network; books: Books }
   | { t: 'depth'; venue: Venue; network: Network; coin: string; bids: [number, number][]; asks: [number, number][] }
   | { t: 'markets'; venue: Venue; network: Network; markets: MarketInfo[] }

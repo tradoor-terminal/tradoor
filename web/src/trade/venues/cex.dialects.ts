@@ -43,7 +43,7 @@ class Bybit extends Words implements Dialect {
   override named = (_: string, text: string): string => (this.x.nature.usdc ? text.replaceAll('"category":"linear","symbol":"BTCUSDT"', '"category":"linear","symbol":"BTCPERP"') : text);
   private codes: Record<Why, [number, string]> = { chance: [99_999, 'refused by chance'], gone: [110001, 'order not exists or too late to cancel'], reduce: [110017, 'current position is zero'], past: [110093, 'expect Falling'], taken: [0, ''], cross: [0, ''], state: [0, ''], mode: [10001, 'position idx not match position mode'], poor: [170131, 'Insufficient balance.'], position: [10001, 'can not set tp/sl/ts for zero position'] };
 
-  line = (url: string) => (/v5\/trade/.test(url) ? 'orders' : /v5\/private/.test(url) ? 'user' : '');
+  line = (url: string) => (/v5\/trade|line=orders/.test(url) ? 'orders' : /v5\/private|ws\/trade\//.test(url) ? 'user' : '');
 
   heard(k: Sock, text: string) {
     const m = JSON.parse(text);
@@ -324,7 +324,7 @@ class Binance extends Words implements Dialect {
   private codes: Record<Why, [number, string]> = { chance: [-9999, 'refused by chance'], gone: [-2011, 'Unknown order sent.'], reduce: [-2022, 'ReduceOnly Order is rejected.'], past: [-2021, 'Order would immediately trigger.'], taken: [-4130, 'An open stop or take profit order with GTE and closePosition in the direction is existing.'], cross: [-5022, ''], state: [-2011, 'Order was not canceled due to cancel restrictions.'], mode: [-4061, ''], poor: [-2010, 'Account has insufficient balance for requested action.'], position: [-4509, 'TIF GTE can only be used with open positions'] };
   private no = (why: Why) => ({ code: this.codes[why][0], msg: this.codes[why][1] });
 
-  line = (url: string) => (/ws-fapi/.test(url) ? 'orders' : /ws-api/.test(url) ? 'spot' : /private/.test(url) ? 'user' : '');
+  line = (url: string) => (/ws-fapi|line=orders/.test(url) ? 'orders' : /ws-api|line=spot/.test(url) ? 'spot' : /private|ws\/trade\//.test(url) ? 'user' : '');
 
   heard(k: Sock, text: string) {
     const m = JSON.parse(text);

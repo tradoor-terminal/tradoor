@@ -74,7 +74,7 @@ test('Bybit: `Referer` in an order’s own header over its socket, `X-Referer` o
       for (const [i, make] of [...PERP, ...SPOT].entries()) {
         const r = rig('bybit');
         r.hub.reach.signed = Reach.prototype.signed;
-        r.hub.reach.blocked = way === 'relay';
+        if (way === 'relay') r.hub.reach.route.fail();
         const line = r.c.orders;
         const heads: any[] = [];
         r.c.orders = { ...line, soon: async () => way === 'socket', ask: (id: string, m: any) => (heads.push(m.header), line.ask(id, m)) };

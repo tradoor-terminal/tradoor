@@ -185,6 +185,11 @@ async function run(name: Name, seed: number, nature: Nature, steps: number): Pro
           net.drop(line);
         }
         if (rough && random() < 0.06) (what += ' [the phone sleeps and wakes]'), net.sleep();
+        if (nature.block && random() < nature.block) {
+          const ms = random() < 0.5 ? random() * 20_000 : random() * 240_000;
+          what += ` [the network blocks it for ${(ms / 1000).toFixed(1)} s]`;
+          net.block(ms);
+        }
         const a = act();
         if (!a) continue;
         acts.push(a);
@@ -223,7 +228,7 @@ async function run(name: Name, seed: number, nature: Nature, steps: number): Pro
       const last = acts.at(-1);
       // Nor is a cancel the exchange refused twice left unsaid, among what else came of it.
       const open = /Still open|could not be read after|by chance/;
-      if (last?.kill && !said.some((v) => v && open.test(v)) && said.every((v) => !v || FAIR.test(v)) && !notes.length && (x.pos.long.size || x.pos.short.size || x.orders.size || x.algos.size)) tell(`the kill switch left ${x.pos.long.size}/${x.pos.short.size}, ${x.orders.size} orders, ${x.algos.size} stops`);
+      if (last?.kill && !said.some((v) => v && open.test(v)) && said.every((v) => !v || v.split('; ').every((w) => FAIR.test(w))) && !notes.length && (x.pos.long.size || x.pos.short.size || x.orders.size || x.algos.size)) tell(`the kill switch left ${x.pos.long.size}/${x.pos.short.size}, ${x.orders.size} orders, ${x.algos.size} stops`);
       if (rough || acts.length !== 1) continue;
       const a = acts[0]!;
       if (a.kept && !no && x.pos[a.kept.side].size > 0) {
@@ -239,6 +244,10 @@ async function run(name: Name, seed: number, nature: Nature, steps: number): Pro
       }
       if (no && !nature.refuse && !FAIR.test(no) && !(a.kill && open.test(no))) tell('refused');
     }
+    const round = nature.block ? await t.home() : [];
+    if (round.length) problems.push(`${name} seed ${seed}: still on the relay: ${round.join(', ')}`);
+    const off = nature.block ? mirror(t) : [];
+    if (off.length) problems.push(`${name} seed ${seed}: back on its own lines: ${off.join('; ')}`);
   } catch (e) {
     problems.push(`${name} seed ${seed}: ${(e as Error).stack}`);
   } finally {
@@ -251,6 +260,7 @@ const KINDS: [string, Partial<Nature>][] = [
   ['nothing refused', {}],
   ['some requests refused', { refuse: 0.15 }],
   ['a bad line', ROUGH],
+  ['a network that blocks it at times', { ...ROUGH, block: 0.12 }],
 ];
 for (const name of NAMES) {
   if (!(name in DIALECTS) || (arg('only') && arg('only') !== name)) continue;

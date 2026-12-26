@@ -65,7 +65,7 @@ export const isRead = (id: string): boolean => {
   return !!s?.at && !(whyUnread(id) && !s.value);
 };
 /** The last ping to each exchange's socket, ms. */
-const [rtts, setRtts] = createSignal<Partial<Record<Place, number>>>({});
+const [rtts, setRtts] = createSignal<Partial<Record<Place, { ms: number; relayed: boolean }>>>({});
 const [activity, setActivity] = createSignal<Activity[]>([]);
 const [vault, setVault] = createSignal<VaultState>({ kind: 'device', locked: false, autoLock: 0 });
 const [guards, setGuardsSignal] = createSignal<Guards>(readGuards());
@@ -160,7 +160,7 @@ export function start(): Worker {
         setLinks((l) => ({ ...l, [`${m.venue}:${m.network}`]: m.link }));
         return;
       case 'rtt':
-        setRtts((r) => ({ ...r, [`${m.venue}:${m.network}`]: m.ms }));
+        setRtts((r) => ({ ...r, [`${m.venue}:${m.network}`]: { ms: m.ms, relayed: !!m.relayed } }));
         return;
       case 'books':
         setBooks((b) => ({ ...b, [`${m.venue}:${m.network}`]: { ...m.books } }));

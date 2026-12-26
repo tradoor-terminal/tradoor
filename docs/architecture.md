@@ -744,6 +744,13 @@ stays silent six seconds is replaced. The server looks exchange names up over HT
 1.1.1.1 and 8.8.8.8, by address, so its own resolver cannot be lied to either;
 the liquidation collector and the market catalogue use the same lookups.
 
+The order system keeps its own account of it, one an exchange
+(`trade/venues/route.ts`). While an exchange is out of reach it is asked again
+after 5 s, then ever later, five minutes at most, and at once when a phone wakes.
+Once every host of it answers, each line the relay carried is opened anew beside
+the old one, logged in and pinged, and takes over when no request waits for its
+answer. A key bound to the server's address stays on the relay.
+
 Shapes are drawn with WebGL2 in the worker where the browser allows it there
 (iOS 17 and up, every current desktop browser) and with the worker's 2D canvas
 where it does not: a frame is single-coloured triangles, so runs of one colour

@@ -52,6 +52,9 @@ const pxWithin = (m: Market, price: number, buy: boolean): number => num(fixed((
 
 type Levels = [number, number][];
 
+/** For so long after the account's stream is up, an order's answer has the lists read again: longer than any answer takes. */
+const JUST_UP_MS = 12_000;
+
 export abstract class CexHub implements Hub {
   markets = new Map<string, MarketInfo>();
   byCoin = new Map<string, Market>();
@@ -72,6 +75,7 @@ export abstract class CexHub implements Hub {
   private sides = new Map<string, { bids: Map<number, number>; asks: Map<number, number> }>();
   private depthOut = new Map<string, () => void>();
   private closed = false;
+  private leave = () => {};
   private sayBooks = throttle(80, () => this.env.say({ t: 'books', venue: this.venue, network: this.network, books: this.books }));
 
   constructor(
@@ -96,6 +100,8 @@ export abstract class CexHub implements Hub {
     const [list] = await Promise.all([this.perps(), this.setClock().catch(() => {})]);
     if (!list.length) throw new Error(`${this.name} listed no markets`);
     this.list(list, this.bySymbol);
+    // Only one that started is kept: another would ask after its exchange for nobody.
+    this.leave = this.reach.route.start();
     this.feeds[0]!.start();
     // After the perpetuals, which wait for nothing of spot's.
     void this.startSpot();
@@ -172,6 +178,7 @@ export abstract class CexHub implements Hub {
 
   close() {
     this.closed = true;
+    this.leave();
     for (const f of this.feeds) f.stop();
     for (const c of this.conns.values()) c.unsubscribe();
   }
@@ -181,7 +188,7 @@ export abstract class CexHub implements Hub {
     this.link = l;
     this.env.say({ t: 'link', venue: this.venue, network: this.network, link: l });
   };
-  protected sayRtt = (ms: number) => this.env.say({ t: 'rtt', venue: this.venue, network: this.network, ms });
+  protected sayRtt = (ms: number, relayed: boolean) => this.env.say({ t: 'rtt', venue: this.venue, network: this.network, ms, relayed });
 
   /** A socket gone: its prices are old, and an old price is none. An order asks the exchange for the price now instead. */
   protected forget(spot: boolean) {
@@ -895,9 +902,15 @@ export abstract class CexConn<H extends CexHub = CexHub> implements Conn {
   private sendAll(asks: Ask[]): Promise<string | null> {
     return this.away(asks, this.sendEach(asks));
   }
+  /** When the account's stream was last up, where it is asked for once its line is open. */
+  protected upAt = -Infinity;
   /** Orders on their way until `sent` ends. */
   private away<T>(asks: { m: Market; id: string }[], sent: Promise<T>): Promise<T> {
-    const over = sent.catch(() => {}).finally(() => asks.forEach((a) => this.sending.delete(a.id)));
+    const over = sent.catch(() => {}).finally(() => {
+      asks.forEach((a) => this.sending.delete(a.id));
+      // Taken as the stream was only just asked for: it may not tell of them, and the lists were read before them.
+      if (Date.now() - this.upAt < JUST_UP_MS && !this.stopped) void this.snapshot();
+    });
     for (const a of asks) this.sending.set(a.id, { m: a.m, over });
     return sent;
   }

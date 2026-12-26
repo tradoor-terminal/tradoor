@@ -141,11 +141,26 @@ function AccountLine(props: { account: AccountRef; inline?: boolean }) {
         <span class="om-testnet">{netName(a().venue, a().network)}</span>
       </Show>
       <Show when={link() === 'open' && trade.rtts()[placeOf(a())]}>
-        {(ms) => (
-          <span class="om-ping num" classList={{ slow: ms() >= 150, bad: ms() >= 400 }} data-tip={tlf('A ping to {0} and back, every 5 seconds: an order takes about this plus the signing', VENUE_NAME[a().venue])}>
-            {ms() < 1000 ? `${ms()} ms` : `${(ms() / 1000).toFixed(1)} s`}
-          </span>
-        )}
+        {(rtt) => {
+          const ms = () => rtt().ms;
+          return (
+            <span
+              class="om-ping num"
+              classList={{ slow: ms() >= 150, bad: ms() >= 400 }}
+              data-tip={
+                rtt().relayed
+                  ? tlf("A ping to {0} and back through tradoor's server, as this network does not reach {0} itself. It is tried again in the background, and the line goes direct once it answers", VENUE_NAME[a().venue])
+                  : tlf('A ping to {0} and back, every 5 seconds: an order takes about this plus the signing', VENUE_NAME[a().venue])
+              }
+            >
+              {ms() < 1000 ? ms() : (ms() / 1000).toFixed(1)}
+              <span class="om-unit">{ms() < 1000 ? ' ms' : ' s'}</span>
+              <Show when={rtt().relayed}>
+                <span class="om-relay">{tl('relay')}</span>
+              </Show>
+            </span>
+          );
+        }}
       </Show>
       <Show when={!props.inline && a().venue !== 'paper' && VENUE_INFO[a().venue].connect === 'wallet'}>
         <span class="num dim">{short(a().owner)}</span>

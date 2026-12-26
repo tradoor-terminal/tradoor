@@ -27,6 +27,7 @@ import { baseOf, isSpot, isUsdc, kindOf, LEFT, spotPair, usdcPerp, type AccountR
 import { midOf, reprice } from '../reprice';
 import { alive } from './alive';
 import { carry, hmac256b64, queryOf } from './rest';
+import { byRelay, Mover, proven, Route, routeOf, Unreached } from './route';
 import { clientId, emptyState, ENDED, Follows, guard, isMarketId, isPartial, marketBound, NO_SUCH, notNow, num, ownFault, partialSize, Reading, SPOT_REDUCE, SPOT_UNREAD, spotRefusal, USDC_UNREAD, throttle, TF_MS, type Candle, type Child, type ChildNow, type Conn, type Env, type Hub, type Look } from './common';
 import { Kids, noneOr, OrderLists, Turns, type Asked } from './lists';
 
@@ -71,10 +72,14 @@ let loginUnit: 'ms' | 's' = 'ms';
 /**
  * Whether Bitget answers this browser. Some networks block its names (a phone on an Indonesian carrier): there
  * every socket and call goes through tradoor's server instead, the public ones through its market relay, the
- * account's own through `/api/relay/ws/trade/bitget`, opened with a ticket. Found on the first try that fails, and kept
- * while the page is open: a blocked network stays blocked, and no socket should wait out the dead address again.
+ * account's own through `/api/relay/ws/trade/bitget`, opened with a ticket. Found on the first try that fails. No
+ * socket waits out the dead address again, but it is tried beside them, and they move back once it answers.
  */
-let blocked = false;
+const ROUTE = new Route(async () => {
+  const read = fetch(`${REST}/api/v3/market/tickers?category=USDT-FUTURES&symbol=BTCUSDT`, { signal: AbortSignal.timeout(DIRECT_MS) }).then((r) => r.ok);
+  const line = opened(`${BITGET.mainnet.ws}/public`, DIRECT_MS).then((ws) => proven(ws, 'ping', isPong).finally(() => ws.close()));
+  return (await Promise.all([read, line])).every((yes) => yes);
+});
 /** How long Bitget itself gets to answer before the relay is tried: a blocked name fails at once or hangs. */
 const DIRECT_MS = 4_000;
 /** The relay's handshake crosses Cloudflare and the server: more time on a slow line. */
@@ -84,12 +89,12 @@ const wsOrigin = () => self.location.origin.replace(/^http/, 'ws');
 
 /** A socket, open: Bitget's own unless Bitget is blocked here, else tradoor's relay to it. */
 async function openSocket(direct: string, relayed: () => Promise<string>): Promise<WebSocket> {
-  if (!blocked) {
+  if (!ROUTE.blocked) {
     const ws = await opened(direct, DIRECT_MS).catch(() => null);
     if (ws) return ws;
-    blocked = true;
+    ROUTE.fail();
   }
-  return opened(await relayed(), RELAY_MS);
+  return byRelay(await opened(await relayed(), RELAY_MS), ROUTE);
 }
 
 function opened(url: string, ms: number): Promise<WebSocket> {
@@ -114,14 +119,14 @@ async function privateRelay(auth: () => Record<string, string>, network: Network
 
 /** A plain GET of Bitget's market data: Bitget's own, or through tradoor's relay where it is blocked. */
 async function getPublic(url: string): Promise<Response> {
-  if (!blocked) {
+  if (!ROUTE.blocked) {
     // The wait is for an answer to begin: a long list may take longer to arrive on a slow line, and that is no block.
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), DIRECT_MS);
     try {
       return await fetch(url, { signal: abort.signal });
     } catch {
-      blocked = true;
+      ROUTE.fail();
     } finally {
       clearTimeout(timer);
     }
@@ -136,10 +141,10 @@ function login(network: Network, auth: () => Record<string, string>, c: Creds): 
     try {
       ws = await openSocket(`${BITGET[network].ws}/private`, () => privateRelay(auth, network));
     } catch (e) {
-      throw new Error(`Bitget could not be reached${blocked ? ', nor through tradoor' : ''}: ${e instanceof Error ? e.message : e}`);
+      throw new Unreached(`Bitget could not be reached${ROUTE.blocked ? ', nor through tradoor' : ''}: ${e instanceof Error ? e.message : e}`);
     }
     return new Promise<WebSocket>((resolve, reject) => {
-      const timer = setTimeout(() => (ws.close(), reject(new Error('Bitget did not answer the login'))), 10_000);
+      const timer = setTimeout(() => (ws.close(), reject(new Unreached('Bitget did not answer the login'))), 10_000);
       void (async () => {
         const ts = String(unit === 'ms' ? Date.now() : Math.floor(Date.now() / 1000));
         ws.send(JSON.stringify({ op: 'login', args: [{ apiKey: c.k, passphrase: c.p, timestamp: ts, sign: await sign(c.s, `${ts}GET/user/verify`) }] }));
@@ -167,7 +172,7 @@ function login(network: Network, auth: () => Record<string, string>, c: Creds): 
   });
 }
 
-const isPong = (raw: string) => raw === 'pong';
+const isPong = (raw: unknown) => raw === 'pong';
 const parse = (d: unknown): any => {
   if (typeof d !== 'string' || d === 'pong') return null;
   try {
@@ -278,6 +283,10 @@ export class BitgetHub implements Hub {
   private sides = new Map<string, { bids: Map<number, number>; asks: Map<number, number> }>();
   private depthOut = new Map<string, () => void>();
   private closed = false;
+  /** Its way back off tradoor's relay, one for both networks. */
+  readonly route = ROUTE;
+  private leave = () => {};
+  private mover = new Mover({ open: () => this.line(), ping: 'ping', pong: isPong, take: (sock) => this.adopt(sock) });
   private sayBooks = throttle(80, () => this.env.say({ t: 'books', venue: 'bitget', network: this.network, books: this.books }));
 
   constructor(
@@ -300,6 +309,7 @@ export class BitgetHub implements Hub {
   async start() {
     // The demo trades the real exchange's symbols, so one list does for both.
     this.listPerps((await this.get(`/api/v3/market/instruments?category=${CATEGORY.perp}`)) as any[]);
+    this.leave = this.route.start();
     void this.connect();
     // After USDT's perpetuals, which wait for nothing of the others.
     void this.startUsdc();
@@ -383,6 +393,8 @@ export class BitgetHub implements Hub {
 
   close() {
     this.closed = true;
+    this.leave();
+    this.mover.use(null);
     this.ws?.close();
     this.ws = null;
     for (const c of this.conns.values()) c.unsubscribe();
@@ -407,20 +419,29 @@ export class BitgetHub implements Hub {
     for (let i = 0; i < args.length; i += 50) this.send({ op, args: args.slice(i, i + 50) });
   }
 
+  private line = () => openSocket(`${this.api.ws}/public`, async () => publicRelay(this.network));
+
   private async connect() {
     if (this.closed) return;
     this.setLink('connecting');
     let sock: WebSocket;
     try {
-      sock = await openSocket(`${this.api.ws}/public`, async () => publicRelay(this.network));
+      sock = await this.line();
     } catch {
       this.setLink('closed');
       setTimeout(() => void this.connect(), [1000, 2000, 5000, 10_000][Math.min(this.retry++, 3)]);
       return;
     }
     if (this.closed) return sock.close();
-    this.ws = sock;
     this.retry = 0;
+    this.adopt(sock);
+  }
+
+  /** The socket from here on, in place of the one there was: the coins followed asked for on it, and the line timed. */
+  private adopt(sock: WebSocket) {
+    const old = this.ws;
+    this.ws = sock;
+    old?.close();
     this.setLink('open');
     this.ask('subscribe', [...this.topics(this.followed, 'ticker'), ...this.topics(this.ladders, 'books50')]);
     // A ping every five seconds keeps the socket (Bitget drops it after two minutes without) and times the line.
@@ -433,7 +454,7 @@ export class BitgetHub implements Hub {
       if (this.ws !== sock) return;
       if (e.data === 'pong') {
         if (!warm) return (warm = true), void ping();
-        if (this.pingAt) this.env.say({ t: 'rtt', venue: 'bitget', network: this.network, ms: Math.round(performance.now() - this.pingAt) });
+        if (this.pingAt) this.env.say({ t: 'rtt', venue: 'bitget', network: this.network, ms: Math.round(performance.now() - this.pingAt), relayed: !!routeOf(sock) });
         this.pingAt = 0;
         return;
       }
@@ -442,11 +463,13 @@ export class BitgetHub implements Hub {
     sock.onclose = () => {
       if (this.ws !== sock) return;
       this.ws = null;
+      this.mover.use(null);
       // Old prices are none: an order asks Bitget for the price now instead.
       for (const c of Object.keys(this.books)) delete this.books[c];
       this.setLink('closed');
       setTimeout(() => void this.connect(), [1000, 2000, 5000, 10_000][Math.min(this.retry++, 3)]);
     };
+    this.mover.use(sock);
   }
 
   private onMessage(m: any) {
@@ -544,6 +567,7 @@ export class BitgetConn implements Conn {
   private stopped = true;
   private retry = 0;
   private timer = 0;
+  private mover = new Mover({ open: () => this.line(), ping: 'ping', pong: isPong, idle: () => !this.waiting.size, take: (sock) => this.adopt(sock) });
   /** The equity less the positions' PnL when last read: with each position re-priced, equity moves with it. */
   private equityBase: number | null = null;
   /** Read the balance again soon: after an order, fill or position change, its margin and what is free have moved. */
@@ -648,6 +672,7 @@ export class BitgetConn implements Conn {
     clearTimeout(this.timer);
     clearTimeout(this.again);
     this.again = 0;
+    this.mover.use(null);
     this.ws?.close();
     this.ws = null;
   }
@@ -683,11 +708,14 @@ export class BitgetConn implements Conn {
     if (a && !a.error && a.data && this.turns.balance.takes(n)) this.readAccount({ ...a.data, totalEquity: a.data.accountEquity, coin: a.data.assets }, true);
   }
 
+  /** A socket of the account's, logged in. */
+  private line = async () => login(this.hub.network, this.hub.env.auth, await this.creds());
+
   private async connect() {
     if (this.stopped) return;
     let sock: WebSocket;
     try {
-      sock = await login(this.hub.network, this.hub.env.auth, await this.creds());
+      sock = await this.line();
     } catch (e) {
       // Locked keys or a refusal: tried again, slower each time, until the keys open or the key is fixed.
       const msg = e instanceof Error ? e.message : String(e);
@@ -697,8 +725,15 @@ export class BitgetConn implements Conn {
       return;
     }
     if (this.stopped) return sock.close();
-    this.ws = sock;
     this.retry = 0;
+    this.adopt(sock);
+  }
+
+  /** The logged-in socket from here on, in place of the one there was: what is open read again, and the account's streams asked for on it. */
+  private adopt(sock: WebSocket) {
+    const old = this.ws;
+    this.ws = sock;
+    old?.close();
     clearInterval(this.poller);
     this.poller = 0;
     // What the socket does not push on subscribing: the orders and TP / SL already open, the latest fills, and the
@@ -711,11 +746,13 @@ export class BitgetConn implements Conn {
     sock.onclose = () => {
       if (this.ws !== sock) return;
       this.ws = null;
+      this.mover.use(null);
       this.renew();
       for (const w of this.waiting.values()) w({ event: 'error', code: 'closed', msg: 'The line to Bitget closed: check the order before sending it again' });
       this.waiting.clear();
       this.timer = setTimeout(() => void this.connect(), 1000) as unknown as number;
     };
+    this.mover.use(sock);
     this.readyNow();
   }
 
@@ -833,7 +870,8 @@ export class BitgetConn implements Conn {
     if (m.id !== undefined && this.waiting.has(String(m.id))) {
       const w = this.waiting.get(String(m.id))!;
       this.waiting.delete(String(m.id));
-      return w(m);
+      w(m);
+      return this.mover.take();
     }
     const topic = m.arg?.topic;
     if (!topic || !Array.isArray(m.data)) return;
@@ -1138,7 +1176,11 @@ export class BitgetConn implements Conn {
     const id = String(++this.seq);
     const reply = new Promise<any>((resolve) => {
       this.waiting.set(id, resolve);
-      setTimeout(() => this.waiting.delete(id) && resolve({ event: 'error', code: 'timeout', msg: 'Bitget did not answer in 10 s: check the order before sending it again' }), 10_000);
+      setTimeout(() => {
+        if (!this.waiting.delete(id)) return;
+        resolve({ event: 'error', code: 'timeout', msg: 'Bitget did not answer in 10 s: check the order before sending it again' });
+        this.mover.take();
+      }, 10_000);
     });
     this.ws!.send(JSON.stringify({ op: 'trade', id, category: wsCategoryOf(coin), topic, args, ...(partner ? { apiCode: PARTNER.bitget } : {}) }));
     const m = await reply;

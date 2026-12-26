@@ -5,7 +5,8 @@
  * Only where a network blocks the exchange's names does tradoor's server
  * stand in: the market relay for what is public, `/api/trade/{exchange}` and
  * a ticketed socket for an account's own (bins/server/src/trade_relay.rs),
- * signed here all the same.
+ * signed here all the same. Once the exchange answers again, everything goes
+ * straight to it again (`route.ts`).
  *
  * BingX and Bitunix answer no page's REST at all, only its sockets: theirs
  * goes through tradoor's server always (`relayed`), signed here too, and the
@@ -19,6 +20,7 @@ import type { Link } from '../protocol';
 import { WAKE_MS } from './alive';
 import type { Env } from './common';
 import { carry, exactly, type Carried } from './rest';
+import { byRelay, Mover, Route, routeOf, Unreached } from './route';
 
 /** How long an exchange itself gets to answer before its network is taken for blocked: a blocked name fails at once or hangs. */
 const DIRECT_MS = 4_000;
@@ -39,9 +41,9 @@ const wsOrigin = () => self.location.origin.replace(/^http/, 'ws');
 function opened(url: string, ms: number): Promise<WebSocket> {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(url);
-    const timer = setTimeout(() => (ws.close(), reject(new Error('no answer'))), ms);
+    const timer = setTimeout(() => (ws.close(), reject(new Unreached('no answer'))), ms);
     ws.onopen = () => (clearTimeout(timer), (ws.onerror = ws.onclose = null), resolve(ws));
-    ws.onerror = ws.onclose = () => (clearTimeout(timer), reject(new Error('closed')));
+    ws.onerror = ws.onclose = () => (clearTimeout(timer), reject(new Unreached('closed')));
   });
 }
 
@@ -64,8 +66,11 @@ export interface Relayed {
 }
 
 export class Reach {
-  /** The browser cannot reach the exchange here: found on the first read that fails, and kept while the page is open. */
-  blocked = false;
+  /** Whether the browser reaches the exchange here: found on the first read that fails, and asked again until it does. */
+  readonly route = new Route(() => this.answers());
+  /** Every address of the exchange's asked so far, by host: it is back when all of them answer. */
+  private hosts = { rest: new Set<string>(), streams: new Map<string, string>() };
+  private clockUrl = '';
   /** The exchange's clock less this device's, ms: a request is signed with its time, and one too far off is refused. */
   private skew = 0;
 
@@ -78,6 +83,26 @@ export class Reach {
     readonly relayed = false,
   ) {}
 
+  get blocked(): boolean {
+    return this.route.blocked;
+  }
+
+  /** The exchange answers this browser: a read of it, and each host it is asked at. One of them alone is half a way, and would leave the rest with none. */
+  private async answers(): Promise<boolean> {
+    const signal = AbortSignal.timeout(DIRECT_WS_MS);
+    const reads = this.relayed ? [] : [...this.hosts.rest].map((h) => fetch(h, { mode: 'no-cors', signal }).then(() => true));
+    if (!this.relayed && this.clockUrl) reads.push(fetch(this.clockUrl, { signal }).then((r) => r.ok));
+    const streams = [...this.hosts.streams.values()].map((url) => opened(url, DIRECT_WS_MS).then((ws) => (ws.close(), true)));
+    const all = await Promise.allSettled([...reads, ...streams]);
+    return all.every((r) => r.status === 'fulfilled' && r.value);
+  }
+
+  /** A stream's address, kept to ask whether its host answers: a public one where the host has one, and without what names an account. */
+  private seen(stream: string, open: boolean): void {
+    const { host } = new URL(stream);
+    if (open || !this.hosts.streams.has(host)) this.hosts.streams.set(host, stream.split('?')[0]!);
+  }
+
   /** The time as the exchange has it. */
   now = (): number => Date.now() + this.skew;
 
@@ -85,6 +110,7 @@ export class Reach {
   async clock(url: string, read: (answer: any) => number): Promise<void> {
     // Timed from the request that was answered: a blocked name may hang for seconds before the way round is taken, and
     // counted in, they put every request's stamp seconds ahead, which Bybit and Binance refuse past one.
+    this.clockUrl = url;
     const { res, sent } = await this.ask(url);
     const at = read(await res.json());
     this.set(at, sent);
@@ -104,6 +130,7 @@ export class Reach {
   private async ask(url: string): Promise<{ res: Response; sent: number }> {
     let sent = Date.now();
     const found = !this.blocked;
+    this.hosts.rest.add(new URL(url).origin);
     if (!this.blocked && !this.relayed) {
       // The wait is for an answer to begin: a long list may take longer to arrive on a slow line, and that is no block.
       const abort = new AbortController();
@@ -114,7 +141,7 @@ export class Reach {
         // An answer a page may not read is an answer: the exchange itself turns this network away (a country it does
         // not serve), and tradoor is no way around that.
         if (await fetch(url, { mode: 'no-cors', signal: AbortSignal.timeout(DIRECT_MS) }).then(() => true, () => false)) throw new Error(`${this.name} does not serve this network`);
-        this.blocked = true;
+        this.route.fail();
       } finally {
         clearTimeout(timer);
       }
@@ -127,7 +154,7 @@ export class Reach {
       return { res: await fetch(`/api/relay/rest?url=${encodeURIComponent(url)}`, { signal: abort.signal }), sent };
     } catch (e) {
       // Neither way: no network at all, which says nothing of the exchange's name. The short way is tried again.
-      if (found) this.blocked = false;
+      if (found) this.route.back();
       throw e;
     } finally {
       clearTimeout(timer);
@@ -160,27 +187,36 @@ export class Reach {
 
   /** A public socket: the exchange's, or tradoor's market relay by the stream's name there (none for a demo's). */
   async stream(direct: string, relay: string): Promise<WebSocket> {
-    const round = () => opened(`${wsOrigin()}/api/relay/ws?venue=${relay}`, RELAY_MS);
+    const round = async () => byRelay(await opened(`${wsOrigin()}/api/relay/ws?venue=${relay}`, RELAY_MS), this.route);
+    this.seen(direct, true);
     if (this.demo) return opened(direct, RELAY_MS);
-    return this.blocked ? round() : this.relayed ? this.orRound(direct, round) : opened(direct, RELAY_MS);
+    return this.blocked ? round() : this.orRound(direct, round);
   }
 
-  /** Straight to the exchange; or, where that fails and the way round works, the way round from now on. */
+  /** Straight to the exchange; or, where that fails and the way round works, the way round until it answers again. */
   private async orRound(direct: string, round: () => Promise<WebSocket>): Promise<WebSocket> {
     try {
-      return await opened(direct, DIRECT_WS_MS);
-    } catch {
-      const ws = await round();
-      this.blocked = true;
-      return ws;
+      return await opened(direct, this.relayed ? DIRECT_WS_MS : RELAY_MS);
+    } catch (e) {
+      if (this.relayed) {
+        const ws = await round();
+        this.route.fail();
+        return ws;
+      }
+      // Where its REST is read straight, that says whether the network blocks it: a phone gone from a wifi to its carrier.
+      if (this.clockUrl) await this.ask(this.clockUrl).catch(() => {});
+      if (this.blocked) return round();
+      throw new Unreached(`${this.name} could not be reached: ${words(e)}`);
     }
   }
 
   /** An account's socket: the exchange's own, or through tradoor's server with a ticket asked for with the session (a socket carries no header). */
   async socket(direct: string, relayed: Relayed, through = false): Promise<WebSocket> {
-    if (this.blocked || through) return this.ticketed(relayed);
-    if (this.relayed) return this.orRound(direct, () => this.ticketed(relayed));
-    return opened(direct, RELAY_MS).catch((e) => Promise.reject(new Error(`${this.name} could not be reached: ${words(e)}`)));
+    // A key bound to tradoor's server is good from there alone: its line never moves.
+    if (through) return this.ticketed(relayed);
+    const round = async () => byRelay(await this.ticketed(relayed), this.route);
+    this.seen(direct, false);
+    return this.blocked ? round() : this.orRound(direct, round);
   }
 
   private async ticketed(relayed: Relayed): Promise<WebSocket> {
@@ -214,11 +250,11 @@ interface WireOptions {
   /** Everything that is neither a pong nor an answer. */
   hear: (m: any) => void;
   link?: (l: Link) => void;
-  /** The line's round trip, ms. */
-  rtt?: (ms: number) => void;
+  /** The line's round trip, ms, and whether that is through tradoor's relay. */
+  rtt?: (ms: number, relayed: boolean) => void;
 }
 
-/** A socket kept open: opened again when it closes or falls silent. */
+/** A socket kept open: opened again when it closes or falls silent, and moved off tradoor's relay once the exchange answers again. */
 abstract class Wire<O extends WireOptions> {
   protected ws: WebSocket | null = null;
   protected on = false;
@@ -232,12 +268,24 @@ abstract class Wire<O extends WireOptions> {
   /** Waiting for the answer to the ping sent as the page woke. */
   private proof = 0;
   private unwake = () => {};
+  protected readonly mover: Mover;
   /** Counts the openings, so one stopped or replaced while it opened is let go. */
   private turn = 0;
   /** The waits before another try, ms. */
   protected abstract readonly waits: number[];
 
-  constructor(protected o: O) {}
+  constructor(protected o: O) {
+    this.mover = new Mover({
+      open: () => this.o.open(),
+      ping: o.ping.text,
+      pong: async (data) => {
+        const raw = data instanceof Blob ? await unpacked(data) : String(data);
+        return o.ping.pong(raw, parse(raw));
+      },
+      idle: () => this.idle(),
+      take: (ws) => (this.unhook(), this.adopt(ws)),
+    });
+  }
 
   get live(): boolean {
     return this.ws?.readyState === WebSocket.OPEN;
@@ -297,8 +345,13 @@ abstract class Wire<O extends WireOptions> {
       return this.again(/locked/.test(words(e)) ? 5_000 : this.waits[Math.min(this.tries++, this.waits.length - 1)]!);
     }
     if (turn !== this.turn) return ws.close();
-    this.ws = ws;
     this.tries = 0;
+    this.adopt(ws);
+  }
+
+  /** The socket from here on. */
+  private adopt(ws: WebSocket) {
+    this.ws = ws;
     this.pingAt = 0;
     this.warm = false;
     this.heard = Date.now();
@@ -315,6 +368,26 @@ abstract class Wire<O extends WireOptions> {
     this.o.link?.('open');
     this.opened();
     this.beat();
+    this.mover.use(ws);
+  }
+
+  /** Nothing asked on this line waits for its answer. */
+  protected idle(): boolean {
+    return true;
+  }
+
+  /** The socket's own ties undone, and it closed. */
+  private unhook(): boolean {
+    clearInterval(this.pinger);
+    clearTimeout(this.proof);
+    this.proof = 0;
+    this.mover.use(null);
+    const ws = this.ws;
+    this.ws = null;
+    if (!ws) return false;
+    ws.onclose = ws.onmessage = null;
+    ws.close();
+    return true;
   }
 
   private beat() {
@@ -334,7 +407,7 @@ abstract class Wire<O extends WireOptions> {
     const back = this.o.pong?.(String(raw), m);
     if (back !== undefined) this.send(back);
     else if (this.o.ping.pong(String(raw), m)) {
-      if (this.pingAt && this.warm) this.o.rtt?.(Math.round(performance.now() - this.pingAt));
+      if (this.pingAt && this.warm) this.o.rtt?.(Math.round(performance.now() - this.pingAt), !!routeOf(this.ws));
       this.pingAt = 0;
       clearTimeout(this.proof);
       this.proof = 0;
@@ -354,14 +427,7 @@ abstract class Wire<O extends WireOptions> {
   }
 
   private letGo() {
-    clearInterval(this.pinger);
-    clearTimeout(this.proof);
-    this.proof = 0;
-    const ws = this.ws;
-    this.ws = null;
-    if (!ws) return;
-    ws.onclose = ws.onmessage = null;
-    ws.close();
+    if (!this.unhook()) return;
     this.o.link?.('closed');
     this.lost();
   }
@@ -446,7 +512,11 @@ export class Line extends Wire<LineOptions> {
   /** One request and its answer: a request that got none may have been taken all the same, so it is never sent again. */
   ask(id: string, m: unknown): Promise<any> {
     return new Promise((resolve) => {
-      const timer = setTimeout(() => this.waiting.delete(id) && resolve({ lost: `${this.o.name} did not answer in 10 s: check the order before sending it again` } satisfies Lost), ANSWER_MS);
+      const timer = setTimeout(() => {
+        if (!this.waiting.delete(id)) return;
+        resolve({ lost: `${this.o.name} did not answer in 10 s: check the order before sending it again` } satisfies Lost);
+        this.mover.take();
+      }, ANSWER_MS);
       this.waiting.set(id, (answer) => (clearTimeout(timer), resolve(answer)));
       this.send(m);
     });
@@ -462,6 +532,11 @@ export class Line extends Wire<LineOptions> {
     if (!w) return this.o.hear(m);
     this.waiting.delete(id!);
     w(m);
+    this.mover.take();
+  }
+
+  protected override idle() {
+    return !this.waiting.size;
   }
 
   protected opened() {
@@ -484,20 +559,20 @@ export class Line extends Wire<LineOptions> {
 /** A socket's first answer to a login: `read` says done (null), refused (in words) or not it (undefined). */
 export function loggedIn(ws: WebSocket, name: string, login: unknown, read: (m: any) => string | null | undefined): Promise<WebSocket> {
   return new Promise((resolve, reject) => {
-    const over = (why: string | null) => {
+    const over = (why: string | null, Kind: new (why: string) => Error = Error) => {
       clearTimeout(timer);
       ws.onmessage = ws.onclose = null;
       if (why === null) return resolve(ws);
       ws.close();
-      reject(new Error(why));
+      reject(new Kind(why));
     };
-    const timer = setTimeout(() => over(`${name} did not answer the login`), ANSWER_MS);
+    const timer = setTimeout(() => over(`${name} did not answer the login`, Unreached), ANSWER_MS);
     ws.onmessage = (e) => {
       const m = parse(e.data);
       const why = m ? read(m) : undefined;
       if (why !== undefined) over(why);
     };
-    ws.onclose = () => over(`${name} closed the line during the login`);
+    ws.onclose = () => over(`${name} closed the line during the login`, Unreached);
     ws.send(JSON.stringify(login));
   });
 }

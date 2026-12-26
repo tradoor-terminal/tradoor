@@ -163,6 +163,8 @@ export interface Nature {
   thin: number;
   /** The perpetual traded is the coin's one priced in USDC, not USDT. */
   usdc?: boolean;
+  /** How often, at a step, the phone comes onto a network that blocks the exchange, for a while. */
+  block?: number;
 }
 
 /** What an exchange's wording says of the account as it changes. */
@@ -545,7 +547,10 @@ export class Sock {
   /** Its other end is gone, and nothing here says so: what a phone's lines are after a sleep. */
   dead = false;
   private listeners: Record<string, ((e: any) => void)[]> = {};
+  /** Through tradoor's server. */
+  readonly round: boolean;
   constructor(readonly url: string) {
+    this.round = url.includes('/api/relay/');
     Sock.net.opening(this);
   }
   addEventListener(type: string, fn: (e: any) => void) {
@@ -594,6 +599,10 @@ export class Net {
   asked: { what: string; at: number }[] = [];
   /** No new socket opens until then. */
   downUntil = 0;
+  /** Until then the network blocks the exchange's own addresses: only tradoor's server is reached. */
+  blockedUntil = 0;
+  /** Every address that opened, in order. */
+  opened: string[] = [];
 
   constructor(
     readonly clock: Clock,
@@ -609,8 +618,9 @@ export class Net {
     s.line = this.dialect.line(s.url);
     this.clock.set(() => {
       if (s.readyState !== 0) return;
-      if (this.clock.now < this.downUntil) return (s.readyState = 3), s.said('close');
+      if (this.clock.now < this.downUntil || (this.blocked && !s.round)) return (s.readyState = 3), s.said('close');
       s.readyState = 1;
+      this.opened.push(s.url);
       // One with its key in the address hears from the start.
       s.hears = s.line === this.dialect.keyed;
       this.socks.add(s);
@@ -634,6 +644,21 @@ export class Net {
       if (order && random() < nature.lose) this.close(s);
     }, at - this.clock.now);
   }
+  get blocked(): boolean {
+    return this.clock.now < this.blockedUntil;
+  }
+
+  /** The phone is on a network that blocks the exchange, for so long: its own lines close, or only fall silent. */
+  block(ms: number) {
+    this.blockedUntil = this.clock.now + ms;
+    const silent = this.x.random() < 0.5;
+    for (const s of [...this.socks].filter((s) => !s.round)) {
+      if (!silent) this.close(s);
+      else (s.dead = true), this.socks.delete(s);
+    }
+    wake();
+  }
+
   private close(s: Sock) {
     s.readyState = 3;
     this.socks.delete(s);
@@ -650,6 +675,8 @@ export class Net {
     const at = this.clock.now;
     if (pathname === '/fapi/v1/time') return { serverTime: at };
     if (pathname === '/api/v5/public/time') return { code: '0', data: [{ ts: String(at) }] };
+    // Bitget is asked for a price when only its answering matters.
+    if (pathname === '/api/v3/market/tickers') return { code: '00000', data: [] };
     if (pathname === '/openApi/swap/v2/server/time') return { code: 0, data: { serverTime: at } };
     return pathname === '/v5/market/tickers' && this.x.nature.usdc && search.endsWith('symbol=BTCUSDT') ? { retCode: 0, time: at, result: { list: [] } } : null;
   }
@@ -681,16 +708,20 @@ export class Net {
     wake();
   }
 
-  fetch = (input: unknown, init: { method?: string; body?: string; signal?: AbortSignal } = {}): Promise<unknown> => {
+  fetch = (input: unknown, init: { method?: string; body?: string; mode?: string; signal?: AbortSignal } = {}): Promise<unknown> => {
     let url = new URL(String(input), 'https://tradoor.test');
     let { method = 'GET', body } = init;
+    const { nature, random } = this.x;
+    // A name the network blocks fails at once; one it does not says so to whoever asks, answer or not.
+    if (!url.pathname.startsWith('/api/relay/') && !url.pathname.startsWith('/api/trade/') && (this.blocked || init.mode === 'no-cors')) {
+      return new Promise((resolve, reject) => this.clock.set(() => (this.blocked ? reject(new TypeError('Failed to fetch')) : resolve({ ok: false, status: 0 })), this.delay()));
+    }
     if (url.pathname.endsWith('/ticket')) return Promise.resolve({ ok: true, status: 200, text: async () => '{"ticket":"t"}', json: async () => ({ ticket: 't' }) });
     if (url.pathname.startsWith('/api/trade/')) {
       const q = JSON.parse(body!);
       url = new URL(`https://relayed.test${q.path}${q.query ? `?${q.query}` : ''}`);
       ({ method, body } = q);
     } else if (url.pathname === '/api/relay/rest') url = new URL(url.searchParams.get('url')!);
-    const { nature, random } = this.x;
     return new Promise((resolve, reject) => {
       init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
       const read = method === 'GET';
@@ -708,7 +739,7 @@ export class Net {
   };
 }
 
-const kept = { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout, setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval, fetch: globalThis.fetch, WebSocket: globalThis.WebSocket, now: Date.now, perf: performance.now };
+const kept = { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout, setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval, fetch: globalThis.fetch, WebSocket: globalThis.WebSocket, now: Date.now, perf: performance.now, timeout: AbortSignal.timeout };
 
 /** The page put on a made-up clock and line; gives back how to undo it. */
 export function put(clock: Clock, net: Net): () => void {
@@ -722,13 +753,19 @@ export function put(clock: Clock, net: Net): () => void {
   Object.defineProperty(g, 'location', { value: { origin: 'https://tradoor.test' }, configurable: true });
   Date.now = () => clock.now;
   performance.now = () => clock.now;
+  AbortSignal.timeout = (ms) => {
+    const abort = new AbortController();
+    clock.set(() => abort.abort(), ms);
+    return abort.signal;
+  };
   // Signed for nobody: a signature takes real time, and nothing here reads one.
   for (const [k, v] of Object.entries({ sign: async () => new ArrayBuffer(32), importKey: async () => ({}), digest: async () => new ArrayBuffer(32) })) Object.defineProperty(crypto.subtle, k, { value: v, configurable: true });
   return () => {
-    const { now, perf, ...rest } = kept;
+    const { now, perf, timeout, ...rest } = kept;
     Object.assign(g, rest);
     Date.now = now;
     performance.now = perf;
+    AbortSignal.timeout = timeout;
     for (const k of ['sign', 'importKey', 'digest']) delete (crypto.subtle as any)[k];
   };
 }

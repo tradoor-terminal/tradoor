@@ -231,6 +231,7 @@ export class OkxConn extends CexConn<OkxHub> {
         hear: (m) => (m.event === 'notice' ? l.restart() : this.hear(m)),
         up: () => {
           this.downEvery = 1;
+          this.upAt = Date.now();
           l.tell({ op: 'subscribe', args: channels });
           void this.snapshot();
         },

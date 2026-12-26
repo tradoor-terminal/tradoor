@@ -61,6 +61,7 @@ async function run(name: Any, seed: number, nature: Nature): Promise<string[]> {
         if (random() < 0.6) price(r1(x.mark * (1 + (random() - 0.5) * 0.0012)));
         if (rough && random() < 0.02) (net.downUntil = clock.now + (random() < 0.5 ? random() * 15_000 : 0)), net.drop(pick(['user', 'orders', null, name === 'okx' ? 'algos' : 'spot']));
         if (rough && random() < 0.01) net.sleep();
+        if (nature.block && random() < nature.block) net.block(random() * 90_000);
         if (quits && clock.now > quits && /running|paused/.test(state().status)) await t.until(runner.stop(id));
       }
       const end = state();
@@ -83,6 +84,8 @@ async function run(name: Any, seed: number, nature: Nature): Promise<string[]> {
       await clock.advance(rough ? 30_000 : 3_000);
       if (!rough && kept === null && !notes.length && (x.pos.long.size || x.pos.short.size)) tell(`the kill switch left ${x.pos.long.size}/${x.pos.short.size}, nothing said`);
     }
+    const round = nature.block ? await t.home() : [];
+    if (round.length) problems.push(`${name} seed ${seed}: still on the relay: ${round.join(', ')}`);
   } catch (e) {
     problems.push(`${name} seed ${seed}: ${(e as Error).stack}`);
   } finally {
@@ -95,11 +98,13 @@ async function run(name: Any, seed: number, nature: Nature): Promise<string[]> {
 const KINDS: [string, Partial<Nature>][] = [
   ['a good line', {}],
   ['a bad line', ROUGH],
+  ['a network that blocks it at times', { ...ROUGH, block: 0.03 }],
 ];
 for (const name of [...NAMES, 'bitget', 'gate'] as Any[]) {
   if (arg('only') && arg('only') !== name) continue;
   for (const [what, nature] of KINDS) {
-    if (arg('kind') && !what.includes(arg('kind')!)) continue;
+    // Gate's lines have no way round.
+    if ((arg('kind') && !what.includes(arg('kind')!)) || (name === 'gate' && nature.block)) continue;
     test(`${name} algos, ${what}: no more than asked, nothing left behind, and it says what it filled`, async () => {
       const all: string[] = [];
       for (let i = 0; i < RUNS; i++) all.push(...(await run(name, (FROM + i) * 6151, { ...CALM, ...OWN[name], ...nature, hedge: (FROM + i) % 2 === 0, usdc: IN_USDC.includes(name) && (FROM + i) % 3 === 0 })));
