@@ -23,7 +23,7 @@ export async function gunzip(data: Blob): Promise<string> {
   }
 }
 
-/** Gzipped frames unpacked one after another, so one cannot overtake the one before it. */
+/** Binary frames, gzipped mostly, read one after another, so one cannot overtake the one before it. */
 export function inOrder(unpack: (data: Blob) => Promise<string> = gunzip): (data: Blob) => Promise<string> {
   let tail: Promise<unknown> = Promise.resolve();
   return (data) => {

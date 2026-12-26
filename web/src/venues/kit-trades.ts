@@ -42,14 +42,16 @@ export interface TradeSocket {
   /**
    * Frames that start or stop a market's trades or book. `now` is what the
    * socket follows once these are sent, for an exchange whose request
-   * replaces the last one.
+   * replaces the last one (`whole`: of several at once, only the last is sent).
    */
   frames(op: 'subscribe' | 'unsubscribe', what: 'trades' | 'book', symbol: string, now: Following): unknown[];
   read(msg: Json): Heard | null;
   /** Whether it sends a book the DOM can take whole. */
   books: boolean;
+  whole?: boolean;
   heartbeat?: unknown;
   reply?(msg: Json): unknown;
+  inflate?: Protocol['inflate'];
   open?: unknown[];
   socket?: Protocol['socket'];
 }
@@ -66,8 +68,14 @@ function tally() {
     else counts[what].set(symbol, next);
     return op === 'subscribe' ? held === 0 : next === 0 && held > 0;
   };
-  return { now, step };
+  const clear = (): void => {
+    counts.trades.clear();
+    counts.book.clear();
+  };
+  return { now, step, clear };
 }
+
+const lastOf = (socket: TradeSocket, frames: unknown[]): unknown[] => (socket.whole ? frames.slice(-1) : frames);
 
 /**
  * A chart socket from a trade socket. `last` reads a market's last two bars
@@ -77,7 +85,7 @@ function tally() {
 export function tradeCandles(socket: TradeSocket, last: (symbol: string, interval: string) => Promise<Row[]>, coins?: (symbol: string) => Promise<number>): Protocol {
   const charts = new Set<string>();
   const sizes = new Map<string, number>();
-  const { now, step } = tally();
+  const { now, step, clear } = tally();
   const parts = (topic: string) => topic.split('|') as [string, string];
   const ask = barAsker(charts, (topic) => last(...parts(topic)));
   return {
@@ -85,7 +93,7 @@ export function tradeCandles(socket: TradeSocket, last: (symbol: string, interva
     quiet: true,
     topic: (spec) => (spec.kind === 'kline' ? `${spec.symbol}|${spec.interval}` : ''),
     frames: (op, topics) =>
-      topics.flatMap((topic) => {
+      lastOf(socket, topics.flatMap((topic) => {
         const [symbol] = parts(topic);
         if (op === 'subscribe') charts.add(topic);
         else charts.delete(topic);
@@ -94,7 +102,7 @@ export function tradeCandles(socket: TradeSocket, last: (symbol: string, interva
           coins?.(symbol).then((n) => sizes.set(symbol, n), () => sizes.delete(symbol));
         }
         return step(op, 'trades', symbol) ? socket.frames(op, 'trades', symbol, now()) : [];
-      }),
+      })),
     read(m, emit) {
       const heard = socket.read(m);
       for (const fill of heard?.fills ?? []) {
@@ -105,22 +113,28 @@ export function tradeCandles(socket: TradeSocket, last: (symbol: string, interva
     },
     heartbeat: socket.heartbeat,
     reply: socket.reply,
-    open: socket.open,
+    inflate: socket.inflate,
+    // Read each time a socket opens, which follows nothing yet: after a drop, all of it is asked for again.
+    get open() {
+      clear();
+      charts.clear();
+      return socket.open;
+    },
     socket: socket.socket,
   };
 }
 
 /** A DOM and tape socket from a trade socket: sizes as the exchange sends them (lib/orderflow makes contracts coins). */
 export function tradeFlow(socket: TradeSocket): Protocol {
-  const { now, step } = tally();
+  const { now, step, clear } = tally();
   return {
     urls: socket.urls,
     topic: (spec) => (spec.kind === 'book' ? (socket.books ? `book|${spec.symbol}` : '') : `trades|${spec.symbol}`),
     frames: (op, topics) =>
-      topics.flatMap((topic) => {
+      lastOf(socket, topics.flatMap((topic) => {
         const [what, symbol] = topic.split('|') as ['trades' | 'book', string];
         return step(op, what, symbol) ? socket.frames(op, what, symbol, now()) : [];
-      }),
+      })),
     read(m, emit) {
       const heard = socket.read(m);
       if (!heard) return;
@@ -129,7 +143,12 @@ export function tradeFlow(socket: TradeSocket): Protocol {
     },
     heartbeat: socket.heartbeat,
     reply: socket.reply,
-    open: socket.open,
+    inflate: socket.inflate,
+    // Read each time a socket opens, which follows nothing yet: after a drop, all of it is asked for again.
+    get open() {
+      clear();
+      return socket.open;
+    },
     socket: socket.socket,
   };
 }
