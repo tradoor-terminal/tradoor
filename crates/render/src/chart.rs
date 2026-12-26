@@ -3571,6 +3571,8 @@ impl Chart {
         }
 
         let mut drawing_tags = Vec::new();
+        // What the chart itself has written so far: the numbers a trading line's tag takes the place of.
+        let written = f.texts.len();
         // Trading lines' tags that would cover each other: stacked, each joined to its line by a bend.
         // Only those lines are placed for it, a first time (`stack_tags` says what each tag holds). Tags of
         // one name too crowded to stand apart (a dense ladder's orders) are first made one (`merge_tags`).
@@ -3642,31 +3644,41 @@ impl Chart {
                 merges[k] = Some(if k == lead { Merge::Lead(text.clone(), (top, foot, bx)) } else { Merge::Member(bx, k == last) });
             }
         }
-        for (k, (d, draft)) in shapes().enumerate() {
-            let Some(mut placed) = self.place(d, draft) else { continue };
-            // Only a trading line has a tag to look for: every other drawing skips the search.
-            placed.tag_y = (d.style.compact && !tags.is_empty()).then(|| tags.iter().find(|x| x[0] == k as f32)).flatten().map(|x| x[3]).filter(|&y| placed.points.first().is_some_and(|p| (p.1 - y).abs() >= 0.5));
-            let mut on_axis = true;
-            match merges.get(k) {
-                Some(Some(Merge::Lead(text, bracket))) => {
-                    placed.tag_text = Some(text.clone());
-                    placed.bracket = Some(*bracket);
+        // The trading lines with a tag last, over every other drawing.
+        for tagged in [false, true] {
+            for (k, (d, draft)) in shapes().enumerate() {
+                if d.style.compact != tagged {
+                    continue;
                 }
-                Some(Some(Merge::Member(from, last))) => {
-                    placed.tag_hidden = true;
-                    placed.line_from = Some(*from);
-                    on_axis = *last;
+                let Some(mut placed) = self.place(d, draft) else { continue };
+                // Only a trading line has a tag to look for: every other drawing skips the search.
+                placed.tag_y = (d.style.compact && !tags.is_empty()).then(|| tags.iter().find(|x| x[0] == k as f32)).flatten().map(|x| x[3]).filter(|&y| placed.points.first().is_some_and(|p| (p.1 - y).abs() >= 0.5));
+                let mut on_axis = true;
+                match merges.get(k) {
+                    Some(Some(Merge::Lead(text, bracket))) => {
+                        placed.tag_text = Some(text.clone());
+                        placed.bracket = Some(*bracket);
+                    }
+                    Some(Some(Merge::Member(from, last))) => {
+                        placed.tag_hidden = true;
+                        placed.line_from = Some(*from);
+                        on_axis = *last;
+                    }
+                    _ => {}
                 }
-                _ => {}
-            }
-            placed.hovered = placed.shape.id.is_some() && placed.shape.id == pointed.drawing;
-            f.clip(Some(placed.plot));
-            drawings::paint(f, &placed, placed.plot, t);
-            drawing_tags.extend(drawings::profile_tags(&placed, t));
-            // A trading line's price, on the axis.
-            let s = &placed.shape.style;
-            if on_axis && placed.shape.kind == DrawingKind::Horizontal && s.price_labels && (s.label_right || s.compact) {
-                drawing_tags.extend(placed.shape.points.first().map(|p| (p.price, s.color.unwrap_or(t.drawing))));
+                placed.hovered = placed.shape.id.is_some() && placed.shape.id == pointed.drawing;
+                f.clip(Some(placed.plot));
+                // A frame's words go over all its fills, so a number under a tag would be written across it: it is left out.
+                if let Some(tag) = drawings::tag_rect(&placed, t) {
+                    f.clear_texts(written, tag, self.char_width / t.font_px.max(1.0));
+                }
+                drawings::paint(f, &placed, placed.plot, t);
+                drawing_tags.extend(drawings::profile_tags(&placed, t));
+                // A trading line's price, on the axis.
+                let s = &placed.shape.style;
+                if on_axis && placed.shape.kind == DrawingKind::Horizontal && s.price_labels && (s.label_right || s.compact) {
+                    drawing_tags.extend(placed.shape.points.first().map(|p| (p.price, s.color.unwrap_or(t.drawing))));
+                }
             }
         }
         f.clip(Some(price.plot));
@@ -7367,6 +7379,36 @@ mod tests {
         let priced = format_price(price, Some(c.precision()));
         assert!(t.align == Align::Right && !t.text.contains(&priced), "named at the right, without its price: {:?}", t.text);
         assert!(frame.texts.iter().any(|x| x.text == priced && x.x > c.panes[0].plot.right()), "its price a tag on the axis");
+    }
+
+    #[test]
+    fn nothing_is_written_across_a_position_s_tag() {
+        let mut c = chart();
+        let bars = c.candles()[c.candles().len() - 40..].to_vec();
+        let levels = |low: f64| (0..40).map(|k| (low - 10.0 + f64::from(k) * 0.5, 100.0 + f64::from(k), 50.0)).collect::<Vec<_>>();
+        c.set_footprint(bars.iter().map(|b| footprint::Bar { time: b.open_time, levels: levels(b.low), ..Default::default() }).collect(), 0.5, false);
+        c.set_footprint_options("bidask;1;1;1");
+        c.set_footprint_shown(true);
+        let before = c.render(1_800_000_000_000).texts.clone();
+        // On a row of numbers near the tag's place at the left, with a note of the reader's drawn after it there.
+        let row = before.iter().filter(|t| t.x > 20.0 && t.x < 150.0 && t.y > 60.0 && t.clip.is_some()).map(|t| t.y).next().expect("a number at the left");
+        let at = |c: &Chart, y: f32| vec![Anchor { time: c.times[c.times.len() - 1], price: c.panes[0].scale.price(f64::from(y)) }];
+        let mut line = DrawingShape::new(Some(-2_000_000), DrawingKind::Horizontal, at(&c, row));
+        line.label = Some("SHORT 0.0022 +$0.41".into());
+        line.style = DrawingStyle::from_pairs([("compact", "1"), ("priceLabels", "1"), ("color", "#ff4d5e"), ("textBg", "#ff4d5e")]);
+        let mut note = DrawingShape::new(Some(7), DrawingKind::Horizontal, at(&c, row));
+        note.label = Some("a note".into());
+        c.set_drawings(vec![line, note]);
+        let after = c.render(1_800_000_000_000).texts.clone();
+        let tag = after.iter().position(|t| t.text.starts_with("SHORT")).expect("the tag's words");
+        assert!(after[tag].background.is_some(), "they bring their box with them");
+        assert!(after.iter().position(|t| t.text == "a note").is_some_and(|k| k < tag), "over the reader's own drawings, whichever came first");
+        let (w, h) = (19.0 * 12.0 * 0.6 + 14.0, 12.0);
+        let under = |texts: &[crate::paint::TextCmd]| texts.iter().filter(|t| t.text != "a note" && !t.text.is_empty() && !t.text.starts_with("SHORT") && t.x > 14.0 && t.x < w && (t.y - row).abs() < h / 2.0).count();
+        assert!(under(&before) > 0, "numbers were there");
+        assert_eq!(under(&after), 0, "and give way to it");
+        let far = |texts: &[crate::paint::TextCmd]| texts.iter().filter(|t| !t.text.is_empty() && t.x < 900.0 && (t.y - row).abs() > 40.0).count();
+        assert!(far(&before) > 0 && far(&before) == far(&after), "the rows it does not touch keep theirs");
     }
 
     #[test]

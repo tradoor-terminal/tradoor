@@ -267,6 +267,15 @@ fn short(v: f64) -> String {
     figures(v, 3)
 }
 
+/// Pushed, not `format!`: its machinery costs the wasm.
+#[inline(never)]
+fn joined(sign: &str, figures: &str, unit: &str) -> String {
+    let mut text = String::from(sign);
+    text.push_str(figures);
+    text.push_str(unit);
+    text
+}
+
 /// The same in `most` figures, three, two or one: fewer where a cell is too tight.
 fn figures(v: f64, most: usize) -> String {
     let sign = if v < 0.0 { "-" } else { "" };
@@ -289,23 +298,24 @@ fn figures(v: f64, most: usize) -> String {
         n if n >= 0.01 => 2,
         _ => 3,
     };
-    format!("{sign}{}{unit}", tradoor_core::format::fixed(n, decimals))
+    joined(sign, &tradoor_core::format::fixed(n, decimals), unit)
 }
 
 /// A delta, with the sign either way.
 /// Tight, a rise goes without its plus: the cell's colour already says which way.
 fn signed_in(v: f64, most: usize) -> String {
-    if v > 0.0 && most >= 3 { format!("+{}", figures(v, most)) } else { figures(v, most) }
+    joined(if v > 0.0 && most >= 3 { "+" } else { "" }, &figures(v, most), "")
 }
 
 /// A share in whole per cent: tight, without its plus, then without its sign for per cent.
 fn percent(v: f64, most: usize) -> String {
     let whole = tradoor_core::format::fixed(v, 0);
+    let unit = if most >= 2 { "%" } else { "" };
     // A share that rounds to nothing has no side.
-    if whole == "0" || whole == "-0" {
-        return if most >= 2 { "0%".into() } else { "0".into() };
+    if v.abs() < 0.5 {
+        return joined("", "0", unit);
     }
-    format!("{}{whole}{}", if v > 0.0 && most >= 3 { "+" } else { "" }, if most >= 2 { "%" } else { "" })
+    joined(if v > 0.0 && most >= 3 { "+" } else { "" }, &whole, unit)
 }
 
 /// The bars in view, each at its logical index, their levels put onto rows of

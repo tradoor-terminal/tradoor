@@ -550,6 +550,23 @@ impl Frame {
         self.texts.push(TextCmd { x, y, text: text.into(), color, align, baseline, size, background: Some(background), soft: true, bold: false, clip });
     }
 
+    /// Empties those of the first `written` texts that reach into `b`, whole: half a number says
+    /// another number. `share` is the font's character width for its size.
+    pub fn clear_texts(&mut self, written: usize, b: Rect, share: f32) {
+        for t in self.texts.iter_mut().take(written) {
+            // Where its middle is from the point it is set at, in sizes, and its left, in widths.
+            let y = t.y + (0.5 - 0.5 * f32::from(t.baseline as u8)) * t.size;
+            // Most are of other rows: their width is not asked for.
+            if (y - b.y - b.h / 2.0).abs() < (b.h + t.size) / 2.0 {
+                let w = t.text.chars().count() as f32 * t.size * share;
+                let x = t.x - 0.5 * f32::from(t.align as u8) * w;
+                if x + w > b.x && x < b.right() {
+                    t.text.clear();
+                }
+            }
+        }
+    }
+
     pub fn icon(&mut self, x: f32, y: f32, size: f32, alpha: u8, mark: u8, clip: Option<Rect>) {
         if alpha == 0 || size <= 0.0 {
             return;

@@ -1516,6 +1516,7 @@ fn qty_text(qty: f64, decimals: Option<usize>) -> String {
 }
 
 /// A trading line's tag (`compact`, on a level): its height, its box's left edge and its width, or None for no tag.
+#[inline(never)]
 pub fn tag_box(d: &Placed<'_>, theme: &Theme) -> Option<(f32, f32, f32)> {
     let style = &d.shape.style;
     if !(style.compact && d.shape.kind == DrawingKind::Horizontal) {
@@ -1528,6 +1529,13 @@ pub fn tag_box(d: &Placed<'_>, theme: &Theme) -> Option<(f32, f32, f32)> {
     let (h, w) = tag_size(style, theme, text.chars().count());
     let (left, right) = span(style.part, d.plot);
     Some((h, if style.flip { right - 12.0 - w } else { left + 12.0 }, w))
+}
+
+/// What a trading line's tag covers, its point included.
+pub fn tag_rect(d: &Placed<'_>, theme: &Theme) -> Option<Rect> {
+    let (h, x, w) = tag_box(d, theme)?;
+    let y = d.tag_y.unwrap_or(d.points.first()?.1);
+    Some(Rect { x: if d.shape.style.flip { x - h / 2.0 } else { x }, y: y - h / 2.0, w: w + h / 2.0, h })
 }
 
 /// A tag's height and width for words of `chars` characters.
@@ -1740,7 +1748,8 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
                 // Centred in its box: the font drawn may be narrower than the 0.6 a character the box allows.
                 // A canvas's middle is its em box's, which sets capitals and figures about 0.09 of the size
                 // high (measured at 10 to 13 px): set that much lower, they sit in the box's middle.
-                frame.text(x0 + w / 2.0, ty + font * 0.09, text, ink, Align::Center, Baseline::Middle, font, None, Some(plot));
+                // The words bring the box with them, over any words already there (a note's, a fill's letter).
+                frame.text(x0 + w / 2.0, ty + font * 0.09, text, ink, Align::Center, Baseline::Middle, font, Some(bg.over(theme.background)), Some(plot));
                 if let Some(t) = frame.texts.last_mut() {
                     t.bold = true;
                 }
