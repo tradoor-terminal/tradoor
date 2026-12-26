@@ -319,6 +319,16 @@ impl ChartEngine {
         self.chart.set_selected((!id.is_nan()).then_some(id as i64));
     }
 
+    /// Shows an indicator picked, by its id; none with an empty one.
+    pub fn set_picked(&mut self, id: String) {
+        self.chart.set_picked(id);
+    }
+
+    /// The indicator a click there picks; empty with none.
+    pub fn pick_at(&self, x: f32, y: f32) -> String {
+        self.chart.pick_at(self.chart.chart_x(x), y).to_string()
+    }
+
     /// An empty string selects the pointer; `style` is what the new drawing will get.
     pub fn set_tool(&mut self, tool: &str, tool_style: &JsValue) {
         let s = if tool_style.is_object() { style(tool_style) } else { DrawingStyle::default() };

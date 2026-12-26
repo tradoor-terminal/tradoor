@@ -1659,6 +1659,7 @@ const calls: Handlers = {
     const d = slots.get(id)?.engine.drawing_menu_at(x, y) ?? -1;
     return d < 0 ? null : d;
   },
+  studyAt: ({ id, x, y }) => slots.get(id)?.engine.pick_at(x, y) ?? '',
   priceAt: ({ id, y, x }) => {
     const p = slots.get(id)?.engine.price_at(y, x);
     return Number.isFinite(p) ? p! : null;
@@ -2013,6 +2014,9 @@ function handle(msg: ToWorker): void {
       break;
     case 'selected':
       slot.engine.set_selected(msg.value ?? Number.NaN);
+      break;
+    case 'pickStudy':
+      slot.engine.set_picked(msg.value);
       break;
     case 'resetView':
       scope.tradoorMini?.home(slot);

@@ -303,6 +303,8 @@ export interface Calls {
   key: { args: { id: string; key: string }; result: boolean };
   /** The reader's drawing under a right-click, null when none. */
   drawingAt: { args: { id: string; x: number; y: number }; result: number | null };
+  /** The indicator a click there picks; empty with none, or where a drawing or an alert is the one. */
+  studyAt: { args: { id: string; x: number; y: number }; result: string };
   /** The price at a height on a chart's main pane, null when it has none; with an `x`, the crosshair's there, magnet and all. */
   priceAt: { args: { id: string; y: number; x?: number }; result: number | null };
   /** `profile: false` skips the session profile; `bars` caps the history read (1,500 by default). */
@@ -393,6 +395,8 @@ export type ToWorker =
   /** A replay at a moment already known, or null for the present: at the newest bars, or left where it is scrolled. */
   | { t: 'replayAt'; id: string; at: number | null; keepView?: boolean }
   | { t: 'selected'; id: string; value: number | null }
+  /** The indicator shown picked, by its id or its layer's; none with an empty one. */
+  | { t: 'pickStudy'; id: string; value: string }
   | { t: 'resetView'; id: string }
   | { t: 'autoScale'; id: string; on: boolean }
   | { t: 'range'; id: string; days: number | null }

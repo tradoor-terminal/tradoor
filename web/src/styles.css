@@ -783,7 +783,7 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 .legend .title { font-weight: 700; color: var(--text); }
 .legend .ohlc { display: inline-flex; gap: 9px; }
 .legend .ohlc i { margin-right: 3px; color: var(--dim); font-style: normal; }
-.layer { display: flex; align-items: center; gap: 6px; padding: 0 3px; pointer-events: auto; background: color-mix(in oklab, var(--surface) 72%, transparent); }
+.layer { display: flex; align-items: center; box-sizing: border-box; min-height: 19px; gap: 6px; padding: 0 3px; pointer-events: auto; background: color-mix(in oklab, var(--surface) 72%, transparent); }
 /* A chart lighter or darker than the page (App sets these): its legends and pane buttons in the chart's colours, the shades mixed
    again from them, and a hover in the text's colour, as the page's accent may vanish on the chart. */
 :root[data-chart-light] :is(.legend, .pane-tools), :root[data-chart-dark] :is(.legend, .pane-tools) {
@@ -798,6 +798,8 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 :root[data-chart-dark] :is(.legend, .pane-tools) { --text: #e6e6e6; }
 :root:is([data-chart-light], [data-chart-dark]) :is(.legend, .pane-tools) button:hover { color: var(--text); }
 .layer .name { color: var(--muted); }
+/* The letters themselves in the middle of the row and of its frame, level with the icons. */
+.layer > :is(.name, .val, .dim) { text-box: trim-both cap alphabetic; }
 .layer.off .name { color: var(--dim); text-decoration: line-through; }
 /* The eye, the settings and the remove: always out, in the legend's own grey
    (shown only under the pointer, users could not find them, 2026-11-18),
@@ -805,14 +807,15 @@ input.box:focus { border-color: var(--primary); outline: 0; }
    layer already hidden keeps its crossed eye so it can be brought back. */
 /* Larger than the text, but kept from making the row any taller. */
 .layer .btns { display: flex; gap: 1px; padding: 0 1px; opacity: 0.75; transition: opacity 0.1s; }
-/* The legend's letters sit high in their line: the icons, centred in it, looked a step lower than the names. */
-.layer .btns { position: relative; top: -1.5px; }
 .legend:hover .layer .btns { opacity: 0.9; }
 .layer:hover .btns, .layer.off .btns { opacity: 1; }
 /* The row under the pointer in a box, its name and figures with its buttons:
    drawn by a shadow, which takes no room, so it stays inside its own row
    (with a border and a negative margin it reached the row above). */
 .layer:hover { background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); }
+/* The indicator picked, on the chart or by its name. */
+.layer.picked { background: var(--surface); box-shadow: inset 0 0 0 1px var(--primary); }
+.layer.picked .btns { opacity: 1; }
 .layer .btns button { padding: 0 3px; }
 /* Settings → Chart legend → Buttons first (the default): the eye, gear and bin before the name, in one column whatever its length;
    three buttons wide, so a row with fewer (no gear, no bin) starts its name where the others do. */
@@ -850,7 +853,8 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 /* A narrow chart, a phone's: a row keeps its name and first figure, the symbol line its prices. */
 @container (max-width: 520px) {
   .layer .val.extra, .layer > .dim { display: none; }
-  .layer .name { max-width: clamp(150px, 100cqw - 175px, 200px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* Cut at the side alone: a letter reaches under its line. */
+  .layer .name { max-width: clamp(150px, 100cqw - 175px, 200px); overflow: hidden; overflow: clip visible; text-overflow: ellipsis; white-space: nowrap; }
   .legend .line .where { display: none; }
   /* The symbol, then the four prices at the legend's own size, then the bar's change; its volume sits by the Volume row. */
   .legend .line { gap: 1px 8px; }

@@ -16,7 +16,7 @@ use tradoor_core::timeframe::Source;
 use crate::color::Color;
 use crate::drawings::{self, Anchor, Dash, DrawingKind, DrawingShape, DrawingStyle, Placed, Profile, MAX_POINTS};
 use crate::footprint;
-use crate::geometry::{logical_to_time, time_to_logical, visible_slice, Ribbon};
+use crate::geometry::{distance_to_segment, logical_to_time, time_to_logical, visible_slice, Ribbon};
 use crate::paint::{Align, Baseline, Frame, Marks, Rect};
 use crate::scale::{PriceScale, ScaleMode, TimeScale, MIN_BAR_SPACING};
 use crate::tpo;
@@ -174,6 +174,8 @@ const TAP_SLOP: f32 = 12.0;
 /// How near an anchor handle counts as grabbing it.
 const HANDLE_HIT: f32 = 9.0;
 const HIT_TOLERANCE: f32 = 8.0;
+/// How near an indicator's line the pointer picks it.
+const PICK_PX: f32 = 5.0;
 /// A weak magnet takes a bar's open, high, low or close within this many pixels.
 const MAGNET_PX: f32 = 14.0;
 /// How large a flow mark is drawn, by how hard its minute ran.
@@ -513,6 +515,8 @@ struct Kept {
     volume: Option<(f32, f32, f64, Color, Color)>,
     /// The ribbon's two colours, while it is drawn.
     ribbon: Option<[Color; 2]>,
+    /// The level lines the indicators drew, for a click on one: whose, from where to where, and how high.
+    lines: Vec<(usize, f32, f32, f32)>,
 }
 
 /// The second `now` is in, one that a countdown writes alike throughout: on the dot it is still the one before.
@@ -863,6 +867,8 @@ pub struct Chart {
     drag: Drag,
     drawings: Vec<DrawingShape>,
     selected: Option<i64>,
+    /// The indicator picked, by its id or its layer's: its dots are shown. The page's to say; empty with none.
+    picked: String,
     tool: Option<DrawingKind>,
     /// The style a new drawing of the armed tool gets, so its draft looks the part.
     tool_style: DrawingStyle,
@@ -983,6 +989,7 @@ impl Chart {
             touch_input: false,
             pinned: false,
             selected: None,
+            picked: String::new(),
             selected_alert: None,
             tool: None,
             placed: Vec::new(),
@@ -1632,6 +1639,23 @@ impl Chart {
             self.selected_alert = id;
             self.touch();
         }
+    }
+
+    /// Shows an indicator picked, by its id or its layer's; none with an empty one.
+    pub fn set_picked(&mut self, id: String) {
+        // One thing at a time: Delete is not to take an alert next.
+        if !id.is_empty() {
+            self.selected_alert = None;
+        }
+        self.picked = id;
+        self.touch();
+    }
+
+    /// The indicator a click at (x, y) picks, by its id or its layer's: empty where a drawing or an alert is the
+    /// one, and while the click is the tool's or puts the crosshair away.
+    pub fn pick_at(&self, x: f32, y: f32) -> &str {
+        let free = self.tool.is_none() && !self.pinned && matches!(self.zone(x, y), Zone::Plot(_)) && self.alert_at(x, y).is_none() && self.drawing_at(x, y).is_none();
+        if free { self.study_at(x, y) } else { "" }
     }
 
     /// Volume by price inside each bar: what the page fetched of what the
@@ -3589,6 +3613,7 @@ impl Chart {
         // The long EMA is worked out still, for what reads it, but no longer drawn: an EMA study of 200 is.
 
         // ---- studies, each in its pane
+        let mut lines = Vec::new();
         for (index, study) in self.visible_studies() {
             let Some(pane) = self.panes.iter().find(|p| p.group == self.pane_group(study)) else { continue };
             f.clip(Some(pane.plot));
@@ -3650,7 +3675,7 @@ impl Chart {
                     (LineType::Line, style) => self.paint_series(f, &pane.scale, &line.values, i0, far, self.line_color(&study.id, line, index, li), own.width.unwrap_or(line.width), style, own.pattern.unwrap_or(line.pattern)),
                 }
             }
-            self.paint_tags(f, &pane, tags);
+            self.paint_tags(f, &pane, tags, index, &mut lines);
             let last = self.times.len().saturating_sub(1) as f64;
             let ahead = self.styles.number(&study.id, "ahead", LEVEL_AHEAD_BARS).within(0.0, 500.0).round();
             for seg in &study.segments {
@@ -3671,6 +3696,7 @@ impl Chart {
                 let y = pane.scale.y(seg.price) as f32;
                 let color = own.color.or_else(|| Color::parse(seg.color)).unwrap_or(t.text);
                 f.hline(x0, x1, y, own.width.unwrap_or(1.0), color);
+                lines.push((index, x0, x1, y));
                 f.text(x1 + 5.0, y - 3.0, seg.label, color, Align::Left, Baseline::Bottom, t.font_px - 1.0, None, Some(pane.plot));
             }
             for m in &study.markers {
@@ -3717,6 +3743,19 @@ impl Chart {
             }
             if let Some(art) = study.art.as_ref() {
                 self.paint_art(f, &pane, art);
+            }
+        }
+
+        // The picked one's dots, at the newest bar and every so many before it: a power of two, so that
+        // zooming leaves dots standing.
+        let (newest, every) = (self.total_bars() - 1, ((100.0 / self.time.bar_spacing) as usize).next_power_of_two());
+        self.study_marks(Some(&mut *f), (0.0, 0.0), (volume_scale, ribbon.is_some()), i0, newest.saturating_sub((newest - i1.min(newest)).next_multiple_of(every)), every);
+        // A level's at its two ends, or where it runs out of sight.
+        for &(index, x0, x1, y) in &lines {
+            if self.studies[index].id == self.picked {
+                f.clip(Some(price.plot));
+                self.paint_dot(f, x0.max(5.0), y);
+                self.paint_dot(f, x1.min(plot_w - 5.0), y);
             }
         }
 
@@ -3915,7 +3954,7 @@ impl Chart {
 
         drawing_tags.extend(tpo_tags.iter().map(|l| (l.price, l.color)));
         drawing_tags.extend(self.alerts.iter().map(|a| (a.price, a.color.unwrap_or(t.alert))).filter(|_| self.labels() & NO_ALERTS == 0));
-        Kept { pointed, times: time_marks, guides, tags: drawing_tags, held, levels: self.levels(HIGH_LOW, DAY_CLOSE), volume: volume_scale, ribbon }
+        Kept { pointed, times: time_marks, guides, tags: drawing_tags, held, levels: self.levels(HIGH_LOW, DAY_CLOSE), volume: volume_scale, ribbon, lines }
     }
 
     /// What follows the pointer and the clock, and the scales, whose labels make room for both: over the chart as
@@ -4349,6 +4388,88 @@ impl Chart {
         stroke(f, &pts, width, color, pattern);
     }
 
+    /// The indicator under the pointer, none being empty: of its lines in reach the nearest, of two as near the
+    /// one on top, and where none is a bar the pointer is in. A finger's tap in among the candles is the crosshair's.
+    fn study_at(&self, x: f32, y: f32) -> &str {
+        let at = |x: f32| self.time.logical(f64::from(x)).max(0.0) as usize;
+        let layers = if self.touch_input { (None, false) } else { (self.kept.volume, self.kept.ribbon.is_some()) };
+        self.study_marks(None, (x, y), layers, at(x - PICK_PX), at(x + PICK_PX) + 1, 1)
+    }
+
+    /// Goes through what the indicators draw at every so many of bars `from..=to`, a point for each line or bar
+    /// there: the indicator at `at`, or with a frame the picked one's dots on it. `layers`: the volume and the ribbon.
+    fn study_marks(&self, mut f: Option<&mut Frame>, at: (f32, f32), layers: (Option<(f32, f32, f64, Color, Color)>, bool), from: usize, to: usize, every: usize) -> &str {
+        let price = &self.panes[0];
+        // Whose, where, on what scale, its values (the volume's are the bars' own), and whether they stand as bars.
+        let mut all: Vec<(&str, Rect, PriceScale, Option<&Series>, bool)> = Vec::new();
+        if let Some((floor, h, most, ..)) = layers.0 {
+            let mut scale = PriceScale::new(ScaleMode::Normal, f64::from(floor - h), f64::from(h), (0.0, 0.0));
+            scale.fit(0.0, most);
+            all.push(("volume", price.plot, scale, None, true));
+        }
+        if layers.1 {
+            all.extend([&self.engine.ema12, &self.engine.ema25].map(|v| ("ribbon", price.plot, price.scale, Some(v), false)));
+        }
+        for (_, study) in self.visible_studies() {
+            let Some(pane) = self.panes.iter().find(|p| p.group == self.pane_group(study)) else { continue };
+            for line in &study.lines {
+                let bars = line.kind == LineType::Histogram;
+                // One of candles is picked by its closes.
+                if (bars || !matches!(line.style, LineStyle::Tag | LineStyle::None) || line.key == "close") && !self.styles.of(&study.id, line.key).off {
+                    all.push((&study.id, pane.plot, pane.scale, Some(&line.values), bars));
+                }
+            }
+        }
+        let (mut near, mut best) = (PICK_PX, "");
+        for (id, plot, scale, values, bars) in all {
+            let mut last = None;
+            let mut i = to;
+            loop {
+                let value = values.map_or_else(|| self.bar(i).map(|b| b.volume), |v| v.get(i).copied().flatten());
+                let point = value.map(|v| (self.time.x(i as f64) as f32, scale.y(v) as f32));
+                if let Some(p) = point {
+                    if let Some(f) = f.as_deref_mut() {
+                        if id == self.picked {
+                            f.clip(Some(plot));
+                            self.paint_dot(f, p.0, p.1);
+                        }
+                    } else if plot.contains(at.0, at.1) {
+                        let far = if !bars {
+                            distance_to_segment(at, last.unwrap_or(p), p)
+                        } else if (at.0 - p.0).abs() * 2.0 <= self.time.bar_spacing.max(2.0) as f32 && (at.1 - p.1) * (at.1 - scale.y(0.0) as f32) <= 0.0 {
+                            PICK_PX
+                        } else {
+                            f32::MAX
+                        };
+                        if far <= near {
+                            (near, best) = (far, id);
+                        }
+                    }
+                }
+                last = point;
+                if i < from + every {
+                    break;
+                }
+                i -= every;
+            }
+        }
+        if f.is_none() {
+            for &(index, x0, x1, y) in &self.kept.lines {
+                let far = distance_to_segment(at, (x0, y), (x1, y));
+                if let Some(study) = self.studies.get(index).filter(|_| far <= near) {
+                    (near, best) = (far, &study.id);
+                }
+            }
+        }
+        best
+    }
+
+    /// A dot on the picked indicator.
+    fn paint_dot(&self, f: &mut Frame, x: f32, y: f32) {
+        f.circle(x, y, 3.5, self.theme.drawing_selected);
+        f.circle(x, y, 2.2, self.theme.handle);
+    }
+
     /// The first of bars `a..=b` an anchored line starts again at. Most have none, which the two ends
     /// tell: the date of every bar on a chart zoomed far out was more than a frame has.
     fn turn_in(&self, style: LineStyle, a: usize, b: usize) -> Option<usize> {
@@ -4372,7 +4493,7 @@ impl Chart {
     /// labels in a column beside them, top to bottom. A label is let down a little
     /// past one above it; where it would stand further from its own price than
     /// that, the two are named together, as `qVAL | pwVWAP`.
-    fn paint_tags(&self, f: &mut Frame, pane: &PaneView, mut tags: Vec<(f32, String, Color)>) {
+    fn paint_tags(&self, f: &mut Frame, pane: &PaneView, mut tags: Vec<(f32, String, Color)>, index: usize, lines: &mut Vec<(usize, f32, f32, f32)>) {
         tradoor_core::sort::insertion_sort_by(&mut tags, |a, b| a.0 < b.0);
         let font = self.theme.font_px - 1.0;
         let (stub, line) = (14.0, font + 1.0);
@@ -4393,6 +4514,7 @@ impl Chart {
         let x = (newest + 10.0).min(pane.plot.w - stub - widest - 7.0);
         for (y, _, color) in tags {
             f.dashed_line(x, y, x + stub, y, 1.0, color, 2.0, 2.0);
+            lines.push((index, x, x + stub, y));
         }
         let backing = self.theme.background.with_alpha(210);
         for (y, label, color) in labels {
@@ -4948,6 +5070,7 @@ impl Chart {
                 })
             })
             .collect();
+        let free = self.crosshair.filter(|_| self.tool.is_none() && matches!(self.drag, Drag::None));
         let cursor = self.crosshair.filter(|(x, y)| matches!(self.drag, Drag::None) && *x >= 0.0 && *x < pane.plot.w && *y >= pane.plot.y && *y <= pane.plot.bottom());
         Legend {
             index: Some(index),
@@ -4961,10 +5084,10 @@ impl Chart {
             cross: cursor.map_or((0.0, 0.0), |(x, y)| self.held_at(x, y).map_or_else(|| (y, pane.scale.price(f64::from(y))), |p| (pane.scale.y(p) as f32, p))),
             axis_x: pane.plot.w,
             bar_x: hovered.map(|i| self.page_x(self.time.x(i as f64) as f32)),
-            alert: self.crosshair.filter(|_| self.tool.is_none() && matches!(self.drag, Drag::None)).and_then(|(x, y)| self.alert_handle_at(x, y)),
-            live: self.crosshair.filter(|_| self.tool.is_none() && matches!(self.drag, Drag::None)).and_then(|(x, y)| self.live_at(x, y)),
-            flow: self.crosshair.filter(|_| self.tool.is_none() && matches!(self.drag, Drag::None)).and_then(|(x, y)| self.flow_at(x, y)).map(|(i, x, y)| (i, self.page_x(x), y)),
-            footprint: self.crosshair.filter(|_| self.tool.is_none() && matches!(self.drag, Drag::None)).and_then(|(x, y)| self.footprint_at(x, y)).map(|c| FootprintCell { x: self.page_x(c.x), ..c }),
+            alert: free.and_then(|(x, y)| self.alert_handle_at(x, y)),
+            live: free.and_then(|(x, y)| self.live_at(x, y)),
+            flow: free.and_then(|(x, y)| self.flow_at(x, y)).map(|(i, x, y)| (i, self.page_x(x), y)),
+            footprint: free.and_then(|(x, y)| self.footprint_at(x, y)).map(|c| FootprintCell { x: self.page_x(c.x), ..c }),
             tpo: self
                 .tpo_hovered()
                 .filter(|_| self.tool.is_none())
@@ -5314,8 +5437,8 @@ impl Chart {
                 }
                 Zone::Plot(_) => match self.drawing_at(x, y) {
                     Some(id) if self.selected == Some(id) => Cursor::Move,
-                    Some(_) => Cursor::Pointer,
-                    None => Cursor::Crosshair,
+                    None if self.study_at(x, y).is_empty() => Cursor::Crosshair,
+                    _ => Cursor::Pointer,
                 },
                 Zone::Outside => Cursor::Default,
             },
@@ -5672,7 +5795,7 @@ impl Chart {
     fn pin(&mut self, x: f32, y: f32) -> bool {
         let takes = match self.tool {
             Some(tool) => tool != DrawingKind::Brush,
-            None => self.selected.is_none() && self.selected_alert.is_none() && self.drawing_at(x, y).is_none() && self.alert_at(x, y).is_none(),
+            None => self.selected.is_none() && self.selected_alert.is_none() && self.picked.is_empty() && self.drawing_at(x, y).is_none() && self.alert_at(x, y).is_none() && self.study_at(x, y).is_empty(),
         };
         if !self.touch_input || self.pinned || !takes || !matches!(self.zone(x, y), Zone::Plot(_)) {
             return false;
@@ -7364,6 +7487,169 @@ mod tests {
         c.pointer_up(600.0, 200.0);
         assert!(c.time.right_offset < offset, "dragging right reveals older bars");
         assert!(c.take_events().iter().all(|e| !matches!(e, Event::SelectionChanged(_))), "a pan is not a click");
+    }
+
+    /// A place `study` draws one of its lines at, away from the plot's ends.
+    fn on_line(c: &Chart, id: &str, key: &str, i: usize) -> (f32, f32) {
+        let study = c.studies.iter().find(|s| s.id == id).unwrap();
+        let pane = c.panes.iter().find(|p| p.group == c.pane_group(study)).unwrap();
+        let v = study.lines.iter().find(|l| l.key == key).unwrap().values[i].unwrap();
+        (c.time.x(i as f64) as f32, pane.scale.y(v) as f32)
+    }
+
+    /// A click as the page makes it: what is there is asked for before the engine has the click, then shown picked.
+    fn pick(c: &mut Chart, x: f32, y: f32) -> String {
+        let id = c.pick_at(x, y).to_string();
+        click(c, x, y);
+        c.set_picked(id.clone());
+        id
+    }
+
+    fn dots(c: &mut Chart) -> usize {
+        let ink = c.theme.drawing_selected;
+        painted(c.render(1_800_000_000_000), ink)
+    }
+
+    #[test]
+    fn a_click_on_an_indicators_line_picks_it_and_one_beside_it_lets_it_go() {
+        let mut c = chart();
+        c.set_hidden("ribbon,volume");
+        c.set_studies("ema:50,rsi:14");
+        assert_eq!(dots(&mut c), 0);
+        let (x, y) = on_line(&c, "ema:50", "ema", 470);
+        c.pointer_move(x, y + 3.0);
+        assert_eq!(c.cursor(), Cursor::Pointer, "a hand over its line");
+        assert_eq!(dots(&mut c), 0, "nothing till it is clicked");
+        assert_eq!(pick(&mut c, x, y + 3.0), "ema:50");
+        let one = dots(&mut c);
+        assert!(one > 100, "a row of dots: {one}");
+        // Another in a pane of its own, in place of the first.
+        let (rx, ry) = on_line(&c, "rsi:14", "rsi", 470);
+        assert_eq!(pick(&mut c, rx, ry), "rsi:14");
+        assert_eq!(pick(&mut c, 600.0, 3.0), "", "let go beside it");
+        assert_eq!(dots(&mut c), 0);
+        c.pointer_move(600.0, 3.0);
+        assert_eq!(c.cursor(), Cursor::Crosshair);
+        // One hidden is not there to be clicked, and one picked and then hidden shows no dots.
+        c.set_picked("ema:50".into());
+        c.set_hidden("ribbon,volume,ema:50");
+        assert_eq!(dots(&mut c), 0);
+        assert_eq!(pick(&mut c, x, y), "");
+    }
+
+    #[test]
+    fn an_indicator_gives_way_to_a_drawing_an_alert_and_a_tool() {
+        let mut c = chart();
+        c.set_hidden("ribbon,volume");
+        c.set_studies("ema:50");
+        c.render(1_800_000_000_000);
+        let (x, y) = on_line(&c, "ema:50", "ema", 470);
+        let (price, time) = (c.panes[0].scale.price(f64::from(y)), c.candles[470].open_time as f64);
+        assert_eq!(c.pick_at(x, y), "ema:50");
+        c.set_tool(Some(DrawingKind::Horizontal));
+        assert_eq!(c.pick_at(x, y), "", "the click is the tool's");
+        c.set_tool(None);
+        c.set_drawings(vec![DrawingShape { id: Some(9), kind: DrawingKind::Horizontal, points: vec![Anchor { time, price }], label: None, style: DrawingStyle::default(), timeframe: None }]);
+        c.render(1_800_000_000_000);
+        assert_eq!(c.pick_at(x, y), "", "the drawing over it");
+        c.set_drawings(Vec::new());
+        c.set_alerts(vec![AlertLine::at(4, price)]);
+        c.render(1_800_000_000_000);
+        assert_eq!(c.pick_at(x, y), "", "the alert over it");
+        c.selected_alert = Some(4);
+        c.set_picked("ema:50".into());
+        assert_eq!(c.selected_alert, None, "picked by its name, it lets the alert go");
+        c.set_alerts(Vec::new());
+        c.render(1_800_000_000_000);
+        assert_eq!(c.pick_at(x, y), "ema:50");
+    }
+
+    #[test]
+    fn the_ribbon_and_the_volume_are_picked_by_a_pointer_and_left_to_the_crosshair_by_a_finger() {
+        let mut c = chart();
+        c.set_hidden("");
+        c.render(1_800_000_000_000);
+        let x = c.time.x(480.0) as f32;
+        let ribbon = c.panes[0].scale.y(c.engine.ema12[480].unwrap()) as f32;
+        let foot = c.panes[0].plot.bottom() - 2.0;
+        for (y, id) in [(ribbon, "ribbon"), (foot, "volume")] {
+            assert_eq!(pick(&mut c, x, y), id);
+            assert!(dots(&mut c) > 100, "{id}'s dots");
+        }
+        c.set_picked(String::new());
+        c.set_touch(true);
+        for y in [ribbon, foot] {
+            assert!(pick(&mut c, x, y).is_empty() && c.pinned, "the crosshair");
+            assert!(pick(&mut c, x, y).is_empty() && !c.pinned, "and the tap that puts it away");
+        }
+        // Picked by its name, a finger's chart shows its dots all the same.
+        c.set_picked("ribbon".into());
+        assert!(dots(&mut c) > 100);
+        c.set_studies("ema:50");
+        c.render(1_800_000_000_000);
+        let (x, y) = on_line(&c, "ema:50", "ema", 440);
+        assert_eq!(pick(&mut c, x, y), "ema:50", "a line is tapped");
+        assert!(pick(&mut c, x, 5.0).is_empty() && !c.pinned, "a tap beside it puts it down");
+    }
+
+    #[test]
+    fn a_level_line_and_a_level_label_pick_their_indicator() {
+        for (study, hidden) in [("keylevels", "ribbon,volume"), ("vwaplevels", "ribbon,volume")] {
+            let mut c = chart();
+            c.set_hidden(hidden);
+            c.set_level_bars(false, candles(500));
+            c.set_studies(study);
+            c.render(1_800_000_000_000);
+            let id = c.studies[0].id.clone();
+            let lines: Vec<_> = c.kept.lines.iter().copied().filter(|l| l.3 > 5.0 && l.3 < c.panes[0].plot.bottom() - 5.0).collect();
+            assert!(!lines.is_empty(), "{study}");
+            for (_, x0, x1, y) in lines {
+                let x = (x0.max(1.0) + x1.min(c.panes[0].plot.w - 1.0)) / 2.0;
+                assert_eq!(c.pick_at(x, y + 2.0), id);
+            }
+            c.set_picked(id);
+            assert!(dots(&mut c) > 50, "{study}");
+        }
+    }
+
+    #[test]
+    fn every_indicator_is_picked_where_it_draws_at_any_zoom() {
+        for def in &tradoor_core::studies::STUDIES {
+            for spacing in [0.05, 1.0, 9.0, 40.0] {
+                let mut c = Chart::new(ChartTimeframe::H1);
+                c.resize(1000.0, 600.0, 2.0);
+                c.set_candles(candles(4000));
+                c.set_hidden("ribbon,volume");
+                c.set_studies(def.kind.as_str());
+                c.set_styles(&format!("chart/minSpacing={spacing}"));
+                c.render(1_800_000_000_000);
+                c.time.bar_spacing = spacing;
+                c.render(1_800_000_000_000);
+                let Some(study) = c.studies.first() else { continue };
+                let (id, pane) = (study.id.clone(), *c.panes.iter().find(|p| p.group == c.pane_group(study)).unwrap());
+                let mut tried = 0;
+                for line in study.lines.iter().filter(|l| l.kind == LineType::Histogram || !matches!(l.style, LineStyle::None | LineStyle::Tag)) {
+                    let bars = line.kind == LineType::Histogram;
+                    for i in (0..4000).rev().step_by(7) {
+                        let (x, Some(&Some(v))) = (c.time.x(i as f64) as f32, line.values.get(i)) else { continue };
+                        let y = pane.scale.y(v) as f32;
+                        if x > 2.0 && pane.plot.contains(x, y) {
+                            tried += 1;
+                            assert_eq!(c.study_at(x, y), id, "{id} {} bar {i} at {spacing}", line.key);
+                            // A bar anywhere down it and across it, clear of its lines.
+                            let half = (y + pane.scale.y(0.0) as f32) / 2.0;
+                            if bars && pane.plot.contains(x, half) {
+                                assert_eq!(c.study_at(x + spacing as f32 * 0.4, half), id, "in the bar {i} at {spacing}");
+                            }
+                        }
+                    }
+                }
+                assert!(tried > 0 || study.lines.iter().all(|l| l.kind == LineType::Line && matches!(l.style, LineStyle::None | LineStyle::Tag) || l.values.iter().all(|v| v.is_none())), "{id} at {spacing}");
+                // Picked, it draws its dots, whatever it is, without a crash.
+                c.set_picked(id);
+                c.render(1_800_000_000_000);
+            }
+        }
     }
 
     #[test]

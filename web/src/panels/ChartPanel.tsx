@@ -356,6 +356,13 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   const setTool = setArmedTool;
   const [autoScale, setAutoScale] = createSignal(true);
   const [selected, setSelected] = createSignal<number | null>(null);
+  /** The indicator picked, by a click on its line or its name: its dots on the chart, its buttons in the legend. */
+  const [pickedStudy, pickStudy] = createSignal('');
+  /** The legend row a press began on: a click there picks its indicator, not what lies under it. */
+  let rowPress = '';
+  const rowOf = (e: PointerEvent) => (e.target as Element).closest<HTMLElement>('.layer')?.dataset.study ?? '';
+  /** The last click was on a legend row: a double click there is that row's. */
+  let rowClicked = false;
   const [drawings, setDrawings] = createSignal<Drawing[]>([]);
   const [offline, setOffline] = createSignal<string | null>(null);
   const [drawError, setDrawError] = createSignal<string | null>(null);
@@ -843,6 +850,8 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
     held_ = null;
     resending = true;
     try {
+      // Sent again it is on the chart, not on the legend row it was made on.
+      rowPress = rowOf(h.e);
       again('pointerdown', h.e);
       if (h.move) again('pointermove', h.move);
       if (h.up) again('pointerup', h.up);
@@ -1160,6 +1169,13 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
           cancelReplayPick();
           return Promise.resolve(true);
         }
+        // A picked indicator, as a drawing: Escape lets it go, Delete takes it off, and Undo brings it back.
+        const at = tool() === '' && key !== 'Enter' && pickedStudy();
+        if (at) {
+          if (key === 'Escape') pickStudy('');
+          else if (!chartView().lockIndicators) dropRow(at);
+          return Promise.resolve(true);
+        }
         return call('key', { id: sid, key });
       },
       tool: (kind) => {
@@ -1348,6 +1364,9 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   createEffect(() => send({ t: 'tool', id: sid, value: offline() === null ? engineKind(tool()) : '', style: tool() ? defaultStyle(tool()) : {} }));
   createEffect(() => send({ t: 'magnet', id: sid, value: magnet() }));
   createEffect(() => send({ t: 'selected', id: sid, value: selected() }));
+  // One thing is picked at a time: an indicator lets a drawing go, and a drawing the indicator.
+  createEffect(() => selected() !== null && pickStudy(''));
+  createEffect(on(pickedStudy, (value) => (value && setSelected(null), send({ t: 'pickStudy', id: sid, value })), { defer: true }));
   // Every timeframe shows the market's drawings, bar those hidden on this one,
   // and a pattern the Signal panel opened here, locked so the pointer passes through.
   // The rail's eye and lock leave them out or let the pointer through, on every chart.
@@ -2084,16 +2103,32 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
     const held = () => lines.find((line) => (said(line.id) ?? '—') !== '—') ?? lines[0]!;
     return [{ get color() { return held().color; }, text: () => said(held().id) ?? '—' }];
   };
+  /** An indicator's own row, by its id: taken off, or its settings opened. The strategy tester's are set in it. */
+  const dropRow = (at: string) => (at === 'bt' ? patchTester(btKit()!.OFF) : at === 'bt-trades' ? patchTester({ draw: false }) : takeOff(() => (LAYERS.some((l) => l.id === at) ? removeLayer(at) : removeStudy(at))));
+  const setRow = (at: string) => (at.startsWith('bt') ? patchTester({ open: true, tab: 'strategy' }) : editStudy(at));
+  /** The legend folded: the picked one's row alone, its buttons at hand. */
+  const rows = <T extends { id: string }>(list: readonly T[]) => (props.panel.legendShut ? list.filter((s) => s.id === pickedStudy()) : list);
+  // Its settings changed its id (EMA 50 to 21): picked still. Taken off: let go.
+  createEffect(
+    on(
+      () => [...layers(), ...studies()].map((s) => s.id),
+      (now, before) => {
+        const at = pickedStudy();
+        if (at && before && !now.includes(at)) pickStudy(now.length === before.length ? (now[before.indexOf(at)] ?? '') : '');
+      },
+    ),
+  );
   /** A study's row in a legend: its name, its figures, and its buttons. */
   const studyRow = (s: StudyMeta) => (
     <LayerRow
       label={named(tl(s.label))}
+      id={s.id}
+      picked={pickedStudy() === s.id}
       off={s.hidden}
       locked={chartView().lockIndicators}
       onToggle={() => toggleLayer(s.id)}
-      // The strategy tester's rows: taken off by the tester, set in it.
-      onRemove={() => (s.id === 'bt' ? patchTester(btKit()!.OFF) : s.id === 'bt-trades' ? patchTester({ draw: false }) : takeOff(() => removeStudy(s.id)))}
-      onSettings={() => (s.id.startsWith('bt') ? patchTester({ open: true, tab: 'strategy' }) : editStudy(s.id))}
+      onRemove={() => dropRow(s.id)}
+      onSettings={() => setRow(s.id)}
       values={figures(s)}
       stats={s.hidden || !shows(LEGEND.values) || plotStyle(props.panel.studyStyles, s.id, 'stats').off ? [] : s.stats}
     />
@@ -2454,6 +2489,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
           onMouseDown={(e) => e.button === 1 && e.preventDefault()}
           onPointerDown={(e) => {
             if (holdPress(e)) return;
+            if (!resending) rowPress = rowOf(e);
             if (e.button === 2) return;
             // The wheel pressed: a market order's preview lines shown or hidden (the Trade panel's Preview box).
             if (e.button === 1) return setChartPrefs({ marketLines: !chartPrefs().marketLines });
@@ -2587,8 +2623,16 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
               if (lift(e) || !draftHeld) return;
             } else if (e.pointerType === 'touch' && lift(e)) return;
             draftHeld = false;
-            if (e.button !== 2) pointer('up', e);
             const p = local(e);
+            // A click, not a drag, picks the indicator it is on, or lets the picked one go. What is there is asked
+            // before the engine has the click. One with a tool in hand, one that names a price or a bar, or one on an
+            // order's line is theirs.
+            const clicked = e.button === 0 && tool() === '' && !onLive && !pricePick() && !replayPicking() && !!replayPress && Math.hypot(p.x - replayPress.x, p.y - replayPress.y) <= REPLAY_CLICK_SLOP;
+            rowClicked = clicked && rowPress !== '';
+            if (rowClicked) pickStudy(rowPress);
+            else if (clicked) void call('studyAt', { id: sid, x: p.x, y: p.y }).then(pickStudy, () => {});
+            // On a legend row it is not the chart's: nothing under it is picked, and no crosshair pinned.
+            if (e.button !== 2) pointer(rowClicked ? 'leave' : 'up', e);
             // A fill's mark clicked (not dragged): its trades, in the Positions panel's Trades tab.
             // The read-out comes a move behind the pointer: the mark under it now, read where the click is, is the one.
             const press = pressFill;
@@ -2644,7 +2688,12 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             }
             pointer('leave', e);
           }}
-          onDblClick={(e) => pointer('dblclick', e)}
+          onDblClick={(e) => {
+            if (!rowClicked) pointer('dblclick', e);
+            // On an indicator, or its name: its settings. The first click picked it, and the hand says the pointer is
+            // still on it. A name's comes here too: the chart holds every press.
+            if (pickedStudy() && (rowClicked || cursor() === 'pointer') && !chartView().lockIndicators) setRow(pickedStudy());
+          }}
           onContextMenu={(e) => {
             e.preventDefault();
             if (fingerLast) return;
@@ -2983,10 +3032,8 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                 )}
               </Show>
             </div>
-            <Show when={!props.panel.legendShut}>
-              <For each={layers()}>{(layer) => <LayerRow label={named(layerLabel(layer.id, layer.label))} values={layer.id === 'volume' ? barVolume() : undefined} off={hidden().has(layer.id) || chartView().hideIndicators} locked={chartView().lockIndicators} onToggle={() => toggleLayer(layer.id)} onRemove={() => takeOff(() => removeLayer(layer.id))} onSettings={() => editStudy(layer.id)} />}</For>
-            </Show>
-            <For each={props.panel.legendShut ? [] : topStudies()}>{(s) => studyRow(s)}</For>
+            <For each={rows(layers())}>{(layer) => <LayerRow label={named(layerLabel(layer.id, layer.label))} id={layer.id} picked={pickedStudy() === layer.id} values={layer.id === 'volume' ? barVolume() : undefined} off={hidden().has(layer.id) || chartView().hideIndicators} locked={chartView().lockIndicators} onToggle={() => toggleLayer(layer.id)} onRemove={() => dropRow(layer.id)} onSettings={() => editStudy(layer.id)} />}</For>
+            <For each={rows(topStudies())}>{(s) => studyRow(s)}</For>
             {/* The list's own handle, under it: folded, the count is all that
                 says what is down there. */}
             <Show when={folded() > 0}>
@@ -3010,10 +3057,10 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
           <For each={paneGroups().filter(paneShown)}>
             {(group) => (
               <>
+                <div class="legend pane-legend" style={{ top: `${(paneTops().get(group) ?? 0) + 3}px`, left: plotLeft() ? `${plotLeft() + 6}px` : undefined }}>
+                  <For each={rows(paneStudies(group))}>{(s) => studyRow(s)}</For>
+                </div>
                 <Show when={!props.panel.legendShut}>
-                  <div class="legend pane-legend" style={{ top: `${(paneTops().get(group) ?? 0) + 3}px`, left: plotLeft() ? `${plotLeft() + 6}px` : undefined }}>
-                    <For each={paneStudies(group)}>{(s) => studyRow(s)}</For>
-                  </div>
                 <div class="pane-tools" classList={{ open: toolsOpen() === group }} style={{ top: `${(paneTops().get(group) ?? 0) + 3}px`, left: `${plotRight() - 4}px` }} onPointerDown={(e) => e.stopPropagation()}>
                   <button class="more" data-tip="Pane buttons" aria-label={tl('Pane buttons')} aria-expanded={toolsOpen() === group} onClick={() => setToolsOpen((g) => (g === group ? null : group))}>
                     <Icon name={toolsOpen() === group ? 'close' : 'more'} size={15} />
@@ -3515,8 +3562,11 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
 function LayerRow(props: {
   label: string;
   off: boolean;
-  /** The rail's lock: the buttons put away and a double click opens nothing. */
+  /** The rail's lock: the buttons put away. */
   locked?: boolean;
+  /** Whose row it is, read by the chart as it is pressed. */
+  id: string;
+  picked: boolean;
   onToggle(): void;
   onRemove?: () => void;
   onSettings?: () => void;
@@ -3524,17 +3574,12 @@ function LayerRow(props: {
   stats?: { label: string; value: string }[];
 }) {
   return (
-    <div class="layer" classList={{ off: props.off, 'btns-first': doc.theme[LEGEND.buttonsFirst] !== '0' }}>
-      <span
-        class="name"
-        onDblClick={(e) => {
-          // Not the chart's own double click as well.
-          e.stopPropagation();
-          if (!props.locked) props.onSettings?.();
-        }}
-      >
-        {tl(props.label)}
-      </span>
+    <div
+      class="layer"
+      classList={{ off: props.off, picked: props.picked, 'btns-first': doc.theme[LEGEND.buttonsFirst] !== '0' }}
+      data-study={props.id}
+    >
+      <span class="name">{tl(props.label)}</span>
       {/* After the first figure the rest are extra: a narrow chart leaves them out (styles.css). */}
       <For each={props.values ?? []}>
         {(v, i) => (
@@ -3553,7 +3598,7 @@ function LayerRow(props: {
       {/* Only the buttons keep the press: a drag that starts on the legend text still pans. */}
       {/* Hide first, then settings. */}
       <Show when={!props.locked}>
-        <span class="btns" onPointerDown={(e) => e.stopPropagation()}>
+        <span class="btns" onPointerDown={(e) => e.stopPropagation()} onDblClick={(e) => e.stopPropagation()}>
           <button data-tip={props.off ? 'Show' : 'Hide'} aria-label={props.off ? tl('Show') : tl('Hide')} onClick={() => props.onToggle()}>
             <Icon name={props.off ? 'eyeOff' : 'eye'} size={15} />
           </button>
