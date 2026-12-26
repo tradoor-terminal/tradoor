@@ -11,7 +11,9 @@
 .om-ping { color: var(--bull); }
 .om-ping.slow { color: var(--warn); }
 .om-ping.bad { color: var(--bear); }
-.om-relay { margin-left: 5px; color: var(--muted); }
+/* The line goes by tradoor's relay: said by its tip, on a hover or a tap; room around it for a finger. */
+.om-relay { position: relative; top: .5px; display: inline-flex; flex: none; align-items: center; margin: 0 0 0 -1px; padding: 0; border: 0; background: none; color: var(--warn); cursor: help; }
+.om-relay::after { content: ''; position: absolute; inset: -12px -8px; }
 .om-menu { position: absolute; top: 22px; right: 0; z-index: 30; width: 260px; padding-bottom: 6px; }
 .om-menu .om-field { padding: 2px 10px; }
 .om-menu .om-field span:first-child { flex: 0 0 72px; }
@@ -221,11 +223,15 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 .om-sortmark.up { transform: rotate(180deg); }
 .om-sorthead:focus-visible { outline: 1px solid var(--primary); outline-offset: -1px; }
 .om-table tr:hover td { background: var(--surface-2); }
+/* Under the last row drawn, until the rest are (panels/lazy-rows.tsx): room for some of them, so the bar can be pulled on. */
+.om-table tr.om-more-rows, .om-table tr.om-more-rows td { height: 120px; padding: 0; border: 0; background: none; box-shadow: none; }
 .om-acts { text-align: right; }
 /* A row with no Sell button (USDT) stands as tall as the others. */
 .om-balances td { height: 31px; text-box: trim-both cap alphabetic; }
 .om-balances .om-coinline { display: flex; }
 .om-balances .om-coinline > span { text-box: trim-both cap alphabetic; }
+.om-balances .om-who .om-owner { display: flex; }
+.om-balances .om-part { margin-left: 8px; color: var(--muted); font-weight: 400; }
 .om-acts .tb.danger { border-color: var(--bear); color: var(--bear); }
 .om-acts .tb { border: 1px solid var(--border); margin-left: 2px; }
 .om-acts .tb { min-height: 24px; padding: 2px 9px; font-size: .71875rem; }
@@ -427,7 +433,8 @@ a.om-wallet { text-decoration: none; }
 .om-switch-btn { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 22px; padding: 0 8px; border: 1px solid var(--border); border-radius: 4px; color: var(--text); font-size: .6875rem; }
 .om-switch-btn > :not(.om-switch-name) { flex: none; }
 .om-switch-btn:hover { border-color: var(--primary); }
-.om-switch-name { min-width: 0; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+/* Room under the trimmed letters, or a g loses its tail. */
+.om-switch-name { min-width: 0; max-width: 140px; overflow: clip; overflow-clip-margin: 4px; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .om-switch-menu { min-width: 230px; max-width: min(300px, calc(100vw - 16px)); }
 .om-switch-group .cap { display: flex; align-items: center; gap: 6px; padding: 7px 10px 3px; color: var(--dim); font-size: .625rem; letter-spacing: 0.12em; text-transform: uppercase; }
 .om-switch-group .cap > span { text-box: trim-both cap alphabetic; }
@@ -524,8 +531,6 @@ a.om-wallet { text-decoration: none; }
   @container (max-width: 460px) {
     .om-quote { column-gap: 5px; }
     .om-quote > .om-acctline { margin-right: 0; }
-    /* Through tradoor's relay the word takes the unit's room, so the margin's keeps its own. */
-    .om-unit:has(+ .om-relay) { display: none; }
     .om-quote > .spacer { margin-left: -5px; }
     .om-ticket .tb.om-lever { padding: 0 3px; }
     .om-quote:has(> .om-lever) > .om-coin { display: none; }

@@ -143,22 +143,24 @@ function AccountLine(props: { account: AccountRef; inline?: boolean }) {
       <Show when={link() === 'open' && trade.rtts()[placeOf(a())]}>
         {(rtt) => {
           const ms = () => rtt().ms;
+          const relayed = () => tlf("A ping to {0} and back through tradoor's server, as this network does not reach {0} itself. It is tried again in the background, and the line goes direct once it answers", VENUE_NAME[a().venue]);
+          const relay = () => tl('relay');
           return (
-            <span
-              class="om-ping num"
-              classList={{ slow: ms() >= 150, bad: ms() >= 400 }}
-              data-tip={
-                rtt().relayed
-                  ? tlf("A ping to {0} and back through tradoor's server, as this network does not reach {0} itself. It is tried again in the background, and the line goes direct once it answers", VENUE_NAME[a().venue])
-                  : tlf('A ping to {0} and back, every 5 seconds: an order takes about this plus the signing', VENUE_NAME[a().venue])
-              }
-            >
-              {ms() < 1000 ? ms() : (ms() / 1000).toFixed(1)}
-              <span class="om-unit">{ms() < 1000 ? ' ms' : ' s'}</span>
+            <>
+              <span
+                class="om-ping num"
+                classList={{ slow: ms() >= 150, bad: ms() >= 400 }}
+                data-tip={rtt().relayed ? relayed() : tlf('A ping to {0} and back, every 5 seconds: an order takes about this plus the signing', VENUE_NAME[a().venue])}
+              >
+                {ms() < 1000 ? ms() : (ms() / 1000).toFixed(1)}
+                <span class="om-unit">{ms() < 1000 ? ' ms' : ' s'}</span>
+              </span>
               <Show when={rtt().relayed}>
-                <span class="om-relay">{tl('relay')}</span>
+                <button type="button" class="om-relay" data-tap data-tip={`${relay().charAt(0).toUpperCase()}${relay().slice(1)}. ${relayed()}`}>
+                  <Icon name="relay" size={16} stroke={2} />
+                </button>
               </Show>
-            </span>
+            </>
           );
         }}
       </Show>

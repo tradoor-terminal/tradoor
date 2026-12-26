@@ -3,7 +3,8 @@
  * `data-tip` shows it after a short rest, placed below it — or above, near the
  * bottom of the window — and kept on screen. Once one is showing, the next
  * comes at once, as moving along a toolbar expects. Keyboard focus shows it
- * too. One element serves every tooltip; nothing is added per element.
+ * too, and a click or a tap where the element is marked `data-tap`: a finger
+ * has no hover. One element serves every tooltip; nothing is added per element.
  */
 
 import { tl } from './i18n';
@@ -99,6 +100,13 @@ export function installTooltips(): void {
     }
   });
   document.addEventListener('focusout', hide);
+  document.addEventListener('click', (e) => {
+    const el = tipped(e.target);
+    if (el?.dataset.tap === undefined) return;
+    hide();
+    target = el;
+    show(el);
+  });
   for (const kind of ['pointerdown', 'keydown', 'wheel'] as const) document.addEventListener(kind, hide, { capture: true, passive: true });
   addEventListener('scroll', hide, { capture: true, passive: true });
   addEventListener('blur', hide);

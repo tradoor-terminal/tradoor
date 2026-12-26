@@ -323,9 +323,9 @@ export const flatten = (account: string | null, coin: string | null, long?: bool
 /** Starts an algorithm; the reason it may not, or null. */
 export const runAlgo = (spec: AlgoSpec) => err(ask((id) => ({ t: 'algo', id, spec, guards: guards() })));
 export const stopAlgo = (algo: string) => post({ t: 'algoStop', algo });
-export const history = async (account: string): Promise<PastOrder[]> => (await ask<PastOrder[]>((id) => ({ t: 'history', id, account }))).data ?? [];
+export const history = async (account: string): Promise<PastOrder[] | null> => (await ask<PastOrder[]>((id) => ({ t: 'history', id, account }))).data ?? null;
 /** Funding paid and taken since a time, newest first, as the account's exchange keeps it. */
-export const fundingHistory = async (account: string, since: number): Promise<FundingPay[]> => (await ask<FundingPay[]>((id) => ({ t: 'funding', id, account, since }))).data ?? [];
+export const fundingHistory = async (account: string, since: number): Promise<FundingPay[] | null> => (await ask<FundingPay[]>((id) => ({ t: 'funding', id, account, since }))).data ?? null;
 
 // ---- following ----------------------------------------------------------------
 

@@ -529,14 +529,15 @@ async function handle(m: ToWorker): Promise<{ error: string | null; data?: unkno
     }
     case 'history': {
       const c = conn(m.account);
-      return { error: null, data: c ? await c.history() : [] };
+      // Not attached yet is no answer, not an account without a past.
+      return c ? { error: null, data: await c.history() } : { error: 'still connecting' };
     }
     case 'funding': {
       const c = conn(m.account);
       try {
-        return { error: null, data: c ? await c.fundingHistory(m.since) : [] };
+        return c ? { error: null, data: await c.fundingHistory(m.since) } : { error: 'still connecting' };
       } catch (e) {
-        return { error: e instanceof Error ? e.message : String(e), data: [] };
+        return { error: e instanceof Error ? e.message : String(e) };
       }
     }
     case 'algo':

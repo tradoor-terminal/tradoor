@@ -240,6 +240,17 @@ export interface AccountState {
   at: number;
 }
 
+/**
+ * The money of an account's futures side, for the list of what it holds: where spot is an account of its own
+ * (Gate, Binance, BingX) or tradoor trades none there, `holdings` leaves it out. To be shown, never spent from:
+ * a spot order is weighed against `holdings` alone. Null where one account holds both, or it is empty.
+ */
+export function futuresMoney(a: Pick<AccountRef, 'venue' | 'network'>, s: AccountState | null | undefined): Holding | null {
+  if (!s || !(s.value > 0) || (spotOn(a) && !VENUE_INFO[a.venue].spotApart)) return null;
+  const asset = a.venue === 'hyperliquid' || a.venue === 'lighter' ? 'USDC' : (s.usdcFree ?? 0) > 0 ? 'USDT + USDC' : 'USDT';
+  return { asset, coin: null, amount: s.value, available: Math.min(s.value, Math.max(0, s.withdrawable)), value: s.value };
+}
+
 /** What is free to open a position of a coin with. */
 export const freeFor = (s: AccountState | null | undefined, coin: string | null | undefined): number => (coin && isUsdc(coin) ? s?.usdcFree : undefined) ?? s?.withdrawable ?? 0;
 
