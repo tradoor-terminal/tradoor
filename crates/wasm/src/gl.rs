@@ -223,6 +223,8 @@ pub fn fill_triangles(ctx: &web_sys::OffscreenCanvasRenderingContext2d, frame: &
         }
         let (first, last) = (batch.first as usize, (batch.first + batch.count) as usize);
         let mut run: Option<&[u8]> = None;
+        // A path is begun and not yet filled.
+        let mut open = false;
         let mut second = false;
         for v in (first..last).step_by(3) {
             if v + 2 >= last {
@@ -231,11 +233,11 @@ pub fn fill_triangles(ctx: &web_sys::OffscreenCanvasRenderingContext2d, frame: &
             // A triangle is one colour: the engine gives its three vertices the same.
             let color = &c[v * 4..v * 4 + 4];
             if run != Some(color) {
-                if run.is_some() {
+                if open {
                     ctx.fill();
+                    open = false;
                 }
                 ctx.set_fill_style_str(&format!("rgba({},{},{},{})", color[0], color[1], color[2], tradoor_core::format::fixed(f64::from(color[3]) / 255.0, 3)));
-                ctx.begin_path();
                 run = Some(color);
             }
             let at = |i: usize| (f64::from(p[i * 2]), f64::from(p[i * 2 + 1]));
@@ -256,11 +258,15 @@ pub fn fill_triangles(ctx: &web_sys::OffscreenCanvasRenderingContext2d, frame: &
             // out. A line's joints are squares turning against it, and a brush
             // stroke came out of a picture in dashes.
             let (b, d) = if (b.0 - a.0) * (d.1 - a.1) < (b.1 - a.1) * (d.0 - a.0) { (d, b) } else { (b, d) };
+            if !open {
+                ctx.begin_path();
+                open = true;
+            }
             ctx.move_to(a.0, a.1);
             ctx.line_to(b.0, b.1);
             ctx.line_to(d.0, d.1);
         }
-        if run.is_some() {
+        if open {
             ctx.fill();
         }
         ctx.restore();

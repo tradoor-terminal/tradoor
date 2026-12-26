@@ -1,5 +1,5 @@
 //! What the chart draws besides the reader's own studies: the EMA 12/25 ribbon
-//! and its crosses, EMA 200, the prior-session market profile, and TPO sessions.
+//! and its crosses, the prior-session market profile, and TPO sessions.
 
 use crate::indicators::profile::{session_profile, session_start_back, ProfileBasis, ProfileOptions, SessionProfile};
 use crate::indicators::{cross_at, ema, Series};
@@ -16,20 +16,19 @@ pub struct Cross {
 pub struct EngineSeries {
     pub ema12: Series,
     pub ema25: Series,
-    pub ema200: Series,
     /// Raw EMA 12/25 crossings, by the same strict definition `ta.crossover` uses.
     pub crosses: Vec<Cross>,
 }
 
 pub fn engine_series(candles: &[Candle]) -> EngineSeries {
-    engine_series_with(candles, (12, 25, 200))
+    engine_series_with(candles, (12, 25))
 }
 
-/// The same with the reader's lengths: the ribbon's fast and slow, and the long average.
-pub fn engine_series_with(candles: &[Candle], (fast, slow, long): (usize, usize, usize)) -> EngineSeries {
+/// The same with the reader's lengths: the ribbon's fast and slow.
+pub fn engine_series_with(candles: &[Candle], (fast, slow): (usize, usize)) -> EngineSeries {
     let close: Series = candles.iter().map(|c| Some(c.close)).collect();
     let (ema12, ema25) = (ema(&close, fast), ema(&close, slow));
-    let mut out = EngineSeries { ema200: ema(&close, long), ema12, ema25, crosses: Vec::new() };
+    let mut out = EngineSeries { ema12, ema25, crosses: Vec::new() };
     out.cross_from(0);
     out
 }
@@ -45,10 +44,10 @@ impl EngineSeries {
     /// The last bar's figures worked out again, its close having moved and every
     /// bar before it standing: the same as the whole gives, for three sums. False
     /// where the bar before has an average to come yet: work out the whole.
-    pub fn move_last(&mut self, candles: &[Candle], (fast, slow, long): (usize, usize, usize)) -> bool {
+    pub fn move_last(&mut self, candles: &[Candle], (fast, slow): (usize, usize)) -> bool {
         let n = candles.len();
         let Some(last) = candles.last().filter(|_| n >= 2 && self.ema12.len() == n) else { return false };
-        for (series, len) in [(&mut self.ema12, fast), (&mut self.ema25, slow), (&mut self.ema200, long)] {
+        for (series, len) in [(&mut self.ema12, fast), (&mut self.ema25, slow)] {
             let Some(before) = series[n - 2] else { return false };
             let alpha = 2.0 / (len as f64 + 1.0);
             series[n - 1] = Some(alpha * last.close + (1.0 - alpha) * before);
@@ -64,8 +63,8 @@ impl EngineSeries {
     /// moves the last (`move_last`): the same figures as the whole gives. `cut` bars are taken off
     /// the front first, a window slid on, those after them standing as they were worked out. False
     /// where a bar before has an average to come yet: work out the whole.
-    pub fn extend_from(&mut self, candles: &[Candle], lengths: (usize, usize, usize), cut: usize, from: usize) -> bool {
-        for line in [&mut self.ema12, &mut self.ema25, &mut self.ema200] {
+    pub fn extend_from(&mut self, candles: &[Candle], lengths: (usize, usize), cut: usize, from: usize) -> bool {
+        for line in [&mut self.ema12, &mut self.ema25] {
             cut_front(line, cut);
             line.truncate(from);
         }
@@ -80,7 +79,6 @@ impl EngineSeries {
         for n in from + 1..=candles.len() {
             self.ema12.push(None);
             self.ema25.push(None);
-            self.ema200.push(None);
             if !self.move_last(&candles[..n], lengths) {
                 return false;
             }
@@ -168,6 +166,5 @@ mod tests {
             let (f, sl) = (s.ema12[c.index].unwrap(), s.ema25[c.index].unwrap());
             assert_eq!(c.bull, f > sl);
         }
-        assert_eq!(crate::fixtures::warmup_length(&s.ema200), 120);
     }
 }

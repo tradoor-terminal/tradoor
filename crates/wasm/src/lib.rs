@@ -58,6 +58,8 @@ pub struct ChartEngine {
     over: text::TextLayer,
     /// No hit of the feed was on it as last drawn: with none to show either, it is left as it is.
     feed_blank: bool,
+    /// The chart's words are on their canvas, too many for the layer over it.
+    words_apart: bool,
     /// When a frame was last asked for.
     asked: i64,
     /// The size it is shown at, to go back to after drawing a picture larger.
@@ -71,13 +73,15 @@ impl ChartEngine {
     /// path older iPhones take, forced so it can be looked at anywhere.
     pub fn new(gl_canvas: web_sys::OffscreenCanvas, text_canvas: web_sys::OffscreenCanvas, over_canvas: web_sys::OffscreenCanvas, tf: &str, flat: bool) -> Result<ChartEngine, JsValue> {
         let mut chart = Chart::new(timeframe(tf)?);
-        let text = text::TextLayer::new(text_canvas)?;
+        // Both alike: the chart's words are on the one or the other.
+        let mut text = text::TextLayer::new(text_canvas)?;
         let mut over = text::TextLayer::new(over_canvas)?;
+        text.centre();
         over.centre();
         chart.set_char_width(text.char_width(chart.theme().font_px));
         let gl = if flat { gl::Surface::Flat(gl::Flat::new(gl_canvas)?) } else { gl::Surface::new(gl_canvas)? };
         chart.set_smooth_lines(matches!(gl, gl::Surface::Gpu(_)));
-        Ok(Self { chart, gl, text, over, size: (0.0, 0.0, 1.0), feed_blank: false, asked: 0 })
+        Ok(Self { chart, gl, text, over, size: (0.0, 0.0, 1.0), feed_blank: false, words_apart: false, asked: 0 })
     }
 
     /// The shapes' GPU context is back after the browser took it away: made
@@ -114,11 +118,11 @@ impl ChartEngine {
         // In the layers it has on screen: a label's box over what the chart says under it.
         let frame = self.chart.render_base(now as i64);
         surface.draw(frame);
-        text.draw(frame);
         text.centre();
+        let own = text.draw(frame);
         self.chart.render_over(now as i64);
-        text.draw_layer(self.chart.over(), false);
-        text.draw_layer(self.chart.render_feed(now as i64), false);
+        text.draw_layer((!own).then(|| self.chart.frame()), self.chart.over(), false);
+        text.draw_layer(None, self.chart.render_feed(now as i64), false);
         // Back to the size and the renderer it is shown at.
         self.chart.set_smooth_lines(smooth);
         self.chart.resize(width, height, dpr);
@@ -270,6 +274,7 @@ impl ChartEngine {
         if ok && (key == "fontPx" || key == "fontBold") {
             self.text.bold = self.chart.theme().font_bold;
             self.over.bold = self.text.bold;
+            self.text.centre();
             self.over.centre();
             let width = self.text.char_width(self.chart.theme().font_px);
             self.chart.set_char_width(width);
@@ -486,7 +491,7 @@ impl ChartEngine {
         if chart {
             let frame = self.chart.render_base(now);
             self.gl.draw(frame);
-            self.text.draw(frame);
+            self.words_apart = self.text.draw(frame);
         }
         // Over a chart drawn anew, whose panes may have moved, too.
         let over = chart || self.chart.needs_over(now);
@@ -498,13 +503,14 @@ impl ChartEngine {
                 let feed = self.chart.render_feed(now);
                 feed.vertex_count() == 0 && feed.texts.is_empty() && feed.icons.is_empty()
             };
+            let under = (!self.words_apart).then(|| self.chart.frame());
             if over {
-                self.over.draw_layer(self.chart.over(), true);
+                self.over.draw_layer(under, self.chart.over(), true);
                 if !blank {
-                    self.over.draw_layer(self.chart.feed(), false);
+                    self.over.draw_layer(None, self.chart.feed(), false);
                 }
             } else if !(blank && self.feed_blank) {
-                self.over.draw_feed(self.chart.over(), self.chart.feed());
+                self.over.draw_feed(under, self.chart.over(), self.chart.feed());
             }
             self.feed_blank = blank;
         }

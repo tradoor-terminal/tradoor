@@ -291,7 +291,7 @@ fn the_ribbon_ema_200_and_volume_are_the_charts_own() {
     let marked = |m: usize| out.marks[m].hits.iter().enumerate().filter(|(_, h)| **h).map(|(i, _)| i).collect::<Vec<_>>();
     assert_eq!(marked(0), engine.crosses.iter().filter(|x| x.bull).map(|x| x.index).collect::<Vec<_>>());
     assert_eq!(marked(1), engine.crosses.iter().filter(|x| !x.bull).map(|x| x.index).collect::<Vec<_>>());
-    same("ema 200", line(&run_source("ema200", &[], &c), "EMA 200"), &engine.ema200, true);
+    same("ema 200", line(&run_source("ema200", &[], &c), "EMA 200"), &tradoor_core::indicators::ema(&c.iter().map(|k| Some(k.close)).collect::<Vec<_>>(), 200), true);
     let volume: Series = c.iter().map(|k| Some(k.volume)).collect();
     let out = run_source("volume", &[], &c);
     same("volume", line(&out, "Volume"), &volume, true);

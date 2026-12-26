@@ -478,10 +478,10 @@ impl Styles {
         self.of(owner, key).number.unwrap_or(default)
     }
 
-    /// The ribbon's fast and slow lengths, and the long average's.
-    fn lengths(&self) -> (usize, usize, usize) {
+    /// The ribbon's fast and slow lengths.
+    fn lengths(&self) -> (usize, usize) {
         let length = |owner, key, default| self.number(owner, key, default).within(2.0, 1000.0) as usize;
-        (length("ribbon", "fast", 12.0), length("ribbon", "slow", 25.0), length("ema200", "length", 200.0))
+        (length("ribbon", "fast", 12.0), length("ribbon", "slow", 25.0))
     }
 }
 
@@ -1244,7 +1244,7 @@ impl Chart {
         // and nothing while neither is drawn.
         if !same_bar {
             self.extend_engine(0, self.candles.len());
-        } else if !(self.hidden.contains("ribbon") && self.hidden.contains("ema200")) {
+        } else if !self.hidden.contains("ribbon") {
             self.move_engine();
         }
         self.restudy(same_bar, None);
@@ -1535,7 +1535,7 @@ impl Chart {
         }
     }
 
-    /// Hidden layer ids: `ribbon`, `ema200`, `volume`, or a study id.
+    /// Hidden layer ids: `ribbon`, `volume`, or a study id.
     pub fn set_hidden(&mut self, raw: &str) {
         let was = std::mem::replace(&mut self.hidden, Hidden(raw.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect()));
         // A study shown again is worked out now; one hidden lets its figures go.
@@ -2923,6 +2923,11 @@ impl Chart {
         &self.over
     }
 
+    /// The chart itself as it was last drawn, for its words.
+    pub fn frame(&self) -> &Frame {
+        &self.frame
+    }
+
     /// `render_over`'s frame as it was last drawn, for a hit of the feed moving over it.
     pub fn over(&self) -> &Frame {
         &self.over
@@ -4053,7 +4058,7 @@ impl Chart {
         if let Some(inks) = *ribbon {
             let want = self.study_labels("ribbon", labels);
             let (on, alone) = self.label_places(want, shown + 1 < n);
-            let (fast, slow, _) = self.styles.lengths();
+            let (fast, slow) = self.styles.lengths();
             lengths = [fast, slow].map(|n| if want[2] { tradoor_core::format::fixed(n as f64, 0) } else { String::new() });
             for (i, outline) in [(n - 1, false), (shown, true)] {
                 if let (true, Some(&Some(fast)), Some(&Some(slow))) = (on[usize::from(outline)], self.engine.ema12.get(i), self.engine.ema25.get(i)) {
@@ -6462,13 +6467,13 @@ mod tests {
     #[test]
     fn a_layer_takes_its_lengths_and_colours_from_the_reader() {
         let mut c = chart();
-        let standard = c.engine.ema200.clone();
-        c.set_styles("ema200/length=50;ribbon/fast=5;ribbon/slow=9");
-        assert_ne!(c.engine.ema200, standard, "worked out again at once");
-        let shorter = c.engine.ema200.clone();
-        assert_ne!(c.engine.ema12, engine_series_with(c.candles(), Styles::default().lengths()).ema12, "the ribbon too");
+        let standard = c.engine.ema25.clone();
+        c.set_styles("ribbon/fast=5;ribbon/slow=9");
+        assert_ne!(c.engine.ema25, standard, "worked out again at once");
+        let shorter = c.engine.ema25.clone();
+        assert_ne!(c.engine.ema12, engine_series_with(c.candles(), Styles::default().lengths()).ema12, "and the fast one");
         c.set_candles(candles(500));
-        assert_eq!(c.engine.ema200, shorter, "and kept when the bars change");
+        assert_eq!(c.engine.ema25, shorter, "and kept when the bars change");
 
         // Volume in its own colour and height.
         let blue = Color::hex(0x0000ff).with_alpha(0x80);
@@ -6482,8 +6487,8 @@ mod tests {
         assert!(tall < f32::MAX && top_of_blue(&mut c) > tall, "shorter at a tenth of the pane than at two fifths");
 
         // A number that does not read, or is out of bounds, falls back or is held in.
-        assert_eq!(Styles::parse("ema200/length=x").lengths().2, 200);
-        assert_eq!(Styles::parse("ema200/length=1").lengths().2, 2);
+        assert_eq!(Styles::parse("ribbon/slow=x").lengths().1, 25);
+        assert_eq!(Styles::parse("ribbon/slow=1").lengths().1, 2);
         assert_eq!(Styles::parse("nonsense;=;a=b").0.len(), 0);
     }
 
@@ -9857,7 +9862,7 @@ mod tests {
                 }
             }
             let whole = engine_series_with(&c.bars, c.styles.lengths());
-            assert_eq!((&c.engine.ema12, &c.engine.ema25, &c.engine.ema200), (&whole.ema12, &whole.ema25, &whole.ema200), "the averages to the last digit");
+            assert_eq!((&c.engine.ema12, &c.engine.ema25), (&whole.ema12, &whole.ema25), "the averages to the last digit");
             assert_eq!(c.engine.crosses, whole.crosses);
             assert_eq!(c.ribbon.runs, Ribbon::of(&whole.ema12, &whole.ema25).runs);
         }
@@ -10032,7 +10037,7 @@ mod tests {
             whole.set_candles(all[..n].to_vec());
             whole.render(1_800_000_000_000 + n as i64 * 1_000 + 500);
             let engine = engine_series_with(&c.bars, c.styles.lengths());
-            assert_eq!((&c.engine.ema12, &c.engine.ema25, &c.engine.ema200), (&engine.ema12, &engine.ema25, &engine.ema200), "the averages to the bit at {n}");
+            assert_eq!((&c.engine.ema12, &c.engine.ema25), (&engine.ema12, &engine.ema25), "the averages to the bit at {n}");
             assert_eq!(c.engine.crosses.iter().map(|x| (x.index, x.bull)).collect::<Vec<_>>(), engine.crosses.iter().map(|x| (x.index, x.bull)).collect::<Vec<_>>());
             assert_eq!(c.ribbon.runs, Ribbon::of(&engine.ema12, &engine.ema25).runs, "the ribbon at {n}");
             assert_eq!(c.studies.len(), whole.studies.len());
@@ -10092,7 +10097,7 @@ mod tests {
             whole.render(1_800_000_000_000 + n as i64 * 1_000 + 500);
             assert_eq!(c.bars, whole.bars, "the bars at {n}");
             let newest = c.bars.len() - NEWEST;
-            for (a, w) in [(&c.engine.ema12, &whole.engine.ema12), (&c.engine.ema25, &whole.engine.ema25), (&c.engine.ema200, &whole.engine.ema200)] {
+            for (a, w) in [(&c.engine.ema12, &whole.engine.ema12), (&c.engine.ema25, &whole.engine.ema25)] {
                 assert_eq!(a.len(), w.len());
                 assert!(a[newest..].iter().zip(&w[newest..]).all(|(x, y)| near(x, y)), "the averages at {n}");
             }
