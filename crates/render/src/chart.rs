@@ -102,13 +102,17 @@ const TAIL: usize = 512;
 /// its middle on — where it agrees with `whole` there, so that the bars before
 /// were enough to settle it. Averages that carry all of history converge on the
 /// whole's figures; one anchored further back than the part reaches does not.
+///
+/// `whole` is first laid to where `part` ends, so bars just come in, closed or forming, are written too:
+/// past the newest bar for a line moved on, as a cloud's are.
 fn splice(whole: &mut Series, part: &Series, from: usize) -> bool {
+    whole.resize(from + part.len(), None);
     let mid = part.len() / 2;
     let near = |(a, b): (&Option<f64>, &Option<f64>)| match (a, b) {
         (Some(a), Some(b)) => (a - b).abs() <= 1e-9 * a.abs().max(b.abs()),
         (a, b) => a == b,
     };
-    if whole.len() != from + part.len() || !whole[from + mid..].iter().zip(&part[mid..]).take(8).all(near) {
+    if !whole[from + mid..].iter().zip(&part[mid..]).take(8).all(near) {
         return false;
     }
     whole[from + mid..].copy_from_slice(&part[mid..]);
@@ -117,13 +121,9 @@ fn splice(whole: &mut Series, part: &Series, from: usize) -> bool {
 
 /// `study` worked out again over the last `tail` bars alone and spliced over its figures (see
 /// `splice`), the tail doubled until the two agree; from half of all the bars on, it is the whole.
-/// Its lines are first laid to the bars' count, so bars just come in, closed or forming, are
-/// written by the splice. The tail it took.
+/// The tail it took.
 fn respliced(spec: &StudySpec, study: &mut ComputedStudy, bars: &[Candle], inputs: &StudyInputs, mut tail: usize) -> usize {
     let n = bars.len();
-    for line in &mut study.lines {
-        line.values.resize(n, None);
-    }
     loop {
         let at = if tail * 2 < n { n - tail } else { 0 };
         let part = compute_study_with(spec, &bars[at..], inputs);
@@ -356,6 +356,30 @@ pub struct StudyMeta {
 /// The exchanges' marks as the page numbers them (web/src/lib/mark-order.ts MARK_ORDER): a script's
 /// line named after one wears its mark on the axis.
 const MARK_NAMES: [&str; 26] = ["binance", "bybit", "okx", "bitget", "gate", "htx", "bitfinex", "aster", "lighter", "kraken", "deribit", "hyperliquid", "coinbase", "bitstamp", "bingx", "blofin", "bitunix", "upbit", "bithumb", "kucoin", "cryptocom", "hashkey", "mexc", "woofi", "nado", "poloniex"];
+
+/// The lowest and highest of bars `a..=b`, each with its bar, the one that came first first: all that shows
+/// of bars sharing a pixel. None where none has a value; a bar whose colour (`inks`) is 0 is not drawn.
+/// Of every so many bars (`every`) alone, where that is near enough. Read for each line, bar by bar: kept plain.
+fn reach(values: &[Option<f64>], inks: Option<&[u32]>, a: usize, b: usize, every: usize) -> Option<[(f64, usize); 2]> {
+    let (mut lo, mut hi, mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY, 0, 0);
+    let mut i = a;
+    while i <= b && i < values.len() {
+        if let Some(v) = values[i]
+            && v.is_finite()
+            && inks.is_none_or(|c| c.get(i) != Some(&0))
+        {
+            if v < lo {
+                (lo, low) = (v, i);
+            }
+            if v > hi {
+                (hi, high) = (v, i);
+            }
+        }
+        i += every;
+    }
+    let (lo, hi) = ((lo, low), (hi, high));
+    (lo.0 <= hi.0).then_some(if low <= high { [lo, hi] } else { [hi, lo] })
+}
 
 /// A line through `points` in its pattern.
 fn stroke(f: &mut Frame, points: &[(f32, f32)], width: f32, color: Color, pattern: Pattern) {
@@ -2789,10 +2813,9 @@ impl Chart {
         let every = (self.per_column(self.dpr) / 8).max(1);
         let series = |values: &[Option<f64>], take: &mut dyn FnMut(f64)| {
             let end = i1.min(values.len().saturating_sub(1));
-            for v in values.get(i0..=end).into_iter().flatten().step_by(every).flatten() {
-                take(*v);
+            for (a, every) in [(i0, every), (end, 1)] {
+                reach(values, None, a, end, every).into_iter().flatten().for_each(|v| take(v.0));
             }
-            values.get(end).copied().flatten().into_iter().for_each(&mut *take);
         };
         if group == Group::Price {
             if let Some(b) = self.joined_bar(i0, i1) {
@@ -3406,15 +3429,19 @@ impl Chart {
             let view = tpo::View { plot: price.plot, column: self.time.bar_spacing as f32, char_width: self.char_width, theme: t, edge_x: &edge_x, y: &y, bars: &self.bars, hovered: pointed.profile, decimals: self.precision() };
             tpo_tags = tpo::paint(f, &view, profiles, &self.tpo_settings);
         }
-        let ribbon_style = |bullish: bool| self.styles.of("ribbon", if bullish { "bull" } else { "bear" });
+        // Looked up once: zoomed far out, thousands of runs are on screen.
+        let ribbon_styles = [("bull", t.ribbon_fast), ("bear", t.ribbon_slow)].map(|(key, theirs)| (self.styles.of("ribbon", key), theirs));
         let mut ribbon = None;
         self.paint_backgrounds(f, i0, i1);
         if !tpo && !foot && !self.hidden.contains("ribbon") {
             let mut ribbon_marks = self.marks(f.dpr);
-            for run in self.ribbon.runs.iter().filter(|run| !ribbon_style(run.bullish).off) {
+            for run in &self.ribbon.runs {
+                let (style, theirs) = &ribbon_styles[usize::from(!run.bullish)];
                 let pts = visible_slice(&run.points, from - 1.0, to + 1.0);
-                let color = if run.bullish { t.ribbon_fast } else { t.ribbon_slow };
-                let color = ribbon_style(run.bullish).color.unwrap_or(color.with_alpha(t.ribbon_fill_alpha));
+                if style.off || pts.is_empty() {
+                    continue;
+                }
+                let color = style.color.unwrap_or(theirs.with_alpha(t.ribbon_fill_alpha));
                 // Bars sharing a pixel: the band a column at a time, as the candles are; drawn run by run,
                 // a crossing every few bars made tens of thousands of bands.
                 let k = self.per_column(f.dpr);
@@ -3432,7 +3459,7 @@ impl Chart {
                 f.band(&upper, &lower, color);
             }
             ribbon_marks.done(f);
-            ribbon = Some([(true, t.ribbon_fast), (false, t.ribbon_slow)].map(|(bullish, theirs)| ribbon_style(bullish).color.unwrap_or(theirs).with_alpha(255)));
+            ribbon = Some(ribbon_styles.map(|(style, theirs)| style.color.unwrap_or(theirs).with_alpha(255)));
         }
         let dpr = f.dpr;
         let (body_dev, wick) = candle_widths(self.time.bar_spacing, dpr);
@@ -3601,11 +3628,12 @@ impl Chart {
                     (LineType::Line, LineStyle::None) => {}
                     (LineType::Line, _) if line.dots => {
                         let color = self.line_color(&study.id, line, index, li);
-                        for (i, v) in line.values.iter().enumerate().take(far.saturating_add(1)).skip(i0) {
-                            let Some(v) = v else { continue };
-                            let c = line.bar_rgba.as_ref().filter(|_| own.color.is_none()).and_then(|b| b.get(i).copied()).map_or(color, |c| self.ink(c));
-                            if c.a > 0 {
-                                f.circle(self.time.x(i as f64) as f32, pane.scale.y(*v) as f32, own.width.unwrap_or(line.width).max(1.0) + 0.5, c);
+                        let bars = line.bar_rgba.as_deref().filter(|_| own.color.is_none());
+                        for (a, b) in Self::runs(i0, far.min(line.values.len().saturating_sub(1)), self.per_column(f.dpr)) {
+                            let Some([first, second]) = reach(&line.values, bars, a, b, 1) else { continue };
+                            for (v, i) in [first, second].into_iter().take(if first.1 == second.1 { 1 } else { 2 }) {
+                                let c = bars.and_then(|b| b.get(i).copied()).map_or(color, |c| self.ink(c));
+                                f.circle(self.time.x(i as f64) as f32, pane.scale.y(v) as f32, own.width.unwrap_or(line.width).max(1.0) + 0.5, c);
                             }
                         }
                     }
@@ -4288,57 +4316,49 @@ impl Chart {
         let end = i1.min(values.len() - 1);
         let mut pts: Vec<(f32, f32)> = Vec::new();
         // Bars sharing a pixel: each column's lowest and highest, in the order they come, draw the same line.
-        let k = if matches!(style, LineStyle::Solid) { self.per_column(f.dpr) } else { 1 };
-        if k > 1 {
-            for (a, b) in Self::runs(i0, end, k) {
-                let x = self.time.x(a as f64) as f32;
-                // The lowest and highest, the one that came first first; a column with no value breaks the line.
-                let (mut lo, mut hi) = ((f64::INFINITY, 0), (f64::NEG_INFINITY, 0));
-                for (i, v) in values[a..=b].iter().enumerate() {
-                    if let Some(v) = *v {
-                        (lo, hi) = (if v < lo.0 { (v, i) } else { lo }, if v > hi.0 { (v, i) } else { hi });
-                    }
-                }
-                if lo.0 > hi.0 {
+        // A line is a whole pixel wide or more: that is a column, however many device pixels it has.
+        for (mut a, b) in Self::runs(i0, end, self.per_column(1.0)) {
+            while a <= b {
+                // Up to where an anchored line starts again, which breaks it: the next part of the column.
+                let to = self.turn_in(style, a + 1, b).map_or(b, |i| i - 1);
+                let found = reach(values, None, a, to, 1);
+                if found.is_none() || self.turn_in(style, a, a).is_some() {
                     stroke(f, &pts, width, color, pattern);
                     pts.clear();
-                    continue;
                 }
-                let (first, second) = if lo.1 <= hi.1 { (lo, hi) } else { (hi, lo) };
-                pts.push((x, scale.y(first.0) as f32));
-                pts.push((x, scale.y(second.0) as f32));
-            }
-            stroke(f, &pts, width, color, pattern);
-            return;
-        }
-        for i in i0..=end {
-            match values[i] {
-                Some(v) => {
-                    if self.turned(style, i) {
-                        stroke(f, &pts, width, color, pattern);
-                        pts.clear();
-                    }
-                    let (x, y) = (self.time.x(i as f64) as f32, scale.y(v) as f32);
+                if let Some([first, second]) = found {
+                    let x = self.time.x((a + to) as f64 / 2.0) as f32;
+                    let y = scale.y(first.0) as f32;
                     if let (LineStyle::Step, Some(&(_, py))) = (style, pts.last()) {
                         pts.push((x, py));
                     }
                     pts.push((x, y));
+                    let other = scale.y(second.0) as f32;
+                    if (other - y).abs() * f.dpr > 0.25 {
+                        pts.push((x, other));
+                    }
                 }
-                None => {
-                    stroke(f, &pts, width, color, pattern);
-                    pts.clear();
-                }
+                a = to + 1;
             }
         }
         stroke(f, &pts, width, color, pattern);
     }
 
-    /// Whether an anchored line starts again at bar `i`.
-    fn turned(&self, style: LineStyle, i: usize) -> bool {
-        let LineStyle::Anchored(anchor, shift) = style else { return false };
+    /// The first of bars `a..=b` an anchored line starts again at. Most have none, which the two ends
+    /// tell: the date of every bar on a chart zoomed far out was more than a frame has.
+    fn turn_in(&self, style: LineStyle, a: usize, b: usize) -> Option<usize> {
+        let LineStyle::Anchored(anchor, shift) = style else { return None };
         // Where its values came from, before they were moved.
-        let Some(i) = i.checked_add_signed(-shift) else { return false };
-        i > 0 && i < self.candles.len() && anchor_period(self.candles[i - 1].open_time, anchor) != anchor_period(self.candles[i].open_time, anchor)
+        let (from, to) = ((a as isize - shift).max(1) as usize, (b as isize - shift).min(self.candles.len() as isize - 1));
+        if to < from as isize {
+            return None;
+        }
+        let period = |i: usize| anchor_period(self.candles[i].open_time, anchor);
+        let before = period(from - 1);
+        if period(to as usize) == before {
+            return None;
+        }
+        (from..=to as usize).find(|&i| period(i) != before).map(|i| i.saturating_add_signed(shift))
     }
 
     /// A level the line only names: a short stub and its label beside the newest
@@ -4401,15 +4421,16 @@ impl Chart {
             top.clear();
             bottom.clear();
         };
-        let k = if matches!(anchored, LineStyle::Anchored(..)) { 1 } else { self.per_column(f.dpr) };
-        for (i, _) in Self::runs(i0, far.min(a.len().min(b.len()) - 1), k) {
+        for (i, last) in Self::runs(i0, far.min(a.len().min(b.len()) - 1), self.per_column(1.0)) {
+            let turn = self.turn_in(anchored, i, last);
+            let i = turn.unwrap_or(i);
             let (Some(x), Some(y)) = (a[i], b[i]) else {
                 flush(f, &mut top, &mut bottom, above);
                 continue;
             };
-            let px = self.time.x(i as f64) as f32;
+            let px = self.time.x((i + last) as f64 / 2.0) as f32;
             let point = ((px, scale.y(x) as f32), (px, scale.y(y) as f32));
-            if self.turned(anchored, i) {
+            if turn.is_some() {
                 flush(f, &mut top, &mut bottom, above);
             }
             if (x >= y) != above && !top.is_empty() {
@@ -4625,26 +4646,25 @@ impl Chart {
     #[allow(clippy::too_many_arguments)]
     #[allow(clippy::too_many_arguments)]
     fn paint_histogram(&self, f: &mut Frame, scale: &PriceScale, values: &[Option<f64>], i0: usize, i1: usize, body: f32, owner: &str, color: Option<Color>, bars: Option<&[u32]>) {
-        let zero = scale.y(0.0) as f32;
         let w = (body * 0.7).max(1.0 / f.dpr);
         let (above, below) = match color {
             Some(c) => (c.with_alpha(0x99), c.with_alpha(0x99)),
             None => (self.styles.color(owner, "histogram", self.theme.study_up.with_alpha(0x80)), self.styles.color(owner, "histogramDown", self.theme.study_down.with_alpha(0x80))),
         };
         let mut marks = self.marks(f.dpr);
-        for (i, v) in values.iter().enumerate().take(i1.saturating_add(1)).skip(i0) {
-            let Some(v) = *v else { continue };
-            let y = scale.y(v) as f32;
-            let x = f.snap(self.time.x(i as f64) as f32);
+        // Bars sharing a pixel: from the lowest of a column to the highest, in the colour of the later of those past zero.
+        for (a, b) in Self::runs(i0, i1.min(values.len().saturating_sub(1)), self.per_column(f.dpr)) {
+            let Some([first, second]) = reach(values, bars, a, b, 1) else { continue };
+            let (lo, hi) = (first.0.min(second.0).min(0.0), first.0.max(second.0).max(0.0));
+            let (v, i) = if second.0 == lo || second.0 == hi { second } else { first };
             let ink = match bars.and_then(|b| b.get(i).copied()) {
-                Some(0) => continue,
                 Some(1) => above,
                 Some(2) => below,
                 Some(c) => Color::rgba(c),
                 None if v >= 0.0 => above,
                 None => below,
             };
-            marks.add(f, x, y, zero, w, ink);
+            marks.add(f, f.snap(self.time.x(a as f64) as f32), scale.y(hi) as f32, scale.y(lo) as f32, w, ink);
         }
         marks.done(f);
     }
@@ -8569,7 +8589,7 @@ mod tests {
             let mut c = Chart::new(ChartTimeframe::M1);
             c.resize(1_600.0, 600.0, 1.0);
             c.set_styles(&format!("chart/minSpacing={spacing}"));
-            c.set_studies("rsi:14");
+            c.set_studies("rsi:14,ema:20,bb:20:2,vwap,macd:12:26:9");
             c.set_candles(bars.iter().cycle().take(200_000).enumerate().map(|(i, b)| Candle { open_time: 1_700_000_000_000 + i as i64 * 60_000, ..*b }).collect());
             c.render(1_800_000_000_000);
             for _ in 0..200 {
@@ -8579,7 +8599,7 @@ mod tests {
             let (i0, i1) = c.visible_indices(0.0);
             let (lo, hi) = c.pane_extent(Group::Price, i0, i1);
             let low = c.candles[i0..=i1].iter().map(|b| b.low).fold(f64::INFINITY, f64::min);
-            assert_eq!(lo, low, "the lowest bar under the view at {spacing}");
+            assert!(lo <= low, "the lowest bar under the view at {spacing}");
             assert!(hi >= c.candles[i0..=i1].iter().map(|b| b.high).fold(0.0, f64::max));
             (vertices, i1 - i0)
         };
@@ -8587,6 +8607,45 @@ mod tests {
         let (far, many) = drawn("0.005");
         assert!(many > 150_000 && few < 4_000, "{many} bars on screen, then {few}");
         assert!(far < near, "{far} vertices for {many} bars, {near} for {few}");
+    }
+
+    #[test]
+    fn a_session_line_starts_again_each_day_however_many_bars_share_a_pixel() {
+        let mut c = Chart::new(ChartTimeframe::M1);
+        c.resize(1_600.0, 600.0, 1.0);
+        c.set_styles("chart/minSpacing=0.02");
+        c.set_candles(candles(40_000).into_iter().enumerate().map(|(i, b)| Candle { open_time: 1_700_000_000_000 + i as i64 * 60_000, ..b }).collect());
+        c.render(1_800_000_000_000);
+        for _ in 0..200 {
+            c.wheel(300.0, 200.0, 0.0, 400.0, false);
+        }
+        c.render(1_800_000_000_000);
+        assert!(c.per_column(1.0) > 10);
+
+        // The first bar of a day among any few, as each bar's own date tells it, its line moved along or not.
+        let day = |i: isize| usize::try_from(i).ok().and_then(|i| c.candles.get(i)).map(|b| b.open_time.div_euclid(DAY));
+        for shift in [0_isize, 7, -7] {
+            let new = |i: usize| i as isize - shift > 0 && day(i as isize - shift).is_some_and(|d| day(i as isize - shift - 1) != Some(d));
+            for (a, b) in Chart::runs(0, 40_010, 37).chain(Chart::runs(0, 40_010, 4_000)) {
+                assert_eq!(c.turn_in(LineStyle::Anchored(0, shift), a, b), (a..=b).find(|i| new(*i)), "bars {a}..={b}, {shift} on");
+            }
+        }
+        assert_eq!(c.turn_in(LineStyle::Solid, 0, 39_999), None);
+
+        // Low one day and high the next: a line through both would cross the middle of the pane.
+        let (low, high) = (c.candles[0].low, c.candles[0].high + 1_000.0);
+        let values: Vec<Option<f64>> = c.candles.iter().map(|b| Some(if b.open_time.div_euclid(DAY) % 2 == 0 { low } else { high })).collect();
+        let scale = PriceScale { range: (low, high), ..c.panes[0].scale.clone() };
+        let across = |style: LineStyle| {
+            let mut f = Frame::default();
+            f.begin(1_600.0, 600.0, 1.0, Color::hex(0));
+            c.paint_series(&mut f, &scale, &values, 0, 39_999, Color::hex(0xffffff), 1.0, style, Pattern::Solid);
+            assert!(f.vertex_count() > 1_000);
+            let (top, foot) = (scale.y(high) as f32, scale.y(low) as f32);
+            f.positions.chunks_exact(6).filter(|t| t.iter().skip(1).step_by(2).any(|y| (y - top).abs() < 5.0) && t.iter().skip(1).step_by(2).any(|y| (y - foot).abs() < 5.0)).count()
+        };
+        assert!(across(LineStyle::Solid) >= 20, "a plain line joins them");
+        assert_eq!(across(LineStyle::Anchored(0, 0)), 0, "a session's does not");
     }
 
     #[test]
@@ -9769,7 +9828,7 @@ mod tests {
         let mut c = Chart::new(ChartTimeframe::H1);
         c.resize(1000.0, 600.0, 1.0);
         c.set_candles(candles(6000));
-        c.set_studies("ema:200,sma:50,bb:20:2,rsi:14,stochrsi:14:14:3:3,macd:12:26:9,atr:14,keltner:20:2:10,ichimoku:9:26:52:26,vwap:0:1:2:3");
+        c.set_studies("ema:200,sma:50,bb:20:2,rsi:14,stochrsi:14:14:3:3,macd:12:26:9,atr:14,keltner:20:2:10,ichimoku:9:26:52:26,vwap:0:1:2:3,vwap:0:1:0:0:0:5");
         let last = *c.candles().last().unwrap();
         let tick = |close: f64| LiveBar { open_time: last.open_time + HOUR, open: 400.0, high: 420.0, low: 380.0, close, volume: 50.0, closed: false };
         c.set_live(Some(tick(400.0)));
@@ -9777,7 +9836,7 @@ mod tests {
         for (k, close) in [410.0, 385.5, 419.0].into_iter().enumerate() {
             c.set_live(Some(tick(close)));
             c.render(1_000 * (k as i64 + 1));
-            assert!(c.tails.iter().any(|t| *t < 6000 / 2), "worked out over the last bars");
+            assert!(c.tails[1..].iter().all(|t| *t < 6000 / 2), "each but the longest average over the last bars, those whose lines run on ahead too: {:?}", c.tails);
             let inputs = c.study_inputs();
             for (spec, study) in c.study_specs.iter().zip(&c.studies) {
                 let whole = compute_study_with(spec, &c.bars, &inputs);

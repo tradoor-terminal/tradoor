@@ -215,20 +215,30 @@ impl Frame {
     }
 
     pub fn triangle(&mut self, a: (f32, f32), b: (f32, f32), c: (f32, f32), color: Color) {
-        if color.a == 0 {
+        self.corners(&[a.0, a.1, b.0, b.1, c.0, c.1], color);
+    }
+
+    /// Four corners as two triangles, `b` and `c` the ones they share.
+    fn quad(&mut self, a: (f32, f32), b: (f32, f32), c: (f32, f32), d: (f32, f32), color: Color) {
+        self.corners(&[a.0, a.1, b.0, b.1, c.0, c.1, b.0, b.1, d.0, d.1, c.0, c.1], color);
+    }
+
+    /// Whole triangles of one colour, stored in one go: a busy frame has a hundred thousand of them.
+    fn corners(&mut self, at: &[f32], c: Color) {
+        if c.a == 0 {
             return;
         }
-        self.vertex(a.0, a.1, color);
-        self.vertex(b.0, b.1, color);
-        self.vertex(c.0, c.1, color);
+        let n = at.len() / 2;
+        self.positions.extend_from_slice(at);
+        self.colors.extend_from_slice(&[[c.r, c.g, c.b, c.a]; 6].as_flattened()[..n * 4]);
+        self.batches.last_mut().unwrap().count += n as u32;
     }
 
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: Color) {
         if w <= 0.0 || h <= 0.0 {
             return;
         }
-        self.triangle((x, y), (x + w, y), (x, y + h), color);
-        self.triangle((x + w, y), (x + w, y + h), (x, y + h), color);
+        self.quad((x, y), (x + w, y), (x, y + h), (x + w, y + h), color);
     }
 
     /// A rectangle fading from `top` at its upper edge to `bottom` at its lower.
@@ -268,13 +278,13 @@ impl Frame {
 
     pub fn line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, color: Color) {
         let (dx, dy) = (x1 - x0, y1 - y0);
-        let len = dx.hypot(dy);
+        // Pixels, whose squares fit: `hypot` guards against those that do not, at several times the cost.
+        let len = (dx * dx + dy * dy).sqrt();
         if len == 0.0 || !len.is_finite() || self.beyond((x0, y0), (x1, y1), width) {
             return;
         }
         let (nx, ny) = (-dy / len * width / 2.0, dx / len * width / 2.0);
-        self.triangle((x0 + nx, y0 + ny), (x1 + nx, y1 + ny), (x0 - nx, y0 - ny), color);
-        self.triangle((x1 + nx, y1 + ny), (x1 - nx, y1 - ny), (x0 - nx, y0 - ny), color);
+        self.quad((x0 + nx, y0 + ny), (x1 + nx, y1 + ny), (x0 - nx, y0 - ny), (x1 - nx, y1 - ny), color);
     }
 
     /// A line with soft edges where `smooth` is on and it is slanted; see `smooth`.
@@ -391,7 +401,7 @@ impl Frame {
     }
 
     /// A line's points where more than two of them fall on each pixel column, less those that would not
-    /// show: of a column its first, the furthest up and down, and its last. None: as few as they come.
+    /// show: of a column the furthest up and down, in the order they come. None: as few as they come.
     fn thinned(&self, points: &[(f32, f32)]) -> Option<Vec<(f32, f32)>> {
         let (first, last) = (points.first()?, points.last()?);
         if points.len() as f32 <= 2.0 + 2.1 * self.dpr * (last.0 - first.0).abs() {
@@ -403,7 +413,7 @@ impl Frame {
         for w in points.windows(2) {
             let (a, b) = (w[0], w[1]);
             if (a.0 * self.dpr) as i32 != (b.0 * self.dpr) as i32 {
-                out.extend([reach.0, reach.1, a, b]);
+                out.extend([reach.0, reach.1]);
                 reach = (b, b);
             } else {
                 let (lo, hi) = (reach.0.1.min(reach.1.1), reach.0.1.max(reach.1.1));
@@ -498,8 +508,7 @@ impl Frame {
             if i + 1 < n && (upper[i].0 - upper[j].0).abs() * self.dpr < 0.95 && (upper[i].0 - upper[i - 1].0).abs() * self.dpr < 0.48 {
                 continue;
             }
-            self.triangle(upper[j], lower[j], upper[i], color);
-            self.triangle(upper[i], lower[j], lower[i], color);
+            self.quad(upper[j], lower[j], upper[i], lower[i], color);
             j = i;
         }
     }
