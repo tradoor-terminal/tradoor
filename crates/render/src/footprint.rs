@@ -66,15 +66,16 @@ pub struct Options {
     pub mode: Mode,
     /// The rows that hold most of the bar's volume, outlined.
     pub value_area: bool,
-    /// What each bar came to, in a table under the bars.
-    pub stats: bool,
+    /// What each bar came to, in a table under the bars: a bit for each of
+    /// `TABLE_ROWS` shown, none for no table.
+    pub stats: u8,
     /// Every visible bar summed by price, drawn against the right edge.
     pub profile: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { mode: Mode::default(), value_area: true, stats: true, profile: true }
+        Self { mode: Mode::default(), value_area: true, stats: ALL_ROWS, profile: true }
     }
 }
 
@@ -126,7 +127,9 @@ const VALUE_AREA: f64 = 0.7;
 const PROFILE_SHARE: f32 = 0.12;
 /// The table under the bars, a row a figure. The extremes are read at each
 /// minute's close, so they are near the true ones, not the true ones.
-pub const TABLE_ROWS: [&str; 4] = ["Vol", "Delta", "Delta Max ≈", "Delta Min ≈"];
+pub const TABLE_ROWS: [&str; 5] = ["Vol", "Delta", "Delta %", "Delta Max ≈", "Delta Min ≈"];
+/// Every one of them shown.
+pub const ALL_ROWS: u8 = (1 << TABLE_ROWS.len()) - 1;
 /// How tall one row of that table stands, until the reader drags its top edge:
 /// small, as the bars are what it stands under.
 pub const TABLE_ROW: f32 = 14.0;
@@ -142,14 +145,19 @@ pub fn table_row(row: f32) -> f32 {
     row.within(TABLE_ROW_RANGE.0, TABLE_ROW_RANGE.1)
 }
 
+/// The rows shown, each its place in `TABLE_ROWS`, top to bottom.
+fn shown(stats: u8) -> impl Iterator<Item = usize> {
+    (0..TABLE_ROWS.len()).filter(move |r| stats >> r & 1 == 1)
+}
+
 /// The row height that makes the table `height` tall on a plot `plot_h` tall, as near as it goes.
-pub fn table_row_for(height: f32, plot_h: f32) -> f32 {
-    table_row(height.min(plot_h * TABLE_SHARE) / TABLE_ROWS.len() as f32)
+pub fn table_row_for(height: f32, plot_h: f32, stats: u8) -> f32 {
+    table_row(height.min(plot_h * TABLE_SHARE) / stats.count_ones().max(1) as f32)
 }
 
 /// How tall the table under the bars stands, which the price scale keeps clear.
-pub fn table_height(row: f32, plot_h: f32) -> f32 {
-    (row * TABLE_ROWS.len() as f32).min(plot_h * TABLE_SHARE)
+pub fn table_height(row: f32, plot_h: f32, stats: u8) -> f32 {
+    (row * stats.count_ones() as f32).min(plot_h * TABLE_SHARE)
 }
 
 /// What the chart lends the painter: where things go, and what they look like.
@@ -290,6 +298,16 @@ fn signed_in(v: f64, most: usize) -> String {
     if v > 0.0 && most >= 3 { format!("+{}", figures(v, most)) } else { figures(v, most) }
 }
 
+/// A share in whole per cent: tight, without its plus, then without its sign for per cent.
+fn percent(v: f64, most: usize) -> String {
+    let whole = tradoor_core::format::fixed(v, 0);
+    // A share that rounds to nothing has no side.
+    if whole == "0" || whole == "-0" {
+        return if most >= 2 { "0%".into() } else { "0".into() };
+    }
+    format!("{}{whole}{}", if v > 0.0 && most >= 3 { "+" } else { "" }, if most >= 2 { "%" } else { "" })
+}
+
 /// The bars in view, each at its logical index, their levels put onto rows of
 /// `step` — the same for every bar on screen.
 pub fn paint(f: &mut Frame, view: &View<'_>, bars: &[(f64, &Bar)], options: Options, step: f64) {
@@ -322,7 +340,7 @@ pub fn paint(f: &mut Frame, view: &View<'_>, bars: &[(f64, &Bar)], options: Opti
     }
     // Numbers are written after every fill, so the table's background would not
     // hide what the bars write: they stop at its top themselves.
-    let above = Rect { h: view.plot.h - if options.stats { view.table } else { 0.0 }, ..view.plot };
+    let above = Rect { h: view.plot.h - if options.stats != 0 { view.table } else { 0.0 }, ..view.plot };
 
     for (x, bar) in &rows {
         // A cell is filled against the loudest level of ITS OWN bar. Against
@@ -532,8 +550,8 @@ pub fn paint(f: &mut Frame, view: &View<'_>, bars: &[(f64, &Bar)], options: Opti
         }
     }
 
-    if options.stats {
-        table(f, view, &rows);
+    if options.stats != 0 {
+        table(f, view, &rows, options.stats);
     }
 }
 
@@ -570,34 +588,39 @@ fn on_or_past(view: &View<'_>, text: &str, bar: f32, room: f32, row: f32) -> Opt
 /// What each bar came to, in a table along the foot of the plot: a row a
 /// figure, a cell a bar, under the bar it belongs to. Each row is shaded
 /// against its own loudest on screen, so a big bar stands out of its row.
-fn table(f: &mut Frame, view: &View<'_>, rows: &[(f32, Bar)]) {
+fn table(f: &mut Frame, view: &View<'_>, rows: &[(f32, Bar)], stats: u8) {
     let t = view.theme;
-    let row = view.table / TABLE_ROWS.len() as f32;
+    let row = view.table / stats.count_ones() as f32;
     let top = view.plot.bottom() - view.table;
     f.rect(view.plot.x, top, view.plot.w, view.table, t.background);
     f.hline(view.plot.x, view.plot.right(), top, 1.0, t.border);
     // A grip in the middle of the top edge: it is there to be dragged.
     f.rect(view.plot.x + view.plot.w / 2.0 - 14.0, top - 1.0, 28.0, 3.0, t.text.with_alpha(110));
     let size = (row * 0.7).min(TABLE_TEXT);
-    // A bar's figures: volume, delta, the most and the least the delta reached.
+    // A bar's figures: volume, delta, delta %, the most and the least the delta reached.
     // A cell the bar's width and its row's height, a pixel apart once there is
     // room, so each bar's figure reads as its own even zoomed far out.
     let gap = if view.bar_spacing >= 4.0 { 1.0 } else { 0.0 };
     let row_gap = if row >= 8.0 { 1.0 } else { 0.0 };
     let cell = |x: f32| (x - view.bar_spacing / 2.0 + gap / 2.0, view.bar_spacing - gap);
-    let bars: Vec<(f32, [f64; 4])> = rows
+    let bars: Vec<(f32, [f64; 5])> = rows
         .iter()
         .map(|(x, bar)| {
             let (bought, sold) = bar.levels.iter().fold((0.0, 0.0), |(b, s), (_, buy, sell)| (b + buy, s + sell));
             let volume = bought + sold;
             let delta = bought - sold;
-            (*x, [volume, delta, bar.max_delta.max(0.0), bar.min_delta.min(0.0)])
+            let share = if volume > 0.0 { delta / volume * 100.0 } else { 0.0 };
+            (*x, [volume, delta, share, bar.max_delta.max(0.0), bar.min_delta.min(0.0)])
         })
         .collect();
-    let written = |v: f64, r: usize, most: usize| if r == 0 { figures(v, most) } else { signed_in(v, most) };
-    for (r, _) in TABLE_ROWS.iter().enumerate() {
+    let written = |v: f64, r: usize, most: usize| match r {
+        0 => figures(v, most),
+        2 => percent(v, most),
+        _ => signed_in(v, most),
+    };
+    for (at, r) in shown(stats).enumerate() {
         let loudest = bars.iter().map(|(_, v)| v[r].abs()).fold(0.0_f64, f64::max);
-        let y = top + r as f32 * row;
+        let y = top + at as f32 * row;
         // Every bar's figure in the row or none, at one size: a figure here and
         // there, wherever a short one happened to fit, reads as a gap in the data.
         let width = cell(0.0).1;
@@ -621,14 +644,18 @@ fn table(f: &mut Frame, view: &View<'_>, rows: &[(f32, Bar)]) {
 }
 
 /// The table's row names, in the price scale beside it, `height` tall from `top`:
-/// the plot is left whole to the bars' figures.
-pub fn table_names(f: &mut Frame, theme: &Theme, axis: Rect, top: f32, height: f32, font: f32) {
-    let row = height / TABLE_ROWS.len() as f32;
+/// the plot is left whole to the bars' figures. All at one size, the longest
+/// of every row fitting the scale, so hiding a row resizes none.
+/// `share` is the font's character width for its size.
+pub fn table_names(f: &mut Frame, theme: &Theme, axis: Rect, (top, height): (f32, f32), font: f32, share: f32, stats: u8) {
+    let row = height / stats.count_ones() as f32;
     if row < NUMBER_HEIGHT {
         return;
     }
-    for (r, name) in TABLE_ROWS.iter().enumerate() {
-        f.text(axis.x + 6.0, top + r as f32 * row + row / 2.0, (*name).to_string(), theme.text.with_alpha(190), Align::Left, Baseline::Middle, (row * 0.7).min(font), None, Some(axis));
+    let longest = TABLE_ROWS.iter().map(|name| name.chars().count()).max().unwrap_or(1) as f32;
+    let size = (row * 0.7).min(font).min((axis.w - 8.0) / (longest * share));
+    for (at, r) in shown(stats).enumerate() {
+        f.text(axis.x + 6.0, top + at as f32 * row + row / 2.0, TABLE_ROWS[r].to_string(), theme.text.with_alpha(190), Align::Left, Baseline::Middle, size, None, Some(axis));
     }
 }
 
@@ -761,7 +788,7 @@ mod tests {
         let y = |p: f64| 300.0 - ((p.ln() - 84_000f64.ln()) * 100_000.0) as f32;
         let bar = Bar { time: 0, levels: vec![(84_000.0, 1.0, 2.0), (84_001.0, 3.0, 1.0), (84_002.0, 2.0, 2.0)], ..Default::default() };
         let view = View { dpr: 1.0, plot, bar_spacing: 30.0, table: 0.0, char_width: 6.0, theme: &theme, x: &x, y: &y };
-        paint(&mut f, &view, &[(0.0, &bar)], Options { mode: Mode::Split, value_area: false, stats: false, profile: false }, 1.0);
+        paint(&mut f, &view, &[(0.0, &bar)], Options { mode: Mode::Split, value_area: false, stats: 0, profile: false }, 1.0);
         // A dollar at 84,000 is about a pixel on this scale, so every vertex
         // sits within a few pixels of the levels — not spread over the plot.
         let ys: Vec<f32> = f.positions.chunks_exact(2).map(|p| p[1]).collect();
@@ -781,7 +808,7 @@ mod tests {
         // One row, because the grid the screen shares is coarser than the
         // minute's own range. It is still a minute that traded.
         let bar = Bar { time: 0, levels: vec![(100.0, 2.0, 1.0)], ..Default::default() };
-        paint(&mut f, &view, &[(0.0, &bar)], Options { mode: Mode::Split, value_area: false, stats: false, profile: false }, 1.0);
+        paint(&mut f, &view, &[(0.0, &bar)], Options { mode: Mode::Split, value_area: false, stats: 0, profile: false }, 1.0);
         assert!(f.vertex_count() > 0, "a hole where there was trade is worse than a coarse row");
     }
 
@@ -796,7 +823,7 @@ mod tests {
         let view = View { dpr: 1.0, plot, bar_spacing: 80.0, table: 0.0, char_width: 6.0, theme: &theme, x: &x, y: &y };
         // One level traded a hundred coins, the next a fiftieth of that.
         let bar = Bar { time: 0, levels: vec![(100.0, 100.0, 0.02), (101.0, 0.02, 0.02)], ..Default::default() };
-        paint(&mut f, &view, &[(0.0, &bar)], Options { mode: Mode::Split, value_area: false, stats: false, profile: false }, 1.0);
+        paint(&mut f, &view, &[(0.0, &bar)], Options { mode: Mode::Split, value_area: false, stats: 0, profile: false }, 1.0);
         let colour_of = |text: &str| f.texts.iter().find(|t| t.text == text).map(|t| t.color);
         let black = Color::hex(0x0f0f0f);
         let white = Color::hex(0xf2f5f2);
@@ -850,7 +877,7 @@ mod tests {
         // One bar trades in hundreds, the next in tenths.
         let busy = Bar { time: 0, levels: vec![(100.0, 400.0, 100.0), (101.0, 50.0, 200.0)], ..Default::default() };
         let quiet = Bar { time: 60_000, levels: vec![(100.0, 0.4, 0.1), (101.0, 0.05, 0.2)], ..Default::default() };
-        paint(&mut f, &view, &[(0.0, &busy), (1.0, &quiet)], Options { mode: Mode::Split, value_area: false, stats: false, profile: false }, 1.0);
+        paint(&mut f, &view, &[(0.0, &busy), (1.0, &quiet)], Options { mode: Mode::Split, value_area: false, stats: 0, profile: false }, 1.0);
         // The strongest cell of each bar carries the same weight on screen.
         let alphas: Vec<u8> = f.colors.chunks_exact(4).map(|c| c[3]).collect();
         let strongest = *alphas.iter().max().unwrap();
@@ -870,7 +897,7 @@ mod tests {
             let x = |l: f64| 200.0 + l as f32;
             let y = |p: f64| 300.0 - (p as f32 - 99.0) * 100.0;
             let view = View { dpr: 1.0, plot, bar_spacing: 80.0, table: 0.0, char_width: 6.0, theme: &theme, x: &x, y: &y };
-            paint(&mut f, &view, &[(0.0, &bar())], Options { mode, value_area: false, stats: false, profile: false }, 1.0);
+            paint(&mut f, &view, &[(0.0, &bar())], Options { mode, value_area: false, stats: 0, profile: false }, 1.0);
             f.texts.iter().map(|t| t.text.clone()).collect::<Vec<_>>()
         };
         // The lowest level was 1 bought against 4 sold.
@@ -889,7 +916,7 @@ mod tests {
         let x = |l: f64| 200.0 + l as f32;
         let y = |p: f64| 300.0 - (p as f32 - 99.0) * 100.0;
         let view = View { dpr: 1.0, plot, bar_spacing: 90.0, table: 0.0, char_width: 6.0, theme: &theme, x: &x, y: &y };
-        paint(&mut f, &view, &[(0.0, &bar())], Options { mode: Mode::BidAsk, value_area: false, stats: false, profile: false }, 1.0);
+        paint(&mut f, &view, &[(0.0, &bar())], Options { mode: Mode::BidAsk, value_area: false, stats: 0, profile: false }, 1.0);
         let wrote: Vec<String> = f.texts.iter().map(|t| t.text.clone()).collect();
         // The lowest level: 4 sold, 1 bought; written in that order, left to right.
         let sold = f.texts.iter().find(|t| t.text == "4.00").expect("what was sold");
@@ -911,7 +938,7 @@ mod tests {
         let view = View { dpr: 1.0, plot, bar_spacing: 30.0, table: 0.0, char_width: 6.0, theme: &theme, x: &x, y: &y };
         assert!(compact(30.0));
         let busy = Bar { time: 0, levels: vec![(100.0, 27_000_000.0, 4_000_000.0), (101.0, 1_000_000.0, 8_000_000.0)], ..Default::default() };
-        paint(&mut f, &view, &[(0.0, &busy)], Options { mode: Mode::BidAsk, value_area: true, stats: false, profile: false }, 1.0);
+        paint(&mut f, &view, &[(0.0, &busy)], Options { mode: Mode::BidAsk, value_area: true, stats: 0, profile: false }, 1.0);
         assert!(!f.texts.is_empty(), "small numbers rather than none");
         assert!(f.texts.iter().all(|t| t.size >= SMALLEST_NUMBER), "never smaller than can be read");
     }
@@ -928,7 +955,7 @@ mod tests {
         // One bar whose figures are short and one whose figures are long.
         let short_bar = Bar { time: 0, levels: vec![(100.0, 1.0, 1.0)], ..Default::default() };
         let long_bar = Bar { time: 1, levels: vec![(100.0, 4_420_000.0, 1_130_000.0)], max_delta: 3_290_000.0, min_delta: -1_170_000.0 };
-        paint(&mut f, &view, &[(0.0, &short_bar), (1.0, &long_bar)], Options { mode: Mode::Delta, value_area: false, stats: true, profile: false }, 1.0);
+        paint(&mut f, &view, &[(0.0, &short_bar), (1.0, &long_bar)], Options { mode: Mode::Delta, value_area: false, stats: ALL_ROWS, profile: false }, 1.0);
         for name in TABLE_ROWS {
             let row_y = f.texts.iter().find(|t| t.text == name).map(|t| t.y);
             let Some(row_y) = row_y else { continue };
@@ -952,7 +979,7 @@ mod tests {
             let y = |p: f64| 300.0 - (p as f32 - 99.0) * 6.0;
             let view = View { dpr: 1.0, plot, bar_spacing: 8.0, table: 0.0, char_width: 6.0, theme: &theme, x: &x, y: &y };
             let busy = Bar { time: 0, levels: (0..20).map(|i| (100.0 + f64::from(i), if i % 3 == 0 { 30.0 } else { 1.0 }, 2.0)).collect(), ..Default::default() };
-            paint(&mut f, &view, &[(0.0, &busy)], Options { mode, value_area: true, stats: false, profile: false }, 1.0);
+            paint(&mut f, &view, &[(0.0, &busy)], Options { mode, value_area: true, stats: 0, profile: false }, 1.0);
             assert!(f.texts.is_empty(), "{mode:?}: no numbers on a few pixels");
             // A cell is two triangles, two for Split's halves; an outline would add four thin rectangles more.
             let cells = if mode == Mode::Split { 2 } else { 1 };
@@ -971,7 +998,7 @@ mod tests {
         let y = |p: f64| 300.0 - (p as f32 - 99.0) * 70.0;
         let view = View { dpr: 1.0, plot, bar_spacing: 80.0, table: 0.0, char_width: 6.0, theme: &theme, x: &x, y: &y };
         let (one, two) = (bar(), bar());
-        paint(&mut f, &view, &[(0.0, &one), (1.0, &two)], Options { mode: Mode::Delta, value_area: false, stats: false, profile: true }, 1.0);
+        paint(&mut f, &view, &[(0.0, &one), (1.0, &two)], Options { mode: Mode::Delta, value_area: false, stats: 0, profile: true }, 1.0);
         // Both bars summed: 10, 6 and 17 by price, against the right edge.
         for total in [10.0, 6.0, 17.0] {
             let text = short(total);
@@ -988,7 +1015,7 @@ mod tests {
         let x = |l: f64| 200.0 + l as f32;
         let y = |p: f64| 300.0 - (p as f32 - 99.0) * 100.0;
         let view = View { dpr: 1.0, plot, bar_spacing: 80.0, table: 0.0, char_width: 6.0, theme: &theme, x: &x, y: &y };
-        paint(&mut f, &view, &[(0.0, &bar())], Options { mode: Mode::Cluster, value_area: false, stats: false, profile: false }, 1.0);
+        paint(&mut f, &view, &[(0.0, &bar())], Options { mode: Mode::Cluster, value_area: false, stats: 0, profile: false }, 1.0);
         let s = slot(200.0, 80.0);
         let loudest = bar().levels.iter().map(|(_, b, s)| b + s).fold(0.0_f64, f64::max);
         for (_, buy, sell) in &bar().levels {
@@ -1013,7 +1040,7 @@ mod tests {
             // A hundred pixels to the price, so the rows are tall.
             let y = |p: f64| 300.0 - (p as f32 - 99.0) * 100.0;
             let view = View { dpr: 1.0, plot, bar_spacing: spacing, table: 0.0, char_width: 6.0, theme: &theme, x: &x, y: &y };
-            paint(&mut f, &view, &[(0.0, &bar())], Options { mode: Mode::Split, value_area: false, stats: false, profile: false }, 1.0);
+            paint(&mut f, &view, &[(0.0, &bar())], Options { mode: Mode::Split, value_area: false, stats: 0, profile: false }, 1.0);
             f
         };
         let wide = paint_at(80.0);
@@ -1070,12 +1097,12 @@ mod tests {
         f.begin(400.0, 300.0, 1.0, theme.background);
         let x = |l: f64| 200.0 + l as f32;
         let y = |p: f64| 200.0 - (p as f32 - 99.0) * 40.0;
-        let view = View { dpr: 1.0, plot, bar_spacing: 80.0, table: table_height(TABLE_ROW, plot.h), char_width: 6.0, theme: &theme, x: &x, y: &y };
+        let view = View { dpr: 1.0, plot, bar_spacing: 80.0, table: table_height(TABLE_ROW, plot.h, ALL_ROWS), char_width: 6.0, theme: &theme, x: &x, y: &y };
         // Eleven bought and five and a half sold; on the way the delta reached six and fell to minus one.
         let bar = Bar { max_delta: 6.0, min_delta: -1.0, ..bar() };
-        paint(&mut f, &view, &[(0.0, &bar)], Options { mode: Mode::Delta, value_area: false, stats: true, profile: false }, 1.0);
+        paint(&mut f, &view, &[(0.0, &bar)], Options { mode: Mode::Delta, value_area: false, stats: ALL_ROWS, profile: false }, 1.0);
         let texts: Vec<&str> = f.texts.iter().map(|t| t.text.as_str()).collect();
-        for figure in ["16.5", "+5.50", "+6.00", "-1.00"] {
+        for figure in ["16.5", "+5.50", "+33%", "+6.00", "-1.00"] {
             assert!(texts.contains(&figure), "{figure} is written: {texts:?}");
         }
         assert_eq!([short(1_366_000_000.0), short(-2_191_000_000.0), short(999_400_000.0)], ["1.37B", "-2.19B", "999M"], "past a thousand million, in B");
@@ -1085,10 +1112,35 @@ mod tests {
     }
 
     #[test]
+    fn the_table_holds_only_the_rows_left_shown() {
+        let theme = Theme::default();
+        let plot = Rect { x: 0.0, y: 0.0, w: 400.0, h: 300.0 };
+        let x = |l: f64| 200.0 + l as f32;
+        let y = |p: f64| 200.0 - (p as f32 - 99.0) * 40.0;
+        let bar = Bar { max_delta: 6.0, min_delta: -1.0, ..bar() };
+        // Volume and delta % alone: two rows, one under the other, nothing between them.
+        let stats = 0b00101;
+        let table = table_height(20.0, plot.h, stats);
+        assert_eq!(table, 40.0);
+        let mut f = Frame::default();
+        f.begin(400.0, 300.0, 1.0, theme.background);
+        let view = View { dpr: 1.0, plot, bar_spacing: 80.0, table, char_width: 6.0, theme: &theme, x: &x, y: &y };
+        paint(&mut f, &view, &[(0.0, &bar)], Options { mode: Mode::Delta, value_area: false, stats, profile: false }, 1.0);
+        let written: Vec<(&str, f32)> = f.texts.iter().filter(|t| t.clip == Some(plot)).map(|t| (t.text.as_str(), t.y)).collect();
+        assert_eq!(written, [("16.5", 270.0), ("+33%", 290.0)]);
+        let mut names = Frame::default();
+        names.begin(500.0, 300.0, 1.0, theme.background);
+        table_names(&mut names, &theme, Rect { x: 400.0, y: 0.0, w: 80.0, h: 300.0 }, (260.0, table), 12.0, 0.6, stats);
+        let names: Vec<(&str, f32)> = names.texts.iter().map(|t| (t.text.as_str(), t.y)).collect();
+        assert_eq!(names, [("Vol", 270.0), ("Delta %", 290.0)], "each beside its own figures");
+        assert_eq!([percent(19.4, 3), percent(-41.0, 3), percent(19.4, 2), percent(-41.0, 1), percent(-0.3, 3)], ["+19%", "-41%", "19%", "-41", "0%"]);
+    }
+
+    #[test]
     fn nothing_the_bars_write_reaches_into_the_table() {
         let theme = Theme::default();
         let plot = Rect { x: 0.0, y: 0.0, w: 400.0, h: 300.0 };
-        let table = table_height(TABLE_ROW, plot.h);
+        let table = table_height(TABLE_ROW, plot.h, ALL_ROWS);
         let top = plot.bottom() - table;
         let mut f = Frame::default();
         f.begin(400.0, 300.0, 1.0, theme.background);
@@ -1098,7 +1150,7 @@ mod tests {
         let y = |p: f64| top - (p as f32 - 101.0) * 24.0;
         let view = View { dpr: 1.0, plot, bar_spacing: 80.0, table, char_width: 6.0, theme: &theme, x: &x, y: &y };
         let bar = Bar { levels: vec![(98.0, 7.0, 1.0), (99.0, 6.0, 1.0), (100.0, 5.0, 1.0), (101.0, 4.0, 1.0), (102.0, 3.0, 1.0)], ..Default::default() };
-        paint(&mut f, &view, &[(0.0, &bar)], Options { mode: Mode::Total, value_area: false, stats: true, profile: true }, 1.0);
+        paint(&mut f, &view, &[(0.0, &bar)], Options { mode: Mode::Total, value_area: false, stats: ALL_ROWS, profile: true }, 1.0);
         let table_text = |t: &&crate::paint::TextCmd| t.clip == Some(plot);
         assert_eq!(f.texts.iter().filter(table_text).count(), TABLE_ROWS.len(), "a figure a row, in the table; the names stand in the price scale");
         for text in f.texts.iter().filter(|t| !table_text(t)) {
@@ -1117,23 +1169,24 @@ mod tests {
         let mut f = Frame::default();
         f.begin(500.0, 300.0, 1.0, theme.background);
         let axis = Rect { x: 400.0, y: 0.0, w: 80.0, h: 300.0 };
-        table_names(&mut f, &theme, axis, 244.0, 56.0, 12.0);
+        table_names(&mut f, &theme, axis, (230.0, 70.0), 12.0, 0.6, ALL_ROWS);
         let names: Vec<&str> = f.texts.iter().map(|t| t.text.as_str()).collect();
         assert_eq!(names, TABLE_ROWS);
         assert!(f.texts.iter().all(|t| t.x >= axis.x && t.clip == Some(axis)));
+        assert!(f.texts.iter().all(|t| t.x + t.text.chars().count() as f32 * 0.6 * t.size <= axis.right()), "none is cut by the scale's edge");
         let mut short = Frame::default();
         short.begin(500.0, 300.0, 1.0, theme.background);
-        table_names(&mut short, &theme, axis, 280.0, 20.0, 12.0);
+        table_names(&mut short, &theme, axis, (280.0, 20.0), 12.0, 0.6, ALL_ROWS);
         assert!(short.texts.is_empty(), "rows too short for a name carry none");
     }
 
     #[test]
     fn the_table_stays_within_half_the_plot_and_its_figures_grow_with_it() {
-        assert_eq!(table_height(40.0, 1000.0), 160.0);
-        assert_eq!(table_height(40.0, 300.0), 150.0, "half the plot at most");
-        assert_eq!(table_row_for(10.0, 1000.0), 10.0, "a row as short as still reads");
-        assert_eq!(table_row_for(5000.0, 1000.0), 40.0, "and no taller than this");
-        assert_eq!(table_row_for(5000.0, 300.0), 37.5, "what half the plot allows is what is kept");
+        assert_eq!(table_height(40.0, 1000.0, ALL_ROWS), 200.0);
+        assert_eq!(table_height(40.0, 300.0, ALL_ROWS), 150.0, "half the plot at most");
+        assert_eq!(table_row_for(10.0, 1000.0, ALL_ROWS), 10.0, "a row as short as still reads");
+        assert_eq!(table_row_for(5000.0, 1000.0, ALL_ROWS), 40.0, "and no taller than this");
+        assert_eq!(table_row_for(5000.0, 300.0, ALL_ROWS), 30.0, "what half the plot allows is what is kept");
 
         let theme = Theme::default();
         let plot = Rect { x: 0.0, y: 0.0, w: 400.0, h: 1000.0 };
@@ -1142,8 +1195,8 @@ mod tests {
             f.begin(400.0, 1000.0, 1.0, theme.background);
             let x = |l: f64| 200.0 + l as f32;
             let y = |p: f64| 200.0 - (p as f32 - 99.0) * 40.0;
-            let view = View { dpr: 1.0, plot, bar_spacing: 90.0, table: table_height(row, plot.h), char_width: 6.0, theme: &theme, x: &x, y: &y };
-            paint(&mut f, &view, &[(0.0, &bar())], Options { mode: Mode::Delta, value_area: false, stats: true, profile: false }, 1.0);
+            let view = View { dpr: 1.0, plot, bar_spacing: 90.0, table: table_height(row, plot.h, ALL_ROWS), char_width: 6.0, theme: &theme, x: &x, y: &y };
+            paint(&mut f, &view, &[(0.0, &bar())], Options { mode: Mode::Delta, value_area: false, stats: ALL_ROWS, profile: false }, 1.0);
             f.texts.iter().find(|t| t.text == "16.5").map(|t| t.size).expect("the volume is written")
         };
         assert!(sizes(30.0) > sizes(18.0) && sizes(18.0) > sizes(12.0));

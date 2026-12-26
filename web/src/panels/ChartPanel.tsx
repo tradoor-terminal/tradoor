@@ -29,7 +29,7 @@ import { recordable, recordedMarkets, recordedNow, recorderSettings } from '../l
 type FpKit = typeof import('../lib/fp-kit');
 /** The kit once loaded: a chart shown again has it from its first run. */
 let kitLoaded: FpKit | null = null;
-import { FOOTPRINT_EXTRAS, FOOTPRINT_MODES } from '../workspace/model';
+import { FOOTPRINT_EXTRAS, FOOTPRINT_MODES, FOOTPRINT_STATS, footprintStatOn, toggleFootprintStat } from '../workspace/model';
 import { useDismiss } from '../lib/dismiss';
 import { decimalsOf, formatPrice, marketPrice, mostDecimals } from '../lib/format';
 import type { LastPrice } from '../lib/last-price';
@@ -386,6 +386,9 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   /** A folded toolbar's footprint options, open at this x in it. */
   const [footprintMenu, setFootprintMenu] = createSignal<number | null>(null);
   useDismiss(footprintMenu, () => setFootprintMenu(null));
+  /** The rows of the footprint's table to show, open at this x in the panel. */
+  const [statsMenu, setStatsMenu] = createSignal<number | null>(null);
+  useDismiss(statsMenu, () => setStatsMenu(null));
   useDismiss(menu, () => setMenu(null));
   useDismiss(alertMenu, () => setAlertMenu(null));
   /** The drawing a right-click landed on, and where its menu opens. */
@@ -1301,7 +1304,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
     send({
       t: 'footprintOptions',
       id: sid,
-      value: [props.panel.footprintMode, props.panel.footprintValueArea, props.panel.footprintStats, props.panel.footprintProfile, props.panel.footprintStatsRow ?? '']
+      value: [props.panel.footprintMode, props.panel.footprintValueArea, props.panel.footprintStats, props.panel.footprintProfile, props.panel.footprintStatsRow ?? '', FOOTPRINT_STATS.reduce((bits, s, i) => (props.panel.footprintStatsOff?.includes(s.key) ? bits | (1 << i) : bits), 0)]
         .map((v) => (v === true ? '1' : v === false ? '0' : v))
         .join(';'),
     }),
@@ -2127,9 +2130,28 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
       </select>
       <For each={FOOTPRINT_EXTRAS}>
         {(extra) => (
-          <button class="tb" classList={{ on: props.panel[extra.key] }} data-tip={extra.tip} onClick={() => patchPanel(id, { [extra.key]: !props.panel[extra.key] })}>
-            {tl(extra.label)}
-          </button>
+          <>
+            <button class="tb" classList={{ on: props.panel[extra.key] }} data-tip={extra.tip} onClick={() => patchPanel(id, { [extra.key]: !props.panel[extra.key] })}>
+              {tl(extra.label)}
+            </button>
+            <Show when={extra.key === 'footprintStats'}>
+              <button
+                class="tb fp-rows"
+                aria-label={tl('Show or hide rows')}
+                aria-haspopup="menu"
+                aria-expanded={statsMenu() !== null}
+                data-tip="Show or hide rows"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  const left = e.currentTarget.getBoundingClientRect().left - bar.getBoundingClientRect().left;
+                  setFootprintMenu(null);
+                  setStatsMenu((v) => (v === null ? left : null));
+                }}
+              >
+                <Icon name="chevron" size={10} />
+              </button>
+            </Show>
+          </>
         )}
       </For>
       <input
@@ -2297,6 +2319,24 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
         {(left) => (
           <div class="menu fp-menu" ref={fitMenu} style={{ left: `${left}px`, top: '25px' }} onPointerDown={(e) => e.stopPropagation()}>
             <div class="group">{footprintOptions()}</div>
+          </div>
+        )}
+      </Show>
+
+      <Show when={statsMenu()} keyed>
+        {(left) => (
+          <div class="menu type-menu" role="menu" ref={fitMenu} style={{ left: `${left}px`, top: '25px' }} onPointerDown={(e) => e.stopPropagation()}>
+            <For each={FOOTPRINT_STATS}>
+              {(s) => (
+                <button role="menuitemcheckbox" aria-checked={footprintStatOn(props.panel, s.key)} classList={{ cur: footprintStatOn(props.panel, s.key) }} onClick={() => patchPanel(id, toggleFootprintStat(props.panel, s.key))}>
+                  <span>{tl(s.label)}</span>
+                  {/* Kept in place unticked, so the rows under it do not move. */}
+                  <span class="tick">
+                    <Icon name="check" size={13} stroke={2.2} />
+                  </span>
+                </button>
+              )}
+            </For>
           </div>
         )}
       </Show>

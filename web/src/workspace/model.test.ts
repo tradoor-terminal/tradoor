@@ -2,7 +2,7 @@
 /** Moving panels: onto a group, beside it, and among a strip's tabs. */
 import { assertEquals } from 'jsr:@std/assert@1';
 import { addDocked, dockPanel, undock } from './dock.ts';
-import { defaultWorkspace, inDock, movePanel, newPanel, panelTimeframe, removePanel, shares, tabsOf, validate, type ChartPanelState, type FlowPanelState, type LayoutNode, type SplitNode, type WatchlistPanelState, type WorkspaceDoc } from './model.ts';
+import { defaultWorkspace, FOOTPRINT_STATS, footprintStatOn, inDock, movePanel, newPanel, panelTimeframe, removePanel, shares, tabsOf, toggleFootprintStat, validate, type ChartPanelState, type FlowPanelState, type LayoutNode, type SplitNode, type WatchlistPanelState, type WorkspaceDoc } from './model.ts';
 
 const types = (doc: WorkspaceDoc, n: LayoutNode): string => (n.kind === 'tabs' ? `[${n.panels.map((p) => doc.panels[p]!.type).join(',')}]` : `${n.dir}(${n.children.map((c) => types(doc, c)).join(' ')})`);
 const idOf = (doc: WorkspaceDoc, type: string) => Object.values(doc.panels).find((p) => p.type === type)!.id;
@@ -40,6 +40,26 @@ Deno.test('the height dragged on a footprint table comes back with the layout, i
   assertEquals(row(undefined), undefined, 'a chart saved before there was one has none');
   assertEquals(row(500), undefined);
   assertEquals(row('tall'), undefined);
+});
+
+Deno.test('the rows of a footprint table hide one by one, and come back with the layout', () => {
+  const all = { footprintStats: true };
+  const noPct = toggleFootprintStat(all, 'pct');
+  assertEquals(noPct, { footprintStats: true, footprintStatsOff: ['pct'] });
+  assertEquals(toggleFootprintStat(noPct, 'pct'), { footprintStats: true, footprintStatsOff: [] });
+  const onlyVol = { footprintStats: true, footprintStatsOff: ['delta', 'pct', 'max', 'min'] };
+  assertEquals(toggleFootprintStat(onlyVol, 'vol'), { footprintStats: false, footprintStatsOff: [] }, 'the last one takes the table with it');
+  assertEquals(toggleFootprintStat({ footprintStats: false }, 'vol'), onlyVol, 'one picked with the table off shows alone');
+
+  const back = (saved: object) => {
+    const doc = defaultWorkspace();
+    const chart = Object.values(doc.panels).find((p) => p.type === 'chart')!;
+    const read = validate(JSON.parse(JSON.stringify({ ...doc, panels: { ...doc.panels, [chart.id]: { ...chart, ...saved } } })))!;
+    return read.panels[chart.id] as ChartPanelState;
+  };
+  assertEquals(back({ footprintStatsOff: ['pct', 'nonsense'] }).footprintStatsOff, ['pct']);
+  assertEquals(FOOTPRINT_STATS.every((s) => footprintStatOn(back({}), s.key)), true, 'every row by default');
+  assertEquals(back({ footprintUnit: 'coins' }).footprintUnit, 'coins', 'a chart kept in coins stays in coins');
 });
 
 Deno.test('linked charts share a market and keep their own timeframes; a linked side panel goes by the group', () => {

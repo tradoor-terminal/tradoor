@@ -1591,13 +1591,13 @@ impl Chart {
 
     /// How tall the footprint's table stands on a plot `plot_h` tall: nothing with it off.
     fn footprint_table(&self, plot_h: f32) -> f32 {
-        if self.footprint_options.stats { footprint::table_height(self.footprint_table_row, plot_h) } else { 0.0 }
+        footprint::table_height(self.footprint_table_row, plot_h, self.footprint_options.stats)
     }
 
     /// Where the footprint's table starts, when one is drawn.
     fn table_top(&self) -> Option<f32> {
         let pane = self.panes.first()?;
-        (self.footprint_drawn() && self.footprint_options.stats).then(|| pane.plot.bottom() - self.footprint_table(pane.plot.h))
+        (self.footprint_drawn() && self.footprint_options.stats != 0).then(|| pane.plot.bottom() - self.footprint_table(pane.plot.h))
     }
 
     /// Whether `y` is on the top edge of the footprint's table, which drags.
@@ -1628,17 +1628,19 @@ impl Chart {
     }
 
     /// How a level reads — `split`, `delta`, `total`, `cluster`, `ladder` —
-    /// and what else a column carries, as `mode;va;stats;profile;tableRow`.
+    /// and what else a column carries, as `mode;va;stats;profile;tableRow;hidden`,
+    /// the last a bit for each row of the table left out.
     pub fn set_footprint_options(&mut self, raw: &str) {
         let mut parts = raw.split(';');
         let on = |part: Option<&str>| part != Some("0");
-        let options = footprint::Options {
+        let mut options = footprint::Options {
             mode: footprint::Mode::parse(parts.next().unwrap_or_default()),
             value_area: on(parts.next()),
-            stats: on(parts.next()),
+            stats: if on(parts.next()) { footprint::ALL_ROWS } else { 0 },
             profile: on(parts.next()),
         };
         let row = parts.next().and_then(tradoor_core::format::parse_number).map_or(footprint::TABLE_ROW, |v| footprint::table_row(v as f32));
+        options.stats &= !parts.next().and_then(tradoor_core::format::parse_number).map_or(0, |v| v as u8);
         if self.footprint_options != options || self.footprint_table_row != row {
             self.footprint_options = options;
             self.footprint_table_row = row;
@@ -2366,7 +2368,7 @@ impl Chart {
                 margins.0 = margins.0.min(0.1);
                 // The footprint's table stands along the price pane's foot: the bars keep above it,
                 // with a row's room besides, since a bar's lowest row reaches down past its low.
-                if self.footprint_options.stats {
+                if self.footprint_options.stats != 0 {
                     margins.1 = margins.1.max(f64::from(self.footprint_table(h.max(1.0)) + 24.0) / f64::from(h.max(1.0)));
                 }
             }
@@ -3855,7 +3857,7 @@ impl Chart {
         for (pi, pane) in self.panes.iter().enumerate().filter(|(_, p)| !p.over) {
             let axis = Rect { x: plot_w, y: pane.plot.y, w: self.axis_width, h: pane.plot.h };
             if let Some((top, height)) = table.filter(|_| pi == 0) {
-                footprint::table_names(f, t, axis, top, height, font);
+                footprint::table_names(f, t, axis, (top, height), font, self.char_width / t.font_px.max(1.0), self.footprint_options.stats);
             }
             // A label every 30 to 60 pixels, as dense as the badges between them allow.
             let ticks = ticks::price_ticks(&pane.scale, 30.0, self.least_step(pane.group));
@@ -5026,7 +5028,7 @@ impl Chart {
             // The crosshair, set above, is all a held finger moves.
             Drag::Table { grab } => {
                 if let Some(pane) = self.panes.first() {
-                    self.footprint_table_row = footprint::table_row_for(pane.plot.bottom() - (y - grab), pane.plot.h);
+                    self.footprint_table_row = footprint::table_row_for(pane.plot.bottom() - (y - grab), pane.plot.h, self.footprint_options.stats);
                     self.touch();
                 }
             }
@@ -8919,7 +8921,7 @@ mod tests {
         c.render(1_800_000_000_000);
         let pane = c.panes[0];
         let top = c.table_top().expect("a table");
-        assert_eq!(pane.plot.bottom() - top, footprint::table_height(footprint::TABLE_ROW, pane.plot.h));
+        assert_eq!(pane.plot.bottom() - top, footprint::table_height(footprint::TABLE_ROW, pane.plot.h, footprint::ALL_ROWS));
 
         c.pointer_down(300.0, top, 0);
         c.pointer_move(300.0, top - 30.0);
@@ -8935,6 +8937,14 @@ mod tests {
         assert_eq!(c.footprint_table_row, row);
         c.set_footprint_options("delta;1;1;1");
         assert_eq!(c.footprint_table_row, footprint::TABLE_ROW);
+        assert_eq!(c.footprint_options.stats, footprint::ALL_ROWS);
+
+        // Rows left out, and every one of them left out: no table to drag.
+        c.set_footprint_options("delta;1;1;1;;26");
+        assert_eq!(c.footprint_options.stats, 0b00101);
+        c.set_footprint_options("delta;1;1;1;;31");
+        assert_eq!(c.table_top(), None);
+        c.set_footprint_options("delta;1;1;1");
 
         // It stops at half the plot, however far it is pulled.
         c.render(1_800_000_000_000);

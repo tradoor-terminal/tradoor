@@ -647,6 +647,7 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 .chartcol .toolbar > * { flex-shrink: 0; }
 .chartcol .tf-now, .chartcol .fp-fold { display: none; gap: 3px; }
 .fp-inline { display: inline-flex; align-items: center; gap: 1px; }
+.fp-rows { align-self: stretch; }
 .toolbar.fold1 .venue-name, .toolbar.fold1 .venue .kind, .toolbar.fold1 .replay-btn span { display: none; }
 .toolbar.fold2 .tf-fav, .toolbar.fold2 .tf-more { display: none; }
 .toolbar.fold2 .tf-now { display: inline-flex; align-items: center; }
@@ -664,6 +665,8 @@ input.box:focus { border-color: var(--primary); outline: 0; }
 .menu.type-menu button > span { flex: 1; }
 .menu.type-menu button > svg:first-child { color: var(--muted); }
 .menu.type-menu button.cur > svg { color: var(--primary); }
+.menu.type-menu button > .tick { display: inline-flex; flex: none; visibility: hidden; }
+.menu.type-menu button.cur > .tick { visibility: visible; }
 .menu-head { padding: 6px 8px 2px; color: var(--dim); font-size: .625rem; letter-spacing: 0.1em; text-transform: uppercase; }
 .menu-head .dim { float: right; letter-spacing: 0; text-transform: none; }
 .menu .group.tpo-periods { border-top: 0; padding: 2px 6px 6px; }

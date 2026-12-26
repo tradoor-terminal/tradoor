@@ -30,9 +30,28 @@ export const FOOTPRINT_MODES: readonly { value: string; label: string }[] = [
 /** What a footprint column carries besides its cells. */
 export const FOOTPRINT_EXTRAS: readonly { key: 'footprintValueArea' | 'footprintStats' | 'footprintProfile'; label: string; tip: string }[] = [
   { key: 'footprintValueArea', label: 'Value area', tip: 'Outline the rows holding 70% of a bar’s volume' },
-  { key: 'footprintStats', label: 'Stats', tip: 'A table under the bars: each one’s volume, delta, and the most and least its delta reached, read at each minute’s close. Drag its top edge to make it taller or shorter' },
+  { key: 'footprintStats', label: 'Stats', tip: 'A table under the bars: each one’s volume, delta, delta %, and the most and least its delta reached, read at each minute’s close. Drag its top edge to make it taller or shorter' },
   { key: 'footprintProfile', label: 'Profile', tip: 'Every visible bar summed by price, against the right edge' },
 ];
+
+/** The rows of that table, top to bottom, as the engine draws them: `TABLE_ROWS` in footprint.rs. */
+export const FOOTPRINT_STATS: readonly { key: string; label: string }[] = [
+  { key: 'vol', label: 'Volume' },
+  { key: 'delta', label: 'Delta' },
+  { key: 'pct', label: 'Delta %' },
+  { key: 'max', label: 'Delta Max ≈' },
+  { key: 'min', label: 'Delta Min ≈' },
+];
+
+/** Whether a row of a footprint's table is shown. */
+export const footprintStatOn = (p: Pick<ChartPanelState, 'footprintStats' | 'footprintStatsOff'>, key: string): boolean => p.footprintStats && !p.footprintStatsOff?.includes(key);
+
+/** That row shown or hidden. The last one hidden turns the table off, so turning it on again shows them all. */
+export function toggleFootprintStat(p: Pick<ChartPanelState, 'footprintStats' | 'footprintStatsOff'>, key: string): { footprintStats: boolean; footprintStatsOff: string[] } {
+  const off = FOOTPRINT_STATS.map((s) => s.key).filter((k) => footprintStatOn(p, k) === (k === key));
+  const any = off.length < FOOTPRINT_STATS.length;
+  return { footprintStats: any, footprintStatsOff: any ? off : [] };
+}
 
 /**
  * How long a TPO profile runs, its session period: a UTC day,
@@ -117,6 +136,8 @@ export interface ChartPanelState extends PanelBase {
   footprintStats: boolean;
   /** How tall a row of that table stands, once its top edge has been dragged. */
   footprintStatsRow?: number;
+  /** The rows of that table left out, by their `FOOTPRINT_STATS` key. */
+  footprintStatsOff?: string[];
   /** Every visible bar summed by price, against the right edge. */
   footprintProfile: boolean;
   /** TPO options changed from the defaults; see lib/tpo-settings. */
@@ -551,7 +572,7 @@ function readPanel(id: string, raw: unknown): Panel | null {
     if (raw.type === 'chart') {
       p.footprint = raw.footprint === true;
       if (FOOTPRINT_MODES.some((m) => m.value === raw.footprintMode)) p.footprintMode = raw.footprintMode as string;
-      if (raw.footprintUnit === 'usd') p.footprintUnit = 'usd';
+      if (raw.footprintUnit === 'usd' || raw.footprintUnit === 'coins') p.footprintUnit = raw.footprintUnit;
       const ticks = Number(raw.footprintTicks);
       if (Number.isFinite(ticks) && ticks >= 0 && ticks <= 1_000) p.footprintTicks = Math.round(ticks);
       for (const extra of FOOTPRINT_EXTRAS) {
@@ -559,7 +580,9 @@ function readPanel(id: string, raw: unknown): Panel | null {
         if (typeof on === 'boolean') p[extra.key] = on;
       }
       const row = Number(raw.footprintStatsRow);
-      if (Number.isFinite(row) && row >= 12 && row <= 40) p.footprintStatsRow = row;
+      if (Number.isFinite(row) && row >= 10 && row <= 40) p.footprintStatsRow = row;
+      const off = raw.footprintStatsOff;
+      if (Array.isArray(off)) p.footprintStatsOff = FOOTPRINT_STATS.map((s) => s.key).filter((k) => off.includes(k));
       if (isObj(raw.backtest) && JSON.stringify(raw.backtest).length <= 64_000) p.backtest = raw.backtest;
     }
     else p.tpo = '1w';
