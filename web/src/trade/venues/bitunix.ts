@@ -59,6 +59,19 @@ export class BitunixHub extends CexHub {
     return body.data;
   }
 
+  /** Each market's maintenance margin rates, by what a position is worth. */
+  private tiers = new Map<string, { to: number; rate: number }[]>();
+  /** What Bitunix holds a position worth `value` to, a share of it: read once a market, not known until then. */
+  maintOf(symbol: string, value: number): number | undefined {
+    const list = this.tiers.get(symbol);
+    if (!list) {
+      this.tiers.set(symbol, []);
+      const read = this.read(`${HOSTS.rest}/api/v1/futures/position/get_position_tiers?symbol=${symbol}`);
+      read.then((r) => this.tiers.set(symbol, (r.data as any[]).map((t) => ({ to: num(t.endValue), rate: num(t.maintenanceMarginRate) })))).catch(() => this.tiers.delete(symbol));
+    }
+    return list?.find((t) => value <= t.to)?.rate;
+  }
+
   // Its REST does not say the time: its stream does, as it opens.
   protected setClock = async () => {};
   protected async perps() {
@@ -277,7 +290,7 @@ export class BitunixConn extends CexConn<BitunixHub> {
     const key = this.keyOf(m.symbol, side);
     this.pids.set(key, String(x.positionId));
     this.setUp.set(m.symbol, { leverage, cross });
-    return [[key, { coin: m.coin, size, side, entry, value: Math.abs(size * entry + pnl), pnl, roe: margin > 0 ? pnl / margin : 0, liquidation: num(x.liqPrice) > 0 ? num(x.liqPrice) : null, leverage, cross, margin, funding: num(x.funding) }]];
+    return [[key, { coin: m.coin, size, side, entry, value: Math.abs(size * entry + pnl), pnl, roe: margin > 0 ? pnl / margin : 0, liquidation: num(x.liqPrice) > 0 ? num(x.liqPrice) : null, leverage, cross, margin, funding: num(x.funding), maint: this.hub.maintOf(m.symbol, Math.abs(size * entry + pnl)) }]];
   }
 
   /** The position of an id, where it is held. */

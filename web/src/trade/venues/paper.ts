@@ -427,7 +427,7 @@ export class PaperConn implements Conn {
       const at = this.mid(coin) || p.entry;
       const pnl = (at - p.entry) * size;
       const liq = p.cross ? this.crossLiquidation(p) : p.liquidation;
-      return { coin, size, entry: p.entry, value: Math.abs(size) * at, pnl, roe: p.margin > 0 ? pnl / p.margin : 0, liquidation: liq > 0 ? liq : null, leverage: p.leverage, cross: p.cross, margin: p.margin, funding: p.funding };
+      return { coin, size, entry: p.entry, value: Math.abs(size) * at, pnl, roe: p.margin > 0 ? pnl / p.margin : 0, liquidation: liq > 0 ? liq : null, leverage: p.leverage, cross: p.cross, margin: p.margin, funding: p.funding, maint: s.mmr?.[p.symbol] ?? 0.005 };
     });
     const orders: OpenOrder[] = s.orders.map((o) => {
       const coin = coinOfSymbol(o.symbol);

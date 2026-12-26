@@ -160,6 +160,10 @@ export interface Position {
   margin: number;
   /** Funding since the position opened: taken above zero, paid below. */
   funding: number;
+  /** What the exchange must find behind it, its maintenance margin, as a share of its value; absent until told. */
+  maint?: number;
+  /** What stands behind it over that maintenance, where the exchange says it itself: liquidated at 1 (trade/mmr). */
+  mmr?: number;
 }
 
 export interface OpenOrder {

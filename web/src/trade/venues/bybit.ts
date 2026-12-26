@@ -388,7 +388,7 @@ export class BybitConn extends CexConn<BybitHub> {
     const margin = num(x.positionIM);
     const leverage = num(x.leverage);
     if (leverage > 0) this.setUp.set(m.symbol, { leverage, cross: !this.isolated });
-    return [[key, { coin: m.coin, size, side: short ? 'short' : 'long', entry: num(x.avgPrice ?? x.entryPrice), value: Math.abs(size) * num(x.markPrice) || num(x.positionValue), pnl, roe: margin > 0 ? pnl / margin : 0, liquidation: num(x.liqPrice) || null, leverage, cross: !this.isolated, margin, funding: this.positions.get(key)?.funding ?? 0 }]];
+    return [[key, { coin: m.coin, size, side: short ? 'short' : 'long', entry: num(x.avgPrice ?? x.entryPrice), value: Math.abs(size) * num(x.markPrice) || num(x.positionValue), pnl, roe: margin > 0 ? pnl / margin : 0, liquidation: num(x.liqPrice) || null, leverage, cross: !this.isolated, margin, funding: this.positions.get(key)?.funding ?? 0, maint: num(x.positionMM) / num(x.positionValue) || undefined }]];
   }
 
   /** Renewed on Bybit, a key bound to no IP address stays the same and lasts 90 days more: its day, once a session. */

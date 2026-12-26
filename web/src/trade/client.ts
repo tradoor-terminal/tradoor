@@ -26,7 +26,8 @@ import { cutShort, watchLeaving } from './algo-notice';
 import { noteFills } from './fill-notify';
 import { coinOfMarket, spotOfMarket } from './names';
 import { createPicks } from './picks';
-import { DEFAULT_GUARDS, isSpot, PAPER_ID, spotOn, spotPair, VENUE_INFO, type AccountRef, type AccountState, type Activity, type AlgoSpec, type AlgoState, type Books, type FromWorker, type FundingPay, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position, type ToWorker, type VaultState, type Venue } from './protocol';
+import { mmrOf, type Mmr } from './mmr';
+import { DEFAULT_GUARDS, isSpot, isUsdc, PAPER_ID, spotOn, spotPair, VENUE_INFO, type AccountRef, type AccountState, type Activity, type AlgoSpec, type AlgoState, type Books, type FromWorker, type FundingPay, type Guards, type Link, type MarketInfo, type Network, type OpenOrder, type OrderRequest, type PastOrder, type Position, type ToWorker, type VaultState, type Venue } from './protocol';
 import { personalSign, signTyped, walletAccount, walletById, walletError } from './wallet';
 
 /** Which account each Trade and Positions panel is on. */
@@ -474,3 +475,18 @@ export function liqOf(a: AccountRef, p: Position): number | null {
   if (!(p.leverage > 0 && most(p.coin) > 0)) return null;
   return p.entry * (p.size > 0 ? 1 - 1 / p.leverage + 0.5 / most(p.coin) : 1 + 1 / p.leverage - 0.5 / most(p.coin));
 }
+
+/** A position's margin ratio, Gate's way up on every exchange (trade/mmr); null where nothing can say. */
+export function mmrFor(a: AccountRef, p: Position): Mmr | null {
+  const st = trade.states()[a.id];
+  if (!st) return null;
+  const work = () => mmrOf(p, st, (coin) => markets()[placeOf(a)]?.get(coin)?.maxLeverage ?? 0);
+  if (!p.cross || p.mmr) return work();
+  // One figure for all the cross ones, worked out once a state: an account may hold hundreds.
+  const pool = isUsdc(p.coin) ? 'usdc' : 'usdt';
+  const known = pools.get(st) ?? {};
+  known[pool] ??= work();
+  pools.set(st, known);
+  return known[pool]!;
+}
+const pools = new WeakMap<AccountState, Partial<Record<'usdt' | 'usdc', Mmr | null>>>();

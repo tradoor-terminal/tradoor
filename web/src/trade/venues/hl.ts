@@ -345,6 +345,8 @@ export class HlConn implements Conn {
       margin: num(p.marginUsed),
       // Hyperliquid counts what the position paid: tradoor what it took (+) or paid (−), as every exchange's.
       funding: -num(p.cumFunding?.sinceOpen),
+      // Half the initial margin at the coin's most leverage, as Hyperliquid reckons it.
+      maint: num(p.maxLeverage) > 0 ? 0.5 / num(p.maxLeverage) : undefined,
     }));
     // Unified: the spot USDC and what the positions are up or down. (The perp side's value is margin
     // the spot balance already holds: added to it, the account read ~$1 high on a $20 position.)

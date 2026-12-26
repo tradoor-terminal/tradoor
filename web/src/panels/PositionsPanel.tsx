@@ -11,8 +11,9 @@ import { Portal } from 'solid-js/web';
 import { formatClock, formatDateTime } from '../lib/timezone';
 import { readJson, writePref } from '../lib/prefs';
 import { toast } from '../lib/toasts';
-import { cancel, closePrefs, liqOf, flatten, fundingHistory, history, isRead, openAccounts, order, placeOf, protectPrefs, trade, whyUnread } from '../trade/client';
+import { cancel, closePrefs, liqOf, flatten, fundingHistory, history, isRead, mmrFor, openAccounts, order, placeOf, protectPrefs, trade, whyUnread } from '../trade/client';
 import { distance, exitPnl, markOf } from '../trade/liq';
+import { MMR_BAD, MMR_WARN, mmrText } from '../trade/mmr';
 import { waitingExits } from '../trade/waiting-exits';
 import { fundingWhileOpen, realizedOf } from '../trade/realized';
 import { coins, pct, price, usd } from '../trade/format';
@@ -510,6 +511,7 @@ function Positions(props: { list: PositionRowData[]; many: boolean }) {
     realized: (r) => realizedOf(trade.states()[r.a.id]?.fills ?? [], r.item.coin, r.item.size, r.item.funding).total,
     // A cross position no price liquidates sorts as the farthest.
     liq: (r) => liqOf(r.a, r.item) ?? Infinity,
+    mmr: (r) => mmrFor(r.a, r.item)?.at ?? Infinity,
     margin: (r) => r.item.margin,
     funding: (r) => r.item.funding,
   });
@@ -528,6 +530,7 @@ function Positions(props: { list: PositionRowData[]; many: boolean }) {
             <Th col="pnl" num>{tl('PnL (ROE %)')}</Th>
             <Th col="realized" num tip={tl('What the position has made or lost so far: its partial closes, less every fee since it opened, with its funding')}>{tl('Realized PnL')}</Th>
             <Th col="liq" num>{tl('Liq. price')}</Th>
+            <Th col="mmr" num tip={tl('Margin ratio: the margin behind the position ÷ the maintenance margin it needs. The lower, the closer to liquidation, which comes at 100%')}>MMR</Th>
             <Th col="margin" num>{tl('Margin')}</Th>
             <Th col="funding" num tip={tl('Funding since the position opened: + taken, − paid')}>{tl('Funding')}</Th>
             <th class="num">TP / SL</th>
@@ -565,6 +568,27 @@ function Liq(props: { a: AccountRef; p: Position }) {
         {/* Cross margin the whole account covers all the way: no price liquidates it. */}
         <span>{props.p.cross && !liq() ? <span class="om-noliq">∞</span> : `${props.p.liquidation || !liq() ? '' : '≈ '}${price(liq())}`}</span>
       </span>
+    </td>
+  );
+}
+
+/** Exchanges whose own app shows the ratio turned over: maintenance over margin, where lower is safer. */
+const TURNED: AccountRef['venue'][] = ['binance', 'bybit', 'bitget', 'bingx', 'hyperliquid'];
+
+/** The margin ratio, Gate's way up on every exchange: liquidated at 100%. */
+function MmrCell(props: { a: AccountRef; p: Position }) {
+  const m = createMemo(() => mmrFor(props.a, props.p));
+  const tip = () => {
+    const r = m();
+    if (!r) return tl('Not known: the exchange has not said its maintenance margin');
+    const what = props.p.cross ? tl('One figure for all cross positions of this account: the margin behind them ÷ the maintenance margin they need. Liquidation comes at 100%') : tl('The margin behind this position ÷ the maintenance margin it needs. Liquidation comes at 100%');
+    const guess = r.sure ? '' : ` · ${tl('Estimated: the exchange has not said its maintenance margin')}`;
+    const there = r.at > 0 && TURNED.includes(props.a.venue) ? ` · ${tlf('{0} itself shows it the other way round: {1}% there, and lower is safer', VENUE_INFO[props.a.venue].name, (100 / r.at).toFixed(2))}` : '';
+    return what + guess + there;
+  };
+  return (
+    <td class="num om-mmr" classList={{ warn: !!m() && m()!.at < MMR_WARN, bad: !!m() && m()!.at < MMR_BAD }} data-l="MMR" data-tip={tip()} data-tap="">
+      <span class="om-liqline"><span>{m() ? `${m()!.sure || m()!.at >= 1000 ? '' : '≈ '}${mmrText(m()!.at)}` : '—'}</span></span>
     </td>
   );
 }
@@ -658,8 +682,8 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
     if (no) toast({ tone: 'warn', title: no.startsWith(LEFT) ? tlf('{0} closed', p().coin) : tlf('{0} not closed', p().coin), body: no }, 10_000);
   };
   return (
-    // A click anywhere on the row but its buttons shows its coin on the chart, its own exchange's.
-    <tr class="om-posrow" onClick={(e) => !(e.target as HTMLElement).closest('button, input, a, select') && void showCoin(a(), p().coin)}>
+    // A click anywhere on the row but its buttons shows its coin on the chart, its own exchange's; a finger on what has a tip shows that.
+    <tr class="om-posrow" onClick={(e) => !(e.target as HTMLElement).closest(`button, input, a, select${mobile() ? ', [data-tap]' : ''}`) && void showCoin(a(), p().coin)}>
       {/* Two lines a cell: what matters on top, what explains it under. */}
       <Coin a={a()} coin={p().coin} long={p().size > 0}>
         <span class="om-lev-x">{p().leverage}×</span>
@@ -670,10 +694,10 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
       <td class="num om-size" data-l={tl('Size')} classList={{ bull: p().size > 0, bear: p().size < 0 }}>
         <Amount n={`${p().size < 0 ? '−' : ''}${coins(Math.abs(p().size), dec(a(), p().coin))}`} of={baseOf(p().coin)} />
       </td>
-      <td class="num" data-l={tl('Position value')}>{usd(p().value)}</td>
-      <td class="num" data-l={tl('Entry price')}>{price(p().entry)}</td>
+      <td class="num" data-l={tl('Position value')}><span>{usd(p().value)}</span></td>
+      <td class="num" data-l={tl('Entry price')}><span>{price(p().entry)}</span></td>
       <td class="num" data-l={tl('Mark price')} classList={{ bull: gaining() === true, bear: gaining() === false }}>
-        {price(markNow())}
+        <span>{price(markNow())}</span>
       </td>
       <td class="num om-pnl" classList={{ bull: p().pnl > 0, bear: p().pnl < 0 }}>
         <span>
@@ -681,9 +705,10 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
         </span>
       </td>
       <td class="num" data-l={tl('Realized PnL')} classList={{ bull: real().total >= 0.005, bear: real().total <= -0.005 }} data-tip={realTip()}>
-        {usd(Math.abs(real().total) < 0.005 ? 0 : real().total, true)}
+        <span>{usd(Math.abs(real().total) < 0.005 ? 0 : real().total, true)}</span>
       </td>
       <Liq a={a()} p={p()} />
+      <MmrCell a={a()} p={p()} />
       <td class="num" data-l={tl('Margin')}>
         <span>
           {usd(p().margin)} <span class="dim">({p().cross ? tl('Cross') : tl('Isolated')})</span>
@@ -691,7 +716,7 @@ function PositionRow(props: { a: AccountRef; p: Position; many: boolean }) {
       </td>
       {/* Under a cent, nothing yet: no sign. */}
       <td class="num" data-l={tl('Funding')} classList={{ bull: p().funding >= 0.005, bear: p().funding <= -0.005 }}>
-        {usd(Math.abs(p().funding) < 0.005 ? 0 : p().funding, true)}
+        <span>{usd(Math.abs(p().funding) < 0.005 ? 0 : p().funding, true)}</span>
       </td>
       <td class="om-tpsl-cell">
         {/* What is set, each with what it makes or loses: clicked, a card to set them. */}

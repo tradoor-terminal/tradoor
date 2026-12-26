@@ -697,6 +697,7 @@ export class GateConn implements Conn {
         cross,
         margin,
         funding: num(p.pnl_fund),
+        maint: num(p.maintenance_margin) / value || num(p.average_maintenance_rate) || num(p.maintenance_rate) || undefined,
       });
       const prev = this.state.assetData[m.coin];
       this.state.assetData[m.coin] = { leverage: leverage || (prev?.leverage ?? 0), cross, maxBuy: prev?.maxBuy ?? 0, maxSell: prev?.maxSell ?? 0 };

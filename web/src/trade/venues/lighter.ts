@@ -32,6 +32,8 @@ interface Market extends MarketInfo {
   minBase: number;
   /** The leverage a position takes until one is set. */
   defaultLeverage: number;
+  /** Its maintenance margin, a share of a position's value. */
+  maint: number;
 }
 
 type SignerCall = (req: Record<string, unknown>) => Record<string, any>;
@@ -106,6 +108,7 @@ export class LighterHub implements Hub {
         minUsd: num(m.min_quote_amount) || 10,
         maxLeverage: m.min_initial_margin_fraction > 0 ? Math.floor(10_000 / m.min_initial_margin_fraction) : 1,
         defaultLeverage: m.default_initial_margin_fraction > 0 ? Math.floor(10_000 / m.default_initial_margin_fraction) : 1,
+        maint: num(m.maintenance_margin_fraction) / 10_000,
       };
       this.byCoin.set(market.coin, market);
       this.byId.set(market.id, market);
@@ -412,6 +415,7 @@ export class LighterConn implements Conn {
           cross: p.margin_mode !== 1,
           margin,
           funding: -num(p.total_funding_paid_out),
+          maint: this.hub.byCoin.get(p.symbol)?.maint || undefined,
         };
       });
     // Each market's leverage, for the ticket.

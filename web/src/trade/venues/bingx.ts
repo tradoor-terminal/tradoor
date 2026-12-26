@@ -47,6 +47,30 @@ export function readSpots(list: any[]): Market[] {
   });
 }
 
+/**
+ * Each position's maintenance margin, as a share of its value, from BingX's risk rate: that maintenance over what stands
+ * behind it (seen of a real one, 2026-12-27: 0.0895 with 0.4118 behind 8.19 is 0.45%). An isolated position has its own
+ * margin, its PnL in it; the cross ones have the wallet of their dollar together, and one rate between them.
+ */
+export function maintOf(list: any[], equity: { usdt: number; usdc: number }): Map<any, number> {
+  const out = new Map<any, number>();
+  const worth = (x: any) => num(x.positionValue) || Math.abs(num(x.positionAmt) * num(x.markPrice));
+  const margin = (x: any) => num(x.margin) || num(x.initialMargin);
+  const say = (x: any, need: number, value: number) => need > 0 && value > 0 && out.set(x, need / value);
+  for (const usdc of [false, true]) {
+    const mine = list.filter((x) => num(x.positionAmt) && String(x.symbol).endsWith('-USDC') === usdc);
+    const [alone, cross] = [mine.filter((x) => yes(x.isolated)), mine.filter((x) => !yes(x.isolated))];
+    for (const x of alone) say(x, num(x.riskRate) * margin(x), worth(x));
+    const behind = equity[usdc ? 'usdc' : 'usdt'] - alone.reduce((n, x) => n + margin(x), 0);
+    const [most, least] = [Math.max(...cross.map((x) => num(x.riskRate))), Math.min(...cross.map((x) => num(x.riskRate)))];
+    // The wallet's one rate, on every row; told for each apart, each is its own share of it.
+    const one = most - least <= most * 0.02;
+    const value = cross.reduce((n, x) => n + worth(x), 0);
+    for (const x of cross) say(x, num(x.riskRate) * behind, one ? value : worth(x));
+  }
+  return out;
+}
+
 export class BingxHub extends CexHub {
   readonly hosts;
   protected readonly feeds: Feed[];
@@ -285,10 +309,14 @@ export class BingxConn extends CexConn<BingxHub> {
   private usdc = 0;
 
   private readFigures(b: Answer, p: Answer, asked: number): boolean {
-    if (!p.error) this.hold(((p.result ?? []) as any[]).flatMap((x) => this.held(x)), { asked });
+    const rows = b.error ? [] : ((Array.isArray(b.result) ? b.result : [b.result?.balance ?? b.result]) as any[]);
+    const [x, u] = [this.hub.hosts.asset, 'USDC'].map((asset) => rows.find((r) => r?.asset === asset) ?? {});
+    if (!p.error) {
+      const list = (p.result ?? []) as any[];
+      const maint = maintOf(list, { usdt: num(x.equity), usdc: num(u.equity) });
+      this.hold(list.flatMap((r) => this.held(r, maint.get(r))), { asked });
+    }
     if (!b.error) {
-      const rows = (Array.isArray(b.result) ? b.result : [b.result?.balance ?? b.result]) as any[];
-      const [x, u] = [this.hub.hosts.asset, 'USDC'].map((asset) => rows.find((r) => r?.asset === asset) ?? {});
       const used = (r: any) => num(r.usedMargin) + num(r.frozenMargin ?? r.freezedMargin);
       this.usdc = num(u.equity);
       this.balance(num(x.equity) + this.usdc, used(x) + used(u), num(x.availableMargin), num(u.availableMargin));
@@ -296,7 +324,7 @@ export class BingxConn extends CexConn<BingxHub> {
     return !p.error && !b.error;
   }
 
-  private held(x: any): [string, Held][] {
+  private held(x: any, maint?: number): [string, Held][] {
     const m = this.hub.bySymbol.get(x.symbol);
     const amount = num(x.positionAmt);
     if (!amount) return [];
@@ -310,7 +338,7 @@ export class BingxConn extends CexConn<BingxHub> {
     const margin = num(x.margin) || num(x.initialMargin);
     const key = this.keyOf(m.symbol, side);
     this.setUp.set(m.symbol, { leverage, cross });
-    return [[key, { coin: m.coin, size, side, entry, value: num(x.positionValue) || Math.abs(size * entry + pnl), pnl, roe: margin > 0 ? pnl / margin : 0, liquidation: num(x.liquidationPrice) || null, leverage, cross, margin, funding: this.positions.get(key)?.funding ?? 0 }]];
+    return [[key, { coin: m.coin, size, side, entry, value: num(x.positionValue) || Math.abs(size * entry + pnl), pnl, roe: margin > 0 ? pnl / margin : 0, liquidation: num(x.liquidationPrice) || null, leverage, cross, margin, funding: this.positions.get(key)?.funding ?? 0, maint }]];
   }
 
   protected override spotWhole = () => this.spot.whole();

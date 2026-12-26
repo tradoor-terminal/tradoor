@@ -61,8 +61,36 @@ test('a position push reads into a signed size, entry, liquidation and margin mo
   ], 'snapshot'));
   const [p] = state().positions;
   assertEquals(state().positions.length, 1);
-  assertEquals(p, { coin: 'BTC', size: 0.01, entry: 45_173.4, value: 0.01 * 45_135.5, pnl: -0.38, roe: -0.38 / 11.35, liquidation: 44_608.7, leverage: 40, cross: true, margin: 11.35, funding: -0.01 });
+  assertEquals(p, { coin: 'BTC', size: 0.01, entry: 45_173.4, value: 0.01 * 45_135.5, pnl: -0.38, roe: -0.38 / 11.35, liquidation: 44_608.7, leverage: 40, cross: true, margin: 11.35, funding: -0.01, maint: undefined });
   assertEquals(state().twoSided, false);
+});
+
+test('the positions are read again now and then: what their liquidation price has become, and the maintenance margin', async () => {
+  const { c, state, rest } = conn();
+  const HELD = { symbol: 'BTCUSDT', posSide: 'long', holdMode: 'one_way_mode', avgPrice: '45000', markPrice: '45000', unrealisedPnl: '0', leverage: '40', marginMode: 'crossed' };
+  let held: Record<string, string> = { ...HELD, total: '0.02', positionBalance: '22.5', liquidationPrice: '41000', mmr: '0.005' };
+  c.rest = async (method: string, path: string, params: any) => (rest.push({ method, path, params }), { error: null, data: { list: path.endsWith('/current-position') ? [held] : [] } });
+  // Nothing held, nothing asked.
+  await c.readHeld();
+  assertEquals(rest.length, 0);
+  const pushed = (size: string) => c.onMessage(push('position', [{ ...HELD, size, marginSize: '22.5', liqPrice: '40000' }], 'snapshot'));
+  pushed('0.02');
+  // Just told of by the stream: REST may still say what was before.
+  await c.readHeld();
+  assertEquals(rest.filter((r) => r.path.endsWith('/current-position')).length, 0);
+  c.heldAt = 0;
+  await c.readHeld();
+  assertEquals([state().positions[0]!.liquidation, state().positions[0]!.maint], [41_000, 0.005]);
+  // A push without the rate keeps it.
+  pushed('0.03');
+  assertEquals([state().positions[0]!.size, state().positions[0]!.liquidation, state().positions[0]!.maint], [0.03, 40_000, 0.005]);
+  // Asked before a push and answered after it: the push stands.
+  c.heldAt = 0;
+  const late = c.readHeld();
+  held = { ...held, total: '0.02' };
+  pushed('0.04');
+  await late;
+  assertEquals(state().positions[0]!.size, 0.04);
 });
 
 test("a short is a negative size, isolated is not cross, and hedge mode holds the account's two sides apart", () => {

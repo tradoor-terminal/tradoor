@@ -72,7 +72,7 @@ const REST: [(&str, &[&str]); 32] = [
     ("openapi.blofin.com", &["/api/v1/market/candles", "/api/v1/market/instruments", "/api/v1/market/funding-rate-history"]),
     // Answers no page: a Bitunix chart's bars, and a backtest's funding, come through here, and what the order system
     // needs of its markets.
-    ("fapi.bitunix.com", &["/api/v1/futures/market/kline", "/api/v1/futures/market/get_funding_rate_history", "/api/v1/futures/market/trading_pairs", "/api/v1/futures/market/tickers", "/api/v1/futures/market/depth", "/api/v1/futures/market/funding_rate"]),
+    ("fapi.bitunix.com", &["/api/v1/futures/market/kline", "/api/v1/futures/market/get_funding_rate_history", "/api/v1/futures/market/trading_pairs", "/api/v1/futures/market/tickers", "/api/v1/futures/market/depth", "/api/v1/futures/market/funding_rate", "/api/v1/futures/position/get_position_tiers"]),
     ("api.upbit.com", &["/v1/candles/"]),
     ("api.bithumb.com", &["/v1/candles/"]),
     // Neither answers a page. `contracts/`: the coins in one, which its sizes count.
@@ -500,6 +500,8 @@ mod tests {
         assert!(!ok("https://openapi.blofin.com/api/v1/account/balance"), "nothing of an account's");
         assert!(ok("https://fapi.bitunix.com/api/v1/futures/market/kline?symbol=BTCUSDT&interval=1h&limit=200&endTime=1796220000000"));
         assert!(!ok("https://fapi.bitunix.com/api/v1/futures/account?marginCoin=USDT"), "nothing of an account's");
+        assert!(ok("https://fapi.bitunix.com/api/v1/futures/position/get_position_tiers?symbol=BTCUSDT"), "a market's maintenance margins");
+        assert!(!ok("https://fapi.bitunix.com/api/v1/futures/position/get_pending_positions"), "nor its positions");
         assert!(ok("https://fapi.bitunix.com/api/v1/futures/market/depth?symbol=BTCUSDT&limit=1&t=1798053287315"));
         assert!(ok("https://open-api-vst.bingx.com/openApi/swap/v2/quote/contracts") && !ok("https://open-api-vst.bingx.com/openApi/swap/v2/trade/openOrders"));
         assert!(ok("https://open-api.bingx.com/openApi/swap/v2/server/time?timestamp=1798053287315"));

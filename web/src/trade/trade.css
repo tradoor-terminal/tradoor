@@ -761,6 +761,8 @@ a.om-wallet { text-decoration: none; }
 .om-owner > span { min-width: 0; overflow: clip; overflow-clip-margin: 4px; text-overflow: ellipsis; }
 .om-owner svg, .om-owner img { flex: none; border-radius: 2px; }
 .om-liq { color: var(--text); }
+.om-mmr.warn { color: var(--warn); }
+.om-mmr.bad { color: var(--bear); }
 .om-table tr.om-lit td { background: color-mix(in srgb, var(--primary) 18%, transparent); transition: background .4s; }
 .om-fillrow, .om-posrow { cursor: pointer; }
 .om-posrow:hover td { background: var(--hover, #ffffff0a); }
@@ -895,6 +897,9 @@ a.om-wallet { text-decoration: none; }
   .om-positions tr, .om-orders tr { display: grid; grid-template-columns: 1fr 1fr; gap: 7px 14px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
   .om-positions td, .om-orders td { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; padding: 0; border: 0; text-align: right; }
   .om-positions td[data-l]::before, .om-orders td[data-l]::before { content: attr(data-l); color: var(--muted); font-size: .625rem; font-weight: 400; text-align: left; text-box: trim-both cap alphabetic; }
+  /* Every figure of a position's card on its label's line. */
+  .om-positions td.num { min-height: 15px; }
+  .om-positions td.num > span { text-box: trim-both cap alphabetic; }
   .om-positions td.om-coin, .om-orders td.om-coin { order: -2; justify-content: flex-start; padding-left: 8px; }
   /* The coin line stays in its half of the card: the account's name gives way first, to an ellipsis. */
   .om-positions td.om-coin .om-coinline, .om-orders td.om-coin .om-coinline { min-width: 0; max-width: 100%; }

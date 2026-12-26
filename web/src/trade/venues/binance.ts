@@ -308,7 +308,7 @@ export class BinanceConn extends CexConn<BinanceHub> {
     const side = x.positionSide === 'SHORT' || (x.positionSide !== 'LONG' && size < 0) ? 'short' : 'long';
     return [[
       `${m.symbol}:${x.positionSide}`,
-      { coin: m.coin, size, side, entry: num(x.entryPrice), value, pnl, roe: at > 0 ? pnl / at : 0, liquidation: num(x.liquidationPrice) || null, leverage: set?.leverage || (at > 0 ? Math.max(1, Math.round(value / at)) : 0), cross: !isolated, margin: isolated ? num(x.isolatedMargin) || at : at, funding: this.positions.get(`${m.symbol}:${x.positionSide}`)?.funding ?? 0 },
+      { coin: m.coin, size, side, entry: num(x.entryPrice), value, pnl, roe: at > 0 ? pnl / at : 0, liquidation: num(x.liquidationPrice) || null, leverage: set?.leverage || (at > 0 ? Math.max(1, Math.round(value / at)) : 0), cross: !isolated, margin: isolated ? num(x.isolatedMargin) || at : at, funding: this.positions.get(`${m.symbol}:${x.positionSide}`)?.funding ?? 0, maint: num(x.maintMargin) / value || undefined },
     ]];
   }
 

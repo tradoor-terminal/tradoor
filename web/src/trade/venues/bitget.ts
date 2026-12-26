@@ -583,6 +583,10 @@ export class BitgetConn implements Conn {
   private ids = new Map<string, number>();
   private orderIds = new Map<number, string>();
   private positions = new Map<string, Position & { posSide: string }>();
+  /** Each one's maintenance margin rate, as last told. */
+  private maints = new Map<string, number>();
+  /** When the stream last told of the positions. */
+  private heldAt = 0;
   /** Standing in for the socket's streams while it will not log in. */
   private poller = 0;
   private lists = new OrderLists();
@@ -741,8 +745,9 @@ export class BitgetConn implements Conn {
     // leverage each market is set to. Asked for after it, so nothing falls between the two.
     sock.send(JSON.stringify({ op: 'subscribe', args: ['account', 'position', 'order', 'fill'].map((topic) => ({ instType: 'UTA', topic })).concat([{ instType: 'UTA', topic: 'strategy-order', symbol: 'default' } as never]) }));
     void this.snapshot(false, true);
-    // With each ping the balance read again too: Bitget's account push does not come for every move.
-    alive(sock, 25_000, () => (sock.send('ping'), this.balanceSoon(), this.usdc && this.usdcSoon()), isPong);
+    // With each ping the balance read again too: Bitget's account push does not come for every move. And the positions:
+    // a cross one's liquidation price moves with the others, which is not told.
+    alive(sock, 25_000, () => (sock.send('ping'), this.balanceSoon(), void this.readHeld(), this.usdc && this.usdcSoon()), isPong);
     sock.onmessage = (e) => this.ws === sock && this.onMessage(parse(e.data));
     sock.onclose = () => {
       if (this.ws !== sock) return;
@@ -832,6 +837,14 @@ export class BitgetConn implements Conn {
     this.poller = setInterval(() => (this.ws ? (clearInterval(this.poller), (this.poller = 0)) : void this.snapshot(true)), 3000) as unknown as number;
   }
 
+  /** Its positions in the markets priced in USDT read again, with any open; not just after the stream told of them, as REST may be a moment behind it. */
+  private async readHeld() {
+    if (this.stopped || this.ref.mode !== 'trade' || Date.now() - this.heldAt < 3000 || !this.state.positions.some((p) => !isUsdc(p.coin))) return;
+    const n = this.turns.positions.ask();
+    const r = await this.rest('GET', '/api/v3/position/current-position', { category: CATEGORY.perp }).catch(() => null);
+    if (r && !r.error && this.turns.positions.takes(n)) this.readPositions(((r.data?.list ?? []) as any[]).map(restPosition), ['perp']);
+  }
+
   /**
    * Its positions in the markets priced in USDC, over REST: Bitget does not document that its stream tells of them.
    * Once it has, it is the newer word, and they are read no more but with everything else (`all`).
@@ -879,6 +892,7 @@ export class BitgetConn implements Conn {
     if (topic === 'account') this.readAccount(m.data[0], m.action === 'snapshot');
     else if (topic === 'position') {
       this.turns.positions.told();
+      this.heldAt = Date.now();
       if ((m.data as any[]).some((p) => this.usdcMarket(p.symbol))) this.turns.usdc.told(), (this.usdcTold = this.usdcKnown = this.usdc = true);
       this.readPositions(m.data, m.action !== 'snapshot' ? [] : this.usdcTold ? ['perp', 'usdc'] : ['perp']);
     }
@@ -958,6 +972,7 @@ export class BitgetConn implements Conn {
       const size = num(p.size) * (p.posSide === 'short' ? -1 : 1);
       const margin = num(p.marginSize);
       const mark = num(p.markPrice) || num(p.avgPrice);
+      if (num(p.mmr) > 0) this.maints.set(key, num(p.mmr));
       this.positions.set(key, {
         coin: m.coin,
         size,
@@ -970,6 +985,7 @@ export class BitgetConn implements Conn {
         cross: p.marginMode !== 'isolated',
         margin,
         funding: num(p.totalFundingFee),
+        maint: this.maints.get(key),
         posSide: p.posSide,
       });
       const prev = this.state.assetData[m.coin];

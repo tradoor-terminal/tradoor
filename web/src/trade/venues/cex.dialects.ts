@@ -681,6 +681,7 @@ class Bitunix extends Words implements Dialect {
     if (op === 'market/depth') return ok({ bids: [[s(x.bid), '1']], asks: [[s(x.ask), '1']] });
     if (op === 'account') return ok({ marginCoin: q.marginCoin, available: '100000', frozen: '0', margin: '0', transfer: '100000', bonus: '0', positionMode: hedge ? 'HEDGE' : 'ONE_WAY', crossUnrealizedPNL: '0', isolationUnrealizedPNL: '0' });
     if (op === 'account/trading_settings') return ok([{ symbol: 'BTCUSDT', leverage: 10, marginMode: 'CROSS' }]);
+    if (op === 'position/get_position_tiers') return ok([{ symbol: 'BTCUSDT', level: 1, startValue: '0', endValue: '100000', leverage: 200, maintenanceMarginRate: '0.003' }]);
     if (op === 'position/get_pending_positions') return ok(SIDES.filter((k) => v.pos[k].size > 0).map((k) => ({ positionId: v.pos[k].id, symbol: 'BTCUSDT', side: k.toUpperCase(), qty: s(v.pos[k].size), avgOpenPrice: s(v.pos[k].avg), marginMode: 'CROSS', positionMode: hedge ? 'HEDGE' : 'ONE_WAY', leverage: 10, margin: '45', unrealizedPNL: '0', liqPrice: '0', funding: '0' })));
     if (op === 'trade/get_pending_orders') return ok({ orderList: page(v.orders.map(this.listed)) });
     if (op === 'trade/get_order_detail') return ok(((o) => (o ? this.listed(o) : null))(x.look(q.orderId ? { id: q.orderId } : { cid: q.clientId })));

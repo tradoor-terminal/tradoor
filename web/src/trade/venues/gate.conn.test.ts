@@ -58,7 +58,11 @@ test('the account and its positions, read over REST: contracts to coins, cross w
   const { c, state } = conn({ lists: { '/accounts': ACCOUNT, '/positions': [POSITION] } });
   await c.readAccount();
   assertEquals([state().value, state().marginUsed, state().withdrawable], [2320.9 - 0.38, 11.35 + 41.85, 2267.32]);
-  assertEquals(state().positions, [{ coin: 'BTC', size: 0.01, entry: 45_173.4, value: 451.35, pnl: -0.38, roe: -0.38 / 11.35, liquidation: 44_608.7, leverage: 40, cross: true, margin: 11.35, funding: -0.01 }]);
+  assertEquals(state().positions, [{ coin: 'BTC', size: 0.01, entry: 45_173.4, value: 451.35, pnl: -0.38, roe: -0.38 / 11.35, liquidation: 44_608.7, leverage: 40, cross: true, margin: 11.35, funding: -0.01, maint: 0.004 }]);
+  // What Gate asks for behind it, its fee to close counted: that over its value, where Gate says it.
+  c.rest = async (_: string, path: string) => ({ error: null, data: path === '/positions' ? [{ ...POSITION, maintenance_margin: '2.1439' }] : ACCOUNT });
+  await c.readAccount();
+  assertEquals(state().positions[0]!.maint, 2.1439 / 451.35);
 });
 
 test('a cross position sent with no margin has what its value takes at its leverage, and its ROE by that', async () => {

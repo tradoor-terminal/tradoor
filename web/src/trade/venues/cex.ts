@@ -722,6 +722,8 @@ export abstract class CexConn<H extends CexHub = CexHub> implements Conn {
         this.positions.delete(key);
         continue;
       }
+      // A push does not say its maintenance: as last listed, until the next list.
+      p.maint ??= this.positions.get(key)?.maint;
       this.positions.set(key, p);
       const prev = this.state.assetData[p.coin];
       this.state.assetData[p.coin] = { leverage: p.leverage || (prev?.leverage ?? 0), cross: p.cross, maxBuy: prev?.maxBuy ?? 0, maxSell: prev?.maxSell ?? 0 };

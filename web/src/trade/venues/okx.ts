@@ -335,7 +335,7 @@ export class OkxConn extends CexConn<OkxHub> {
     const margin = num(cross ? x.imr : x.margin);
     const pnl = num(x.upl);
     if (size && num(x.lever)) this.setUp.set(m.symbol, { leverage: num(x.lever), cross });
-    return [[x.posId || `${m.symbol}:${x.mgnMode}:${x.posSide}`, { coin: m.coin, size, side: size < 0 ? 'short' : 'long', entry: num(x.avgPx), value: Math.abs(size) * num(x.markPx) || num(x.notionalUsd), pnl, roe: margin > 0 ? pnl / margin : num(x.uplRatio), liquidation: num(x.liqPx) || null, leverage: num(x.lever), cross, margin, funding: num(x.fundingFee) }]];
+    return [[x.posId || `${m.symbol}:${x.mgnMode}:${x.posSide}`, { coin: m.coin, size, side: size < 0 ? 'short' : 'long', entry: num(x.avgPx), value: Math.abs(size) * num(x.markPx) || num(x.notionalUsd), pnl, roe: margin > 0 ? pnl / margin : num(x.uplRatio), liquidation: num(x.liqPx) || null, leverage: num(x.lever), cross, margin, funding: num(x.fundingFee), maint: num(x.mmr) / num(x.notionalUsd) || undefined, mmr: num(x.mgnRatio) || undefined }]];
   }
 
   protected async readAll(): Promise<boolean> {
