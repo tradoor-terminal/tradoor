@@ -202,8 +202,17 @@ impl Flat {
     }
 }
 
-/// A frame's triangles filled on a 2D canvas as it stands, over what it holds.
+/// A frame's dashed lines and then its triangles drawn on a 2D canvas as it stands, over what it holds.
 pub fn fill_triangles(ctx: &web_sys::OffscreenCanvasRenderingContext2d, frame: &Frame) {
+    for s in &frame.strokes {
+        ctx.set_stroke_style_str(&s.color.css());
+        ctx.set_line_width(f64::from(s.width));
+        let _ = ctx.set_line_dash(&js_sys::Array::of2(&s.dash.into(), &s.gap.into()));
+        ctx.begin_path();
+        ctx.move_to(f64::from(s.from.0), f64::from(s.from.1));
+        ctx.line_to(f64::from(s.to.0), f64::from(s.to.1));
+        ctx.stroke();
+    }
     let (p, c) = (&frame.positions, &frame.colors);
     for batch in frame.batches.iter().filter(|b| b.count > 0) {
         ctx.save();
@@ -231,14 +240,14 @@ pub fn fill_triangles(ctx: &web_sys::OffscreenCanvasRenderingContext2d, frame: &
             }
             let at = |i: usize| (f64::from(p[i * 2]), f64::from(p[i * 2 + 1]));
             let (a, b, d) = (at(v), at(v + 1), at(v + 2));
-            // The two halves of an upright rectangle, as `Frame::rect` gives them: one call in place of eight.
-            // The crosshair alone is hundreds of dashes.
+            // The two halves of an upright rectangle, as `Frame::rect` gives them: filled as one, which costs the
+            // browser far less than a path does. Of the run's colour, so it goes in no matter in what order.
             if second {
                 second = false;
                 continue;
             }
             if v + 5 < last && c[v * 4 + 12..v * 4 + 16] == *color && a.1 == b.1 && a.0 == d.0 && b.0 > a.0 && d.1 > a.1 && at(v + 3) == b && at(v + 4) == (b.0, d.1) && at(v + 5) == d {
-                ctx.rect(a.0, a.1, b.0 - a.0, d.1 - a.1);
+                ctx.fill_rect(a.0, a.1, b.0 - a.0, d.1 - a.1);
                 second = true;
                 continue;
             }

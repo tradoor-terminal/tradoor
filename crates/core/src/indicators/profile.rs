@@ -16,15 +16,6 @@ pub enum ProfileBasis {
     Tpo,
 }
 
-impl ProfileBasis {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Volume => "volume",
-            Self::Tpo => "tpo",
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug)]
 pub struct ProfileOptions {
     pub bins: usize,

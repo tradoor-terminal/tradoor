@@ -1,7 +1,7 @@
 //! What the chart draws besides the reader's own studies: the EMA 12/25 ribbon
 //! and its crosses, EMA 200, the prior-session market profile, and TPO sessions.
 
-use crate::indicators::profile::{profile_by_session, session_start_back, ProfileBasis, ProfileOptions};
+use crate::indicators::profile::{session_profile, session_start_back, ProfileBasis, ProfileOptions, SessionProfile};
 use crate::indicators::{cross_at, ema, Series};
 use crate::{Candle, ChartTimeframe, Interval};
 use crate::time::{DAY, WEEK};
@@ -124,39 +124,39 @@ pub fn profile_spec_for(tf: ChartTimeframe) -> Option<ProfileSpec> {
 /// A week holds 5–7 daily bars and a holiday week 4; the rules asked for 4.
 pub const PROFILE_MIN_BARS: usize = 4;
 
-pub struct ProfileOverlay {
-    pub vah: Series,
-    pub val: Series,
-    pub poc: Series,
-    /// Bars with a level. Usually partial: the source candles rarely reach as
-    /// far back as the chart does, and a missing level is `None`, never a stale
-    /// value carried back through history.
-    pub covered: usize,
-}
-
-/// Prior-session levels, index-aligned with `candles`. The level on bar i comes
-/// from the session BEFORE the one bar i sits in, so it can never move.
-pub fn profile_overlay(candles: &[Candle], source: &[Candle], spec: ProfileSpec, basis: ProfileBasis) -> ProfileOverlay {
-    let n = candles.len();
-    let mut out = ProfileOverlay { vah: vec![None; n], val: vec![None; n], poc: vec![None; n], covered: 0 };
-    if source.is_empty() {
-        return out;
-    }
-    let profiles = profile_by_session(source, spec.session, &ProfileOptions { basis, ..Default::default() }, PROFILE_MIN_BARS);
-    for (i, c) in candles.iter().enumerate() {
-        if let Some((_, p)) = profiles.binary_search_by_key(&session_start_back(c.open_time, spec.session, 1), |e| e.0).ok().map(|at| &profiles[at]) {
-            out.vah[i] = Some(p.vah);
-            out.val[i] = Some(p.val);
-            out.poc[i] = Some(p.poc);
-            out.covered += 1;
-        }
-    }
-    out
+/// The profile of the session before the one `at` sits in, which can never move again: none where `source`
+/// does not reach back to it, or holds too few of its bars.
+pub fn prior_profile(at: i64, source: &[Candle], spec: ProfileSpec, basis: ProfileBasis) -> Option<SessionProfile> {
+    let start = session_start_back(at, spec.session, 1);
+    let bars: Vec<Candle> = source.iter().filter(|c| spec.session.align(c.open_time) == start).copied().collect();
+    session_profile(&bars, start, &ProfileOptions { basis, ..Default::default() }).filter(|_| bars.len() >= PROFILE_MIN_BARS)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_prior_sessions_profile_is_the_one_of_all_its_sessions() {
+        use crate::indicators::profile::profile_by_session;
+        let closes: Vec<f64> = (0..2400).map(|i| 100.0 + ((i as f64) / 9.0).sin() * 10.0 + (i % 7) as f64).collect();
+        let every = |step: i64| -> Vec<Candle> { crate::fixtures::candles_from_closes(&closes, 1.0).into_iter().enumerate().map(|(i, c)| Candle { open_time: i as i64 * step, ..c }).collect() };
+        let hours = every(DAY / 24);
+        for (spec, bars) in [(ProfileSpec { session: ChartTimeframe::D1, from: Interval::H1 }, &hours), (ProfileSpec { session: ChartTimeframe::W1, from: Interval::D1 }, &every(DAY))] {
+            for basis in [ProfileBasis::Volume, ProfileBasis::Tpo] {
+                let all = profile_by_session(bars, spec.session, &ProfileOptions { basis, ..Default::default() }, PROFILE_MIN_BARS);
+                let mut found = 0;
+                for c in bars {
+                    let start = session_start_back(c.open_time, spec.session, 1);
+                    let whole = all.iter().find(|(at, _)| *at == start).map(|(_, p)| (p.vah, p.val, p.poc));
+                    assert_eq!(prior_profile(c.open_time, bars, spec, basis).map(|p| (p.vah, p.val, p.poc)), whole);
+                    found += usize::from(whole.is_some());
+                }
+                assert!(found > 2000, "{found}");
+            }
+        }
+        assert!(prior_profile(hours[2399].open_time, &hours[2399..], ProfileSpec { session: ChartTimeframe::D1, from: Interval::H1 }, ProfileBasis::Volume).is_none(), "not reached back to");
+    }
 
     #[test]
     fn crosses_are_found_by_index() {

@@ -78,6 +78,19 @@ pub struct IconCmd {
     pub clip: Option<Rect>,
 }
 
+/// An upright or level dashed line, for a 2D canvas to stroke: hundreds of dashes filled as one path cost
+/// the browser's graphics process more than the rest of the layer together.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Stroke {
+    /// Its ends, x and y, on the middle of the device pixels it covers.
+    pub from: (f32, f32),
+    pub to: (f32, f32),
+    pub width: f32,
+    pub dash: f32,
+    pub gap: f32,
+    pub color: Color,
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct Frame {
     pub width: f32,
@@ -91,6 +104,10 @@ pub struct Frame {
     pub batches: Vec<Batch>,
     pub texts: Vec<TextCmd>,
     pub icons: Vec<IconCmd>,
+    /// Its dashed lines, under all the rest, where `stroked`.
+    pub strokes: Vec<Stroke>,
+    /// For a 2D canvas: dashed lines, all upright or level, are kept as lines rather than as a rectangle a dash.
+    pub stroked: bool,
     /// Soften slanted drawing lines with a one-pixel fade at their edges. For a
     /// GPU surface, where multisampling alone leaves a thin slanted line
     /// stepped and beaded; a 2D canvas smooths its own edges, and fills a
@@ -149,6 +166,7 @@ impl Frame {
         self.batches.clear();
         self.texts.clear();
         self.icons.clear();
+        self.strokes.clear();
         self.batches.push(Batch { first: 0, count: 0, clip: None });
     }
 
@@ -205,6 +223,11 @@ impl Frame {
         }
         for i in &mut self.icons {
             i.x += side(&mut i.clip).unwrap_or_else(|| shift(i.x, i.x));
+        }
+        for s in &mut self.strokes {
+            let d = shift(s.from.0, s.to.0);
+            s.from.0 += d;
+            s.to.0 += d;
         }
     }
 
@@ -341,6 +364,14 @@ impl Frame {
     pub fn dashed_line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, color: Color, dash: f32, gap: f32) {
         let len = (x1 - x0).hypot(y1 - y0);
         if len == 0.0 || !len.is_finite() {
+            return;
+        }
+        if self.stroked {
+            let w = width.max(1.0 / self.dpr);
+            // Its edges on device pixels, as `crisp_rect` puts them.
+            let middle = |v: f32| (self.snap(v - w / 2.0) + self.snap(v + w / 2.0)) / 2.0;
+            let (from, to) = if x0 == x1 { ((middle(x0), y0), (middle(x0), y1)) } else { ((x0, middle(y0)), (x1, middle(y0))) };
+            self.strokes.push(Stroke { from, to, width: self.snap(w).max(1.0 / self.dpr), dash, gap, color });
             return;
         }
         let (ux, uy) = ((x1 - x0) / len, (y1 - y0) / len);

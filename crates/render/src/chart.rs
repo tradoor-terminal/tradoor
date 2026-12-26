@@ -999,7 +999,7 @@ impl Chart {
             cursor: Cursor::Crosshair,
             frame: Frame::default(),
             kept: Kept::default(),
-            over: Frame::default(),
+            over: Frame { stroked: true, ..Frame::default() },
             feed: Frame::default(),
         }
     }
@@ -6524,7 +6524,8 @@ mod tests {
 
     /// Vertices painted in exactly `color`.
     fn painted(frame: &Frame, color: Color) -> usize {
-        frame.colors.chunks(4).filter(|c| *c == [color.r, color.g, color.b, color.a]).count()
+        let lines: f32 = frame.strokes.iter().filter(|s| s.color == color).map(|s| s.to.0 - s.from.0 + s.to.1 - s.from.1).sum();
+        frame.colors.chunks(4).filter(|c| *c == [color.r, color.g, color.b, color.a]).count() + lines as usize
     }
 
     #[test]
@@ -8159,6 +8160,14 @@ mod tests {
         let whole = |c: &mut Chart, now: i64| {
             let (mut p, mut k, mut t) = flat(c.render_base(now));
             let over = flat(c.render_over(now));
+            // Its dashed lines are kept as lines: dashed as the whole has them, they come first in it.
+            let mut dashed = Frame::default();
+            dashed.begin(c.width, c.height, c.dpr, c.theme.background);
+            for s in &c.over().strokes {
+                dashed.dashed_line(s.from.0, s.from.1, s.to.0, s.to.1, s.width, s.color, s.dash, s.gap);
+            }
+            p.extend(dashed.positions);
+            k.extend(dashed.colors);
             p.extend(over.0);
             k.extend(over.1);
             t.extend(over.2);

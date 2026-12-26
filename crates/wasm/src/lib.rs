@@ -11,9 +11,9 @@ mod text;
 
 use js_sys::{Array, Object};
 use tradoor_codec::TickCandles;
-use tradoor_core::chart::{engine_series, profile_overlay, profile_spec_for};
+use tradoor_core::chart::{prior_profile, profile_spec_for};
 use tradoor_core::indicators::profile::ProfileBasis;
-use tradoor_core::indicators::{rsi, stoch_rsi};
+use tradoor_core::indicators::{ema, rsi, stoch_rsi};
 use tradoor_core::live::{Kline, LiveBar, LiveFeed};
 use tradoor_core::studies::STUDIES;
 use tradoor_core::timeframe::fold;
@@ -927,38 +927,30 @@ pub fn indicator_values(
     let tf = timeframe(tf)?;
     let bars = candles(time, open, high, low, close, volume);
     let Some(last) = bars.last() else { return Ok(JsValue::NULL) };
-    let engine = engine_series(&bars);
     let closes: Vec<Option<f64>> = bars.iter().map(|c| Some(c.close)).collect();
     let (r, s) = (rsi(&closes, 14), stoch_rsi(&closes, 14, 14, 3, 3));
     let at = |v: &[Option<f64>]| opt(v.last().copied().flatten());
     let o = obj();
     set(&o, "time", last.open_time as f64);
     set(&o, "close", last.close);
-    set(&o, "ema12", at(&engine.ema12));
-    set(&o, "ema25", at(&engine.ema25));
-    set(&o, "ema200", at(&engine.ema200));
+    for (key, length) in [("ema12", 12), ("ema25", 25), ("ema200", 200)] {
+        set(&o, key, at(&ema(&closes, length)));
+    }
     set(&o, "rsi14", at(&r));
     set(&o, "stochK", at(&s.k));
     set(&o, "stochD", at(&s.d));
-    let profile = match profile_spec_for(tf) {
-        None => JsValue::NULL,
-        Some(spec) => {
-            let basis = if basis == "tpo" { ProfileBasis::Tpo } else { ProfileBasis::Volume };
-            let source = candles(src_time, src_open, src_high, src_low, src_close, src_volume);
-            let overlay = profile_overlay(&bars, &source, spec, basis);
+    if let Some(spec) = profile_spec_for(tf) {
+        let basis = if basis == "tpo" { ProfileBasis::Tpo } else { ProfileBasis::Volume };
+        let source = candles(src_time, src_open, src_high, src_low, src_close, src_volume);
+        if let Some(found) = prior_profile(last.open_time, &source, spec, basis) {
             let p = obj();
             set(&p, "session", spec.session.source().interval.as_str());
-            set(&p, "from", spec.from.as_str());
-            set(&p, "basis", basis.as_str());
-            set(&p, "vah", at(&overlay.vah));
-            set(&p, "val", at(&overlay.val));
-            set(&p, "poc", at(&overlay.poc));
-            set(&p, "covered", overlay.covered as u32);
-            set(&p, "total", bars.len() as u32);
-            p.into()
+            set(&p, "vah", found.vah);
+            set(&p, "val", found.val);
+            set(&p, "poc", found.poc);
+            set(&o, "profile", p);
         }
-    };
-    set(&o, "profile", profile);
+    }
     Ok(o.into())
 }
 

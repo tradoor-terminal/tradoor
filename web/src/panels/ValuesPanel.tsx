@@ -104,9 +104,9 @@ export function ValuesPanel(props: { panel: ValuesPanelState }) {
     if (day()) out.push({ label: 'Today open', price: day()!.open });
     if (d()) out.push(...priorLevels(d()!, today()));
     const p = session()?.profile;
-    if (p && p.covered > 0) {
+    if (p) {
       const name = SESSION_NAME[p.session] ?? p.session;
-      for (const [label, v] of [['VAH', p.vah], ['POC', p.poc], ['VAL', p.val]] as const) if (v !== null) out.push({ label: tlf('{0} · prior {1}', label, tl(name)), price: v });
+      for (const [label, v] of [['VAH', p.vah], ['POC', p.poc], ['VAL', p.val]] as const) out.push({ label: tlf('{0} · prior {1}', label, tl(name)), price: v });
     }
     for (const f of frames() ?? []) if ((f.tf === '4h' || f.tf === '1d') && f.v?.ema200 != null) out.push({ label: `EMA 200 · ${tfLabel(f.tf)}`, price: f.v.ema200 });
     return out.sort((a, b) => b.price - a.price);

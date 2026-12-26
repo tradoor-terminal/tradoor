@@ -142,15 +142,12 @@ export interface ChartStatus {
   timeframe?: string;
 }
 
+/** The profile of the session before the newest bar's. */
 export interface ProfileLevels {
   session: string;
-  from: string;
-  basis: string;
-  vah: number | null;
-  val: number | null;
-  poc: number | null;
-  covered: number;
-  total: number;
+  vah: number;
+  val: number;
+  poc: number;
 }
 
 export interface IndicatorValues {
@@ -162,7 +159,8 @@ export interface IndicatorValues {
   rsi14: number | null;
   stochK: number | null;
   stochD: number | null;
-  profile: ProfileLevels | null;
+  /** None where the timeframe has no session over it, or the bars do not reach back to it. */
+  profile?: ProfileLevels;
   precision: number;
 }
 
