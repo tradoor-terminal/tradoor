@@ -48,7 +48,7 @@ export function restOf(m: Market, o: OpenOrder, filled: number, price: number): 
 export const qty = (m: Market, size: number): string => fixed((Math.floor(size / m.step + 1e-9) * m.step) / m.lot, m.digits);
 export const px = (m: Market, price: number): string => fixed(Math.round(price / m.tick) * m.tick, m.pxDecimals);
 /** A market order's worst price on the grid: rounded towards the book, never past the guard. */
-const pxWithin = (m: Market, price: number, buy: boolean): number => num(fixed((buy ? Math.floor(price / m.tick + 1e-9) : Math.ceil(price / m.tick - 1e-9)) * m.tick, m.pxDecimals));
+export const pxWithin = (m: Market, price: number, buy: boolean): number => num(fixed((buy ? Math.floor(price / m.tick + 1e-9) : Math.ceil(price / m.tick - 1e-9)) * m.tick, m.pxDecimals));
 
 type Levels = [number, number][];
 

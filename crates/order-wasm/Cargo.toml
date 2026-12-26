@@ -1,0 +1,13 @@
+[package]
+name = "tradoor-order-wasm"
+description = "The order core for the browser: one call of JSON, with no imports, run in the trade worker."
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+tradoor-order = { path = "../order" }

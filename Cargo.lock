@@ -2909,6 +2909,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tradoor-order"
+version = "0.16.1"
+
+[[package]]
+name = "tradoor-order-wasm"
+version = "0.16.1"
+dependencies = [
+ "tradoor-order",
+]
+
+[[package]]
 name = "tradoor-recorder"
 version = "0.16.1"
 dependencies = [

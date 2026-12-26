@@ -1,0 +1,9 @@
+[package]
+name = "tradoor-order"
+description = "tradoor's order core: the limits every order is held to and the sizes and prices an exchange takes. It reaches no network, reads no clock and never sees a key: the same input gives the same output."
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]

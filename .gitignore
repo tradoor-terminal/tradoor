@@ -13,6 +13,7 @@ web/src/wasm/tape
 web/src/wasm/rules
 web/src/wasm/trade
 web/src/wasm/lighter
+web/src/wasm/order
 *.log
 # A local-mode database backup (README, Local mode).
 tradoor-backup*.sql
