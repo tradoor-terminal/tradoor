@@ -45,6 +45,16 @@ fn coin(name: &str) -> &str {
     }
 }
 
+/// The coin's usual name, where even Kraken's v2 API keeps an older one: Nano
+/// is XNO elsewhere (KuCoin, Crypto.com) but still `NANO/USD` here, so only
+/// the market is renamed and the native name stays Kraken's.
+fn usual(name: &str) -> &str {
+    match name {
+        "NANO" => "XNO",
+        other => other,
+    }
+}
+
 fn result(body: &str) -> Result<Value, VenueError> {
     let mut v: Value = serde_json::from_str(body)?;
     if let Some(e) = v["error"].as_array().and_then(|e| e.first()) {
@@ -75,7 +85,7 @@ pub fn parse_spot(pairs: &str, tickers: Option<&str>) -> Result<Vec<Product>, Ve
             let t = &stats[key];
             let last = num(t["c"].get(0));
             let volume = num(t["v"].get(1)).zip(last).map(|(v, l)| v * l);
-            product(Venue::KrakenSpot, base, quote, &format!("{base}/{quote}"), p["pair_decimals"].as_u64().map(|d| d as u8), volume, last, change(num(t.get("o")), last))
+            product(Venue::KrakenSpot, usual(base), usual(quote), &format!("{base}/{quote}"), p["pair_decimals"].as_u64().map(|d| d as u8), volume, last, change(num(t.get("o")), last))
         })
         .collect();
     Ok(unique(list))
@@ -218,6 +228,22 @@ mod tests {
         assert!(!p.iter().any(|p| p.quote == "JPY"));
         assert!(p.iter().any(|p| p.market == "kraken-spot:USDCHF"));
         assert!(!p.iter().any(|p| p.symbol == "BTCCHF"));
+    }
+
+    // Captured 2026-12-23, trimmed: Nano trades as XNO elsewhere, as NANO here.
+    #[test]
+    fn nano_is_xno_with_its_kraken_name_kept() {
+        let pairs = r#"{"error":[],"result":{
+            "NANOUSD":{"altname":"NANOUSD","wsname":"NANO/USD","base":"NANO","quote":"ZUSD","pair_decimals":6,"status":"online"},
+            "NANOEUR":{"altname":"NANOEUR","wsname":"NANO/EUR","base":"NANO","quote":"ZEUR","pair_decimals":6,"status":"online"}}}"#;
+        let tickers = r#"{"error":[],"result":{"NANOUSD":{"c":["0.219605","24.27834343"],"v":["24396.30675003","43007.31722200"],"o":"0.219586"}}}"#;
+        let p = parse_spot(pairs, Some(tickers)).unwrap();
+        let usd = p.iter().find(|p| p.native.as_deref() == Some("NANO/USD")).unwrap();
+        assert_eq!((usd.market.as_str(), usd.base.as_str(), usd.price_decimals), ("kraken-spot:XNOUSD", "XNO", Some(6)));
+        assert_eq!(usd.last_price, Some(0.219605));
+        let eur = p.iter().find(|p| p.symbol == "XNOEUR").unwrap();
+        assert_eq!(eur.native.as_deref(), Some("NANO/EUR"));
+        assert!(!p.iter().any(|p| p.base == "NANO"));
     }
 
     #[test]
