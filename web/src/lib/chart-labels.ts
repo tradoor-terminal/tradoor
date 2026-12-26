@@ -35,6 +35,7 @@ export const LABEL_GROUPS: readonly LabelGroup[] = [
       on('lastLabel', 'Last price label', 'The price now, also while scrolled back. With the newest bar on screen, the last visible label shows it too: turn off both to hide it'),
       on('edgeValues', 'Last visible price label', 'The close of the last bar on screen: the price now, or outlined once you scroll back'),
       on('countdown', 'Countdown to bar close', 'The time left in this bar, under the last price'),
+      off('bidAsk', 'Bid and ask labels', 'The best price to sell at and to buy at now, from the order book. None in a bar replay, nor on an index'),
       off('highLow', 'High and low labels', 'The highest and the lowest price on screen'),
       off('dayClose', 'Previous day close label', 'Where the day before closed, in UTC. None where the chart’s bars do not reach back to it, nor on bars longer than a day'),
     ],
@@ -54,6 +55,7 @@ export const LABEL_GROUPS: readonly LabelGroup[] = [
       on('crossPrice', 'Crosshair price label', 'The price under the pointer'),
       on('crossTime', 'Crosshair time label', 'The time under the pointer'),
       on('timeLabels', 'Time axis labels', 'The dates and times along the foot'),
+      off('weekDays', 'Day of the week', 'Beside each date along the foot: Fri 26. Not on weekly bars and longer'),
       on('labelOverlap', 'No overlapping labels', 'On, labels move apart so that each can be read. Off, each stands at its exact price, the last price on top', '1'),
     ],
   },
@@ -61,6 +63,7 @@ export const LABEL_GROUPS: readonly LabelGroup[] = [
 
 export const LINES: readonly LabelSwitch[] = [
   on('lastLine', 'Price line', 'Dotted across the chart at the last price'),
+  off('bidAskLines', 'Bid and ask lines', 'Dotted across the chart at the best bid and the best ask'),
   off('highLowLines', 'High and low lines', 'Dotted across the chart at the highest and the lowest price on screen'),
   off('dayCloseLine', 'Previous day close line', 'Dotted across the chart where the day before closed, in UTC'),
   on('crossLines', 'Crosshair lines', 'The two lines that follow the pointer'),

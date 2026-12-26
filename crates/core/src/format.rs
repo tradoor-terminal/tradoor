@@ -83,7 +83,38 @@ pub fn fixed(v: f64, decimals: usize) -> String {
         int += 1;
         part = 0;
     }
-    if decimals == 0 { format!("{sign}{int}") } else { format!("{sign}{int}.{part:0decimals$}") }
+    let mut out = String::from(sign);
+    push_int(&mut out, int, 1);
+    if decimals > 0 {
+        out.push('.');
+        push_int(&mut out, part, decimals);
+    }
+    out
+}
+
+/// `v` written on to `out`, in at least `least` digits. Every label of every frame comes through here:
+/// the standard formatter is both slower and heavier.
+#[inline(never)]
+pub fn push_int(out: &mut String, mut v: u64, least: usize) {
+    let (mut digits, mut at) = ([b'0'; 20], 20);
+    while v > 0 {
+        at -= 1;
+        digits[at] = b'0' + (v % 10) as u8;
+        v /= 10;
+    }
+    for d in &digits[at.min(20usize.saturating_sub(least))..] {
+        out.push(char::from(*d));
+    }
+}
+
+/// `09:05`, `09:05:30`: two digits each, after what `out` holds.
+pub fn push_clock(out: &mut String, parts: &[u64]) {
+    for (i, v) in parts.iter().enumerate() {
+        if i > 0 {
+            out.push(':');
+        }
+        push_int(out, *v, 2);
+    }
 }
 
 /// `v` with the decimals it carries: `50`, `2.5`.
@@ -257,18 +288,26 @@ pub fn format_countdown(ms: i64) -> String {
     if ms <= 0 {
         return "00:00".to_string();
     }
-    let total = ms / 1000;
+    let total = ms as u64 / 1000;
     let (days, hours, minutes, seconds) = (total / 86_400, total % 86_400 / 3600, total % 3600 / 60, total % 60);
+    let mut out = String::new();
     if days > 999 {
         // A bar years long (a reader's own 120M) keeps to the width of the price scale.
-        format!("{}y", days / 365)
+        push_int(&mut out, days / 365, 1);
+        out.push('y');
     } else if days > 0 {
-        format!("{days}d {hours:02}h")
-    } else if hours > 0 {
-        format!("{hours}:{minutes:02}:{seconds:02}")
+        push_int(&mut out, days, 1);
+        out.push_str("d ");
+        push_int(&mut out, hours, 2);
+        out.push('h');
     } else {
-        format!("{minutes:02}:{seconds:02}")
+        if hours > 0 {
+            push_int(&mut out, hours, 1);
+            out.push(':');
+        }
+        push_clock(&mut out, &[minutes, seconds]);
     }
+    out
 }
 
 #[cfg(test)]

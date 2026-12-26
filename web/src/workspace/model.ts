@@ -113,6 +113,12 @@ export interface ChartPanelState extends PanelBase {
   invert?: boolean;
   /** The price scale at the chart's left edge. */
   axisLeft?: boolean;
+  /** The scale says how the bars stand to the first on screen, in per cent or with that at 100; never with `log`. */
+  scaleAs?: 'percent' | 'indexed';
+  /** Auto scale fits the bars alone, whatever the indicators over them reach. */
+  barsOnly?: boolean;
+  /** Prices zoom with time, so the bars keep their shape. */
+  ratioLock?: boolean;
   /** `price:3,pct:1`. */
   paneWeights: string;
   /** Zoom and right offset, `spacing,right` (see chart-view.ts): the chart opens at them again. */
@@ -554,6 +560,9 @@ function readPanel(id: string, raw: unknown): Panel | null {
     p.log = raw.log === true;
     p.invert = raw.invert === true || undefined;
     p.axisLeft = raw.axisLeft === true || undefined;
+    p.scaleAs = !p.log && (raw.scaleAs === 'percent' || raw.scaleAs === 'indexed') ? raw.scaleAs : undefined;
+    p.barsOnly = raw.barsOnly === true || undefined;
+    p.ratioLock = raw.ratioLock === true || undefined;
     p.legendShut = raw.legendShut === true;
     p.pctApart = raw.pctApart === true;
     p.paneShut = typeof raw.paneShut === 'string' && raw.paneShut.length < 200 ? raw.paneShut : undefined;

@@ -36,6 +36,8 @@ import type { LastPrice } from '../lib/last-price';
 import { Icon, type IconName } from '../lib/icons';
 import { readJson, readPref, writePref } from '../lib/prefs';
 import { parseView, VIEW_FIELD, VIEW_KINDS, viewDefaultKey, type ViewKind } from '../lib/chart-view';
+import { alertLines } from '../lib/alert-lines';
+import { scaleAs, scaleFlags, scaleOf } from '../lib/price-scale';
 import { candleStyles, LEGEND, WATERMARK } from '../lib/theme';
 /** Loaded once a watermark is turned on: most charts never need it. */
 const Watermark = lazy(() => import('../components/Watermark'));
@@ -460,7 +462,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   createEffect(() => {
     const list = flowOn() ? flowMarks(market()) : [];
     const at = replayAt();
-    send({ t: 'flow', id: sid, marks: list.filter((m) => at === null || m.at < at).map((m) => ({ at: m.at, price: m.price, usd: m.deltaUsd })) });
+    send({ t: 'flow', id: sid, flat: Float64Array.from(list.filter((m) => at === null || m.at < at).flatMap((m) => [m.at, m.price, m.deltaUsd])) });
   });
   /** The row under the pointer, with the numbers that made it. */
   const hoveredCell = () => {
@@ -707,14 +709,13 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   let replayPress: { x: number; y: number } | null = null;
 
   // ---------------------------------------------------------------- alerts
-  // The market's active alerts, drawn by the engine as levels. The style is
-  // copied out: an alert's own is a store proxy, which a worker cannot be sent.
+  // The market's active alerts, drawn by the engine as levels.
   createEffect(() => {
     const draft = alertDraft();
     const list = alertState.alerts
       .filter((a) => a.active && a.condition !== 'rule' && a.condition !== 'script' && a.market === market())
-      .map((a) => ({ id: a.id, price: a.price, style: { ...(draft?.id === a.id ? draft.style : a.style) } }));
-    send({ t: 'alerts', id: sid, list });
+      .map((a) => ({ id: a.id, price: a.price, style: draft?.id === a.id ? draft.style : a.style }));
+    send({ t: 'alerts', id: sid, flat: alertLines(list) });
   });
   // The add-alert button and an alert's label stay while the pointer is on
   // them, though the chart below has lost it by then.
@@ -1294,8 +1295,21 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   // The line chart rides with the styles: the engine draws the closes as a line where `price/line` has a width, in the theme's colour.
   // The crosshair keeps its level line with an order preview on the chart: it shows the price under the pointer.
   createEffect(() => send({ t: 'studyStyles', id: sid, value: [serializeStyles(props.panel.studyStyles), lineOn() ? `price/line=${doc.theme.line ?? '#2962ff'},2` : '', candleStyles(doc.theme)].filter(Boolean).join(';') }));
-  // 1: logarithmic, 2: upside down, 4: on the left.
-  createEffect(() => send({ t: 'log', id: sid, value: +props.panel.log | (props.panel.invert ? 2 : 0) | (props.panel.axisLeft ? 4 : 0) }));
+  createEffect(() => send({ t: 'log', id: sid, value: scaleFlags(props.panel) }));
+  /** Auto scale and the lock both say how tall the prices stand: Auto takes the lock off, and the engine then fits the bars. */
+  const setAuto = (on: boolean) => (props.panel.ratioLock ? patchPanel(id, { ratioLock: undefined }) : send({ t: 'autoScale', id: sid, on }));
+  // The best bid and ask, while a label or a line of theirs is on and the chart is seen: the book is let go of again after.
+  const quotesOn = createMemo(() => !props.training && !paused() && !isRatio(market()) && (doc.theme.bidAsk === '1' || doc.theme.bidAskLines === '1'));
+  createEffect(() => {
+    if (!quotesOn()) return;
+    const m = market();
+    const off = import('../lib/quotes').then((q) => (gone ? undefined : q.followQuotes(m, (bid, ask) => send({ t: 'quote', id: sid, bid, ask }))), () => undefined);
+    let gone = false;
+    onCleanup(() => {
+      gone = true;
+      void off.then((f) => f?.());
+    });
+  });
   createEffect(() => send({ t: 'tpo', id: sid, value: split() ?? '' }));
   createEffect(() => send({ t: 'tpoSettings', id: sid, value: serializeTpo(props.panel.tpoSettings) }));
   createEffect(() => send({ t: 'tpoEdits', id: sid, value: props.panel.tpoEdits ?? '' }));
@@ -3113,7 +3127,8 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                   <ScaleMenu
                     panel={props.panel}
                     auto={autoScale()}
-                    autoScale={(on) => send({ t: 'autoScale', id: sid, on })}
+                    autoScale={setAuto}
+                    refit={() => send({ t: 'autoScale', id: sid, on: true })}
                     pick={(patch) => patchPanel(id, patch)}
                     close={() => setMenu(null)}
                   />
@@ -3219,7 +3234,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                 <Show when={!autoScale()}>
                   <button
                     onClick={() => {
-                      send({ t: 'autoScale', id: sid, on: true });
+                      setAuto(true);
                       setMenu(null);
                     }}
                   >
@@ -3231,7 +3246,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                   role="menuitemcheckbox"
                   aria-checked={!!props.panel.log}
                   onClick={() => {
-                    patchPanel(id, { log: !props.panel.log });
+                    patchPanel(id, scaleAs(props.panel.log ? 'regular' : 'log'));
                     setMenu(null);
                   }}
                 >
@@ -3464,14 +3479,14 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
           classList={{ on: autoScale() }}
           data-tip="Auto scale — the price axis follows the bars on screen, while you pan too. Click to turn it on or off; scaling the price axis by hand turns it off."
           aria-pressed={autoScale()}
-          onClick={() => send({ t: 'autoScale', id: sid, on: !autoScale() })}
+          onClick={() => setAuto(!autoScale())}
         >
           <span>AUTO</span>
         </button>
-        <button class="tb" classList={{ on: !props.panel.log }} data-tip="Linear price axis" onClick={() => patchPanel(id, { log: false })}>
+        <button class="tb" classList={{ on: scaleOf(props.panel) === 'regular' }} data-tip="Linear price axis" onClick={() => patchPanel(id, scaleAs('regular'))}>
           <span>LIN</span>
         </button>
-        <button class="tb" classList={{ on: props.panel.log }} data-tip="Logarithmic price axis — equal percentage moves take equal space" onClick={() => patchPanel(id, { log: true })}>
+        <button class="tb" classList={{ on: props.panel.log }} data-tip="Logarithmic price axis — equal percentage moves take equal space" onClick={() => patchPanel(id, scaleAs('log'))}>
           <span>LOG</span>
         </button>
         <button class="tb" data-tip="Reset view — the last bars, every axis autoscaling" onClick={() => send({ t: 'resetView', id: sid })}>

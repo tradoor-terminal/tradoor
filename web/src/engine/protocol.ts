@@ -1,6 +1,5 @@
 /** Messages between the page and the engine worker. */
 import type { SocketState } from './streams';
-import type { AlertStyle } from '../lib/api';
 import type { ViewKind } from '../lib/chart-view';
 
 export type LiveStatus = 'off' | SocketState;
@@ -377,10 +376,12 @@ export type ToWorker =
   | { t: 'tool'; id: string; value: string; style: Record<string, string | number | boolean> }
   | { t: 'magnet'; id: string; value: MagnetMode }
   | { t: 'drawings'; id: string; list: DrawingShape[] }
-  /** The market's active price alerts. */
-  | { t: 'alerts'; id: string; list: { id: number; price: number; style?: AlertStyle }[] }
-  /** Minutes whose taker flow ran hard, marked on the candles. */
-  | { t: 'flow'; id: string; marks: { at: number; price: number; usd: number }[] }
+  /** The best bid and ask now, NaN for none. */
+  | { t: 'quote'; id: string; bid: number; ask: number }
+  /** The market's active price alerts, as `alertLines` lays them out. */
+  | { t: 'alerts'; id: string; flat: Float64Array }
+  /** Minutes whose taker flow ran hard, marked on the candles: each its time, price and dollars, one after the other. */
+  | { t: 'flow'; id: string; flat: Float64Array }
   /** Volume by price: per bar, its time, how many levels follow, then each
    *  level as price, coins bought, coins sold. */
   | { t: 'footprint'; id: string; flat: Float64Array; grid: number; fitted: boolean; keep?: number }

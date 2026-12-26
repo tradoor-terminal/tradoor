@@ -231,11 +231,18 @@ impl ChartEngine {
         self.chart.set_tpo(raw);
     }
 
-    /// 1: logarithmic, 2: upside down, 4: at the left edge.
+    /// 1: logarithmic, 2: upside down, 4: at the left edge, 8: in per cent, 16: indexed to 100, 32: fitted to
+    /// the bars alone, 64: locked to their width.
     pub fn set_scale(&mut self, flags: u8) {
+        self.chart.set_scale_ways(flags & 8 != 0, flags & 16 != 0, flags & 32 != 0, flags & 64 != 0);
         self.chart.set_log_scale(flags & 1 != 0);
         self.chart.set_invert_scale(flags & 2 != 0);
         self.chart.set_axis_left(flags & 4 != 0);
+    }
+
+    /// The best bid and ask now, NaN for none.
+    pub fn set_quote(&mut self, bid: f64, ask: f64) {
+        self.chart.set_quote(bid, ask);
     }
 
     /// Negative clears the override.

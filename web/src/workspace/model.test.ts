@@ -95,6 +95,21 @@ Deno.test('a chart keeps how its studies draw, and nothing that cannot be a styl
   assertEquals((validate(JSON.parse(JSON.stringify(doc)))!.panels[chart.id] as ChartPanelState).studyStyles, {});
 });
 
+Deno.test('a chart keeps what its price scale reads as and how it is fitted, one scale at a time', () => {
+  const back = (patch: Record<string, unknown>) => {
+    const doc = defaultWorkspace();
+    const chart = Object.values(doc.panels).find((p) => p.type === 'chart')!;
+    Object.assign(chart, patch);
+    const p = validate(JSON.parse(JSON.stringify(doc)))!.panels[chart.id] as ChartPanelState;
+    return [p.log, p.scaleAs, p.barsOnly, p.ratioLock];
+  };
+  assertEquals(back({}), [false, undefined, undefined, undefined]);
+  assertEquals(back({ scaleAs: 'percent', barsOnly: true }), [false, 'percent', true, undefined]);
+  assertEquals(back({ scaleAs: 'indexed', ratioLock: true }), [false, 'indexed', undefined, true]);
+  assertEquals(back({ log: true, scaleAs: 'percent' }), [true, undefined, undefined, undefined]);
+  assertEquals(back({ scaleAs: 'square', barsOnly: 1, ratioLock: 'yes' }), [false, undefined, undefined, undefined]);
+});
+
 Deno.test('a chart keeps its heatmap settings, every exchange of Aggregate with them', async () => {
   const { HEAT_DEFAULTS, writeHeat } = await import('../lib/heatmap.ts');
   const exchanges = ['bybit', 'okx', 'bitget', 'kraken', 'gate', 'aster', 'htx', 'bitfinex', 'bitstamp', 'bingx'].flatMap((e) => [`${e}-perp`, `${e}-spot`]).join(',');

@@ -1,14 +1,19 @@
-/** The price scale's own menu, on a right-click over it: reset, auto, upside down, which side, regular or logarithmic, and what is written and drawn beside the bars. */
+/** The price scale's own menu, on a right-click over it: reset, auto, upside down, which side, how it is fitted, what it reads as, and what is written and drawn beside the bars. */
 import { createSignal, For, onMount, Show, type JSX } from 'solid-js';
 import { setOverlay, setSettingsSection } from '../app/ui';
 import { CROSS_BUTTONS, crossButton, flipSwitch, isShown, LABEL_GROUPS, LINES, setCrossButton, type LabelSwitch } from '../lib/chart-labels';
 import { Icon } from '../lib/icons';
 import { keyLabel } from '../lib/keys';
 import { tl } from '../lib/i18n';
+import { scaleAs, scaleOf, SCALES, type Scale } from '../lib/price-scale';
 import type { ChartPanelState } from '../workspace/model';
 import './scale-menu.css';
 
 type Fold = 'labels' | 'lines' | 'button';
+const TIPS: Partial<Record<Scale, string>> = {
+  percent: 'The change since the first bar on screen, in place of prices',
+  indexed: 'The first bar on screen at 100, so that charts of different coins compare',
+};
 
 /** One thing to tick: the menu stays, so that several can be. */
 function Tick(props: { on: boolean; label: string; tip?: string; radio?: boolean; pick(): void }) {
@@ -21,7 +26,7 @@ function Tick(props: { on: boolean; label: string; tip?: string; radio?: boolean
 }
 const Switches = (props: { list: readonly LabelSwitch[] }) => <For each={props.list}>{(s) => <Tick on={isShown(s)} label={s.label} tip={s.tip} pick={() => flipSwitch(s)} />}</For>;
 
-export default function ScaleMenu(props: { panel: ChartPanelState; auto: boolean; autoScale(on: boolean): void; pick(patch: Partial<ChartPanelState>): void; close(): void }) {
+export default function ScaleMenu(props: { panel: ChartPanelState; auto: boolean; autoScale(on: boolean): void; refit(): void; pick(patch: Partial<ChartPanelState>): void; close(): void }) {
   const [open, setOpen] = createSignal<Fold | null>(null);
   /** Folded out under its row, where the chart has no room for it beside the menu: a phone, a small chart. */
   const [inline, setInline] = createSignal(false);
@@ -82,7 +87,7 @@ export default function ScaleMenu(props: { panel: ChartPanelState; auto: boolean
       <button
         ref={first}
         onClick={() => {
-          props.autoScale(true);
+          props.refit();
           props.close();
         }}
       >
@@ -100,19 +105,27 @@ export default function ScaleMenu(props: { panel: ChartPanelState; auto: boolean
         {tl('Auto')}
         <span class="dim">{props.auto ? '✓' : tl('fits the bars')}</span>
       </button>
+      <button classList={{ cur: !!props.panel.ratioLock }} data-tip="The bars keep their shape: prices zoom with time, and time with prices" onClick={() => pick({ ratioLock: !props.panel.ratioLock || undefined })}>
+        {tl('Lock price to bar ratio')}
+        <span class="dim">{props.panel.ratioLock ? '✓' : ''}</span>
+      </button>
+      <button classList={{ cur: !!props.panel.barsOnly }} data-tip="Auto fits the bars alone, so that an indicator far off does not squeeze them" onClick={() => pick({ barsOnly: !props.panel.barsOnly || undefined })}>
+        {tl('Scale price chart only')}
+        <span class="dim">{props.panel.barsOnly ? '✓' : ''}</span>
+      </button>
       <button classList={{ cur: !!props.panel.invert }} onClick={() => pick({ invert: !props.panel.invert })}>
         {tl('Invert scale')}
         <span class="dim">{props.panel.invert ? '✓ ' : ''}{keyLabel('invert')}</span>
       </button>
       <hr />
-      <button classList={{ cur: !props.panel.log }} onClick={() => pick({ log: false })}>
-        {tl('Regular')}
-        <span class="dim">{props.panel.log ? '' : '✓'}</span>
-      </button>
-      <button classList={{ cur: props.panel.log }} onClick={() => pick({ log: true })}>
-        {tl('Logarithmic')}
-        <span class="dim">{props.panel.log ? '✓' : ''}</span>
-      </button>
+      <For each={SCALES}>
+        {(s) => (
+          <button classList={{ cur: scaleOf(props.panel) === s.id }} data-tip={TIPS[s.id]} onClick={() => pick(scaleAs(s.id))}>
+            {tl(s.label)}
+            <span class="dim">{scaleOf(props.panel) === s.id ? '✓' : ''}</span>
+          </button>
+        )}
+      </For>
       <hr />
       <button onClick={() => pick({ axisLeft: !props.panel.axisLeft || undefined })}>{props.panel.axisLeft ? tl('Move scale to right') : tl('Move scale to left')}</button>
       <hr />

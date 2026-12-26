@@ -4,14 +4,17 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 # Panic locations name files: no one's home directory in the download.
 export RUSTFLAGS="--remap-path-prefix=$(rustc --print sysroot)/lib/rustlib/src/rust=rust --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}/registry/src=cargo"
-cargo build -p tradoor-wasm --target wasm32-unknown-unknown --profile wasm
+# Where it could panic is some four hundred places in the download: by file and line, their columns are
+# most of a kilobyte more. The setting is not yet a stable one, so it is allowed here, for the engine alone.
+RUSTC_BOOTSTRAP=1 RUSTFLAGS="$RUSTFLAGS -Zlocation-detail=file,line" cargo build -p tradoor-wasm --target wasm32-unknown-unknown --profile wasm
 wasm-bindgen --target web --remove-producers-section --out-dir web/src/wasm/pkg target/wasm32-unknown-unknown/wasm/tradoor_wasm.wasm
 if command -v wasm-opt >/dev/null 2>&1; then
   # Nothing is kept in the first kilobyte of memory, the far end of the stack's megabyte: told so, it folds
   # the additions before reads and writes into them. With its branches laid out anew and a round of -Os
-  # before -Oz, three kilobytes less to download at the same speed. Not --generate-global-effects: smaller
-  # still, but a chart zoomed far out then takes a fifth longer to draw.
-  wasm-opt --low-memory-unused --flatten --rereloop -Os --converge -Oz --strip-target-features --strip-producers --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals \
+  # before -Oz, three kilobytes less to download at the same speed, and a third of one more where a larger
+  # function with one caller stays its own. Not --generate-global-effects: smaller still, but a chart zoomed
+  # far out then takes a fifth longer to draw.
+  wasm-opt --low-memory-unused --flatten --rereloop -Os --converge -Oz --one-caller-inline-max-function-size 300 --strip-target-features --strip-producers --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals \
     -o web/src/wasm/pkg/tradoor_wasm_bg.wasm web/src/wasm/pkg/tradoor_wasm_bg.wasm
 fi
 # wasm-bindgen names each import after a hash: some ninety names with sixteen random digits each,

@@ -434,6 +434,9 @@ export class Flow {
   /** Each DOM's count of what traded here, by panel: gone with the flow. */
   readonly tallies = new Map<string, Tally>();
   private offs: (() => void)[] = [];
+  private offPrints: (() => void) | undefined;
+  /** Its sockets are listened to: until then `open` starts whatever is wanted. */
+  private listening = false;
   private native = '';
   private size = 1;
   private closed = false;
@@ -441,10 +444,14 @@ export class Flow {
   private loading = false;
   private batch: PrintMsg[] = [];
 
-  /** `feed`: a book from elsewhere (a testnet's, from the trade worker) instead of the venue's sockets; it gives back how to stop. */
+  /**
+   * `feed`: a book from elsewhere (a testnet's, from the trade worker) instead of the venue's sockets; it gives back how to stop.
+   * `trades`: whether they are read from the start, or once `withTrades` asks.
+   */
   constructor(
     readonly market: string,
     feed?: (flow: Flow) => () => void,
+    private trades = true,
   ) {
     this.venue = parseMarket(market)?.venue ?? null;
     this.book = new Book(this.venue ? KEEP[this.venue] : undefined);
@@ -465,13 +472,21 @@ export class Flow {
     this.native = await nativeOf(this.market);
     this.size = await contractSize(venue, this.native);
     if (this.closed || this.native === '') return;
-    this.offs.push(this.listen(venue, 'prints'));
+    this.listening = true;
+    if (this.trades) this.offPrints = this.listen(venue, 'prints');
     this.offs.push(this.listen(venue, 'book'));
     if (bookFromRest(venue)) {
       this.sync.await();
       // The stream first, so no change between the two is missed.
       setTimeout(() => void this.snapshot(), 500);
     }
+  }
+
+  /** The trades read too, from now on: whoever held it so far wanted the book alone. */
+  withTrades(): void {
+    if (this.trades) return;
+    this.trades = true;
+    if (this.listening) this.offPrints = this.listen(this.venue!, 'prints');
   }
 
   private listen(venue: Venue, kind: FlowKind): () => void {
@@ -584,6 +599,7 @@ export class Flow {
 
   close(): void {
     this.closed = true;
+    this.offPrints?.();
     for (const off of this.offs) off();
     this.offs = [];
   }
@@ -624,13 +640,14 @@ export function listenPrints(market: string, listener: { print(time: number, pri
 
 const flows = new Map<string, Entry>();
 
-/** The market's flow, listening from now on; let go with `releaseFlow`. */
-export function holdFlow(market: string): Flow {
+/** The market's flow, listening from now on; let go with `releaseFlow`. `trades`: not for the book alone. */
+export function holdFlow(market: string, trades = true): Flow {
   let entry = flows.get(market);
   if (!entry) {
-    entry = { flow: new Flow(market), users: 0, linger: undefined };
+    entry = { flow: new Flow(market, undefined, trades), users: 0, linger: undefined };
     flows.set(market, entry);
   }
+  if (trades) entry.flow.withTrades();
   clearTimeout(entry.linger);
   entry.users += 1;
   return entry.flow;

@@ -4,6 +4,7 @@
  */
 import { Brand } from '../components/Brand';
 import { actionAt, keyFor, keyLabel } from '../lib/keys';
+import { scaleAs } from '../lib/price-scale';
 import { drawFavs, FavBar, favsOnChart, hideRail, railHidden } from '../panels/DrawingRail';
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { onOldBlack } from '../lib/old-black';
@@ -112,7 +113,7 @@ function commands(): Command[] {
     const chart = focus;
     list.push(
       { group: 'Chart', label: 'Add indicator…', run: () => setOverlay({ kind: 'indicators', panelId: chart.id }) },
-      { group: 'Chart', label: chart.log ? 'Linear price scale' : 'Logarithmic price scale', run: () => patchPanel(chart.id, { log: !chart.log }) },
+      { group: 'Chart', label: chart.log ? 'Linear price scale' : 'Logarithmic price scale', run: () => patchPanel(chart.id, scaleAs(chart.log ? 'regular' : 'log')) },
       { group: 'Chart', label: chart.invert ? 'Price scale the right way up' : 'Invert price scale', hint: keyLabel('invert'), run: () => patchPanel(chart.id, { invert: !chart.invert }) },
       { group: 'Chart', label: 'Reset chart view', run: () => chartControllers.get(chart.id)?.resetView() },
       { group: 'Chart', label: 'Show all loaded history', run: () => chartControllers.get(chart.id)?.showRange(null) },

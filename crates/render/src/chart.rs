@@ -46,10 +46,13 @@ const DAY_CLOSE: u32 = 1 << 13;
 const DAY_CLOSE_LINE: u32 = 1 << 14;
 /// Every indicator's name, beside its value.
 const NAMES: u32 = 1 << 15;
+/// The best bid and the best ask: each named on the axis, and a line across.
+const QUOTES: u32 = 1 << 16;
+const QUOTE_LINES: u32 = 1 << 17;
+/// The day of the week beside a date on the time axis.
+const WEEKDAYS: u32 = 1 << 18;
 /// The most of a name written there, in letters.
 const NAME_CHARS: usize = 24;
-/// What `Chart::levels` gives, as named on the chart.
-const LEVELS: [&str; 3] = ["High", "Low", "Prev close"];
 const MIN_AXIS_WIDTH: f32 = 56.0;
 const MIN_PANE_HEIGHT: f32 = 40.0;
 const SEPARATOR_GRAB: f32 = 4.0;
@@ -792,6 +795,16 @@ pub struct Chart {
     invert_scale: bool,
     /// The price scale at the left edge: drawn as usual, then the sides swapped.
     axis_left: bool,
+    /// The scale counts from the first bar on screen, whose close is a hundred: that less this is written, -100 for per cent.
+    counts: Option<f64>,
+    /// The price pane fits its bars alone, whatever its indicators reach.
+    bars_only: bool,
+    /// Price to bar ratio locked: the prices a pixel holds for the bars one holds, 0 until taken from the chart,
+    /// and the height a zoom about the pointer holds still.
+    ratio: Option<f64>,
+    ratio_at: Option<f64>,
+    /// The best bid and ask as last sent, NaN for none.
+    quote: [f64; 2],
     /// The lower panes' order, top first, as the last weights named them; one not named goes after.
     pane_order: Vec<Group>,
     /// Stoch RSI in a pane of its own rather than in RSI's.
@@ -914,6 +927,11 @@ impl Chart {
             log_scale: false,
             invert_scale: false,
             axis_left: false,
+            counts: None,
+            bars_only: false,
+            ratio: None,
+            ratio_at: None,
+            quote: [f64::NAN; 2],
             pane_order: Vec::new(),
             pct_apart: false,
             time: TimeScale::new(),
@@ -1871,6 +1889,30 @@ impl Chart {
         }
     }
 
+    /// What the price scale writes: prices, or (`indexed`, `percent`) how the bars stand to the first on screen.
+    /// `bars_only`: it fits the bars alone. `lock`: zooming time zooms prices with it, and the other way round.
+    pub fn set_scale_ways(&mut self, percent: bool, indexed: bool, bars_only: bool, lock: bool) {
+        let counts = if percent { Some(-100.0) } else { indexed.then_some(0.0) };
+        if (counts, bars_only) != (self.counts, self.bars_only) {
+            (self.counts, self.bars_only) = (counts, bars_only);
+            self.touch();
+        }
+        if lock != self.ratio.is_some() {
+            self.ratio = lock.then_some(0.0);
+            self.touch();
+            // The lock is what held the scale: without it, it fits the bars again.
+            if !lock {
+                self.set_auto_scale(true);
+            }
+        }
+    }
+
+    /// The best bid and ask now, NaN for none: drawn over the chart, which stays as it is.
+    pub fn set_quote(&mut self, bid: f64, ask: f64) {
+        self.quote = [bid, ask];
+        self.moved = true;
+    }
+
     pub fn log_scale(&self) -> bool {
         self.log_scale
     }
@@ -1905,6 +1947,52 @@ impl Chart {
     /// A price of the instrument's as its axis writes it, `step` apart from the next label or 0.
     fn price_text(&self, v: f64, step: f64) -> String {
         if self.billions { format_billions(v, step) } else { format_price(v, Some(self.precision())) }
+    }
+
+    /// What a scale that counts makes of the prices: the first bar's close it counts from, what it adds, and the
+    /// decimals that tell its labels apart.
+    fn counted(&self) -> Option<(f64, f64, usize)> {
+        let add = self.counts?;
+        let base = self.bar((self.time.visible().0.round().max(0.0) as usize).min(self.last_shown()))?.close;
+        let scale = self.panes.first()?.scale;
+        let step = (scale.range.1 - scale.range.0) / base * 3000.0 / scale.height;
+        (base > 0.0).then(|| (base, add, (ticks::step_decimals(&[0.0, step]) + 1).max(2)))
+    }
+
+    /// What is written and drawn beside the bars, a bit each.
+    #[inline(never)]
+    fn labels(&self) -> u32 {
+        self.styles.number("chart", "labels", 0.0) as u32
+    }
+
+    fn count_text(&self, v: f64, decimals: usize) -> String {
+        let mut text = format_price(v, Some(decimals));
+        if self.counts != Some(0.0) {
+            text.push('%');
+        }
+        text
+    }
+
+    /// A value as its pane's axis writes it.
+    #[inline(never)]
+    fn axis_text(&self, group: Group, v: f64) -> String {
+        match self.counted().filter(|_| group == Group::Price) {
+            Some((base, add, decimals)) => self.count_text(v / base * 100.0 + add, decimals),
+            None => self.format_value(group, v),
+        }
+    }
+
+    /// A pane's ticks and the scale they are read off: its own, or in the count's figures, which lie on it as
+    /// evenly as the prices do, and their decimals then.
+    #[inline(never)]
+    fn ticks(&self, pane: &PaneView) -> (Vec<f64>, PriceScale, Option<usize>) {
+        let (mut scale, mut least, mut decimals) = (pane.scale, self.least_step(pane.group), None);
+        if let Some((base, add, digits)) = self.counted().filter(|_| pane.group == Group::Price) {
+            let (lo, hi) = scale.range;
+            scale.range = (lo / base * 100.0 + add, hi / base * 100.0 + add);
+            (least, decimals) = (0.0, Some(digits));
+        }
+        (ticks::price_ticks(&scale, 30.0, least), scale, decimals)
     }
 
     fn weight(&self, group: Group) -> f64 {
@@ -2211,7 +2299,7 @@ impl Chart {
 
     /// Whether the time to the bar's close is written, second by second.
     fn counting(&self) -> bool {
-        !self.replay && !self.apart && self.countdown && self.styles.number("chart", "labels", 0.0) as u32 & NO_COUNTDOWN == 0
+        !self.replay && !self.apart && self.countdown && self.labels() & NO_COUNTDOWN == 0
     }
 
     /// What the pointer is on, with no tool in hand.
@@ -2350,6 +2438,8 @@ impl Chart {
         // The highest and lowest of every bar held, for the axis's width: found when the bars change, not each frame.
         let (hi, lo) = *self.extent.get_or_insert_with(|| self.candles.iter().fold((f64::NEG_INFINITY, f64::INFINITY), |(h, l), c| (h.max(c.high), l.min(c.low))));
         let widest = [self.price_text(hi, 0.0), self.price_text(lo, 0.0), "100.00".to_string()].iter().map(String::len).max().unwrap_or(6);
+        // As far as the scale could count between them: as wide wherever it counts from.
+        let widest = self.counts.filter(|_| lo > 0.0).map_or(0, |add| self.count_text(hi / lo * 100.0 + add, 2).len()).max(widest);
         self.axis_width = (widest as f32 * self.char_width + 18.0).max(MIN_AXIS_WIDTH).min(self.width * 0.45);
         let plot_w = (self.width - self.axis_width).max(10.0);
         let avail = self.time_axis_top();
@@ -2486,7 +2576,31 @@ impl Chart {
             }
         }
         self.fit_panes(&mut panes);
+        self.hold_ratio(&mut panes[0]);
         self.panes = panes;
+    }
+
+    /// Price to bar ratio locked: the price pane's range as tall for the bars' width as when it was locked, or as
+    /// first fitted to new bars, whatever moved the zoom or the pane's height. Held still: the price under the
+    /// pointer that zoomed, else the last one while it is on screen.
+    fn hold_ratio(&mut self, pane: &mut PaneView) {
+        let (Some(ratio), Some(newest)) = (self.ratio, self.total_bars().checked_sub(1)) else { return };
+        let scale = &mut pane.scale;
+        let (from, to) = scale.range;
+        let now = (to - from) * self.time.bar_spacing / (scale.height * (1.0 - scale.margins.0 - scale.margins.1));
+        let was = self.auto_scale();
+        if ratio <= 0.0 || self.pane_auto(0) {
+            self.ratio = Some(now);
+        } else if (ratio / now - 1.0).abs() > 1e-9 {
+            let last = self.bar(newest).filter(|_| self.last_shown() == newest).map(|b| scale.y(b.close));
+            let at = self.ratio_at.or(last).filter(|y| *y > scale.top && *y < scale.top + scale.height);
+            scale.zoom(ratio / now, 0.0, f64::INFINITY, at);
+        }
+        self.ratio_at = None;
+        let range = scale.range;
+        let state = self.pane_state.entry(Group::Price);
+        (state.auto, state.manual) = (false, Some(range));
+        self.note_auto(was);
     }
 
     /// Each pane's price range: its own if set by hand, else what is on screen.
@@ -2551,7 +2665,7 @@ impl Chart {
     /// `day`: the bits that say so) or, asked with the lines' bits, its line.
     #[inline(never)]
     fn levels(&self, ends: u32, day: u32) -> [f64; 3] {
-        let labels = self.styles.number("chart", "labels", 0.0) as u32;
+        let labels = self.labels();
         let last = self.last_shown();
         let b = self.joined_bar((self.time.visible().0.round().max(0.0) as usize).min(last), last).filter(|_| labels & ends != 0);
         let (high, low) = b.map_or((f64::NAN, f64::NAN), |b| (b.high, b.low));
@@ -2683,7 +2797,7 @@ impl Chart {
             }
             // As TPO profiles and footprint columns do not draw the averages, the range
             // does not hold them either: an EMA 200 far off squeezed every row there was.
-            let averages = self.tpo().is_none() && !self.footprint_drawn();
+            let averages = self.tpo().is_none() && !self.footprint_drawn() && !self.bars_only;
             if averages && !self.hidden.contains("ribbon") {
                 series(&self.engine.ema12, &mut take);
                 series(&self.engine.ema25, &mut take);
@@ -2691,7 +2805,8 @@ impl Chart {
         }
         let mut guides = Vec::new();
         // VWAP levels are labels at the edge: a year's, far off, would squeeze the bars.
-        for (_, study) in self.visible_studies().filter(|(_, s)| self.pane_group(s) == group && s.kind != StudyKind::VwapLevels) {
+        let studies = !(self.bars_only && group == Group::Price);
+        for (_, study) in self.visible_studies().filter(|(_, s)| studies && self.pane_group(s) == group && s.kind != StudyKind::VwapLevels) {
             for line in study.lines.iter().filter(|l| !self.styles.of(&study.id, l.key).off) {
                 series(&line.values, &mut take);
                 if line.kind == LineType::Histogram {
@@ -3245,7 +3360,8 @@ impl Chart {
                 (t, i) = (next, i + 1);
             }
         }
-        let time_marks = ticks::pick_time_labels(&candidates, gap);
+        let days = self.labels() & WEEKDAYS != 0 && self.timeframe.approx_ms() <= DAY;
+        let time_marks = ticks::pick_time_labels(&candidates, gap, days);
 
         // ---- the grid, under everything, where the chart asks for one: a line at each price and time label
         let grid = self.styles.of("chart", "grid");
@@ -3255,8 +3371,9 @@ impl Chart {
             let axes = self.styles.number("chart", "gridAxes", 0.0);
             for pane in self.panes.iter().filter(|p| !p.over && axes != 2.0) {
                 f.clip(Some(pane.plot));
-                for v in ticks::price_ticks(&pane.scale, 30.0, self.least_step(pane.group)) {
-                    f.hline(0.0, plot_w, pane.scale.y(v) as f32, 1.0, color);
+                let (ticks, scale, _) = self.ticks(pane);
+                for v in ticks {
+                    f.hline(0.0, plot_w, scale.y(v) as f32, 1.0, color);
                 }
             }
             f.clip(None);
@@ -3758,7 +3875,7 @@ impl Chart {
         }
 
         drawing_tags.extend(tpo_tags.iter().map(|l| (l.price, l.color)));
-        drawing_tags.extend(self.alerts.iter().map(|a| (a.price, a.color.unwrap_or(t.alert))).filter(|_| self.styles.number("chart", "labels", 0.0) as u32 & NO_ALERTS == 0));
+        drawing_tags.extend(self.alerts.iter().map(|a| (a.price, a.color.unwrap_or(t.alert))).filter(|_| self.labels() & NO_ALERTS == 0));
         Kept { pointed, times: time_marks, guides, tags: drawing_tags, held, levels: self.levels(HIGH_LOW, DAY_CLOSE), volume: volume_scale }
     }
 
@@ -3788,13 +3905,26 @@ impl Chart {
             None => self.linked_slot(),
         };
         f.clip(None);
-        let labels = self.styles.number("chart", "labels", 0.0) as u32;
+        let labels = self.labels();
         if let Some(slot) = hover_slot.filter(|_| labels & NO_CROSS_LINES == 0) {
             let x = f.snap(self.time.x(slot as f64) as f32);
             f.dashed_line(x, 0.0, x, avail, 1.0, t.crosshair, 4.0, 4.0);
             // An order preview on the chart (`chart/hcross`) stands in for the level line.
             if let Some((_, cy)) = hover.filter(|(_, cy)| self.pane_at(*cy).is_some() && self.styles.of("chart", "hcross").number.is_none()) {
                 f.dashed_line(0.0, cy, plot_w, cy, 1.0, t.crosshair, 4.0, 4.0);
+            }
+        }
+
+        // The best bid and ask: of now, so not on bars of the past.
+        let quote = self.quote.map(|v| if self.replay || self.apart { f64::NAN } else { v });
+        let inks = [t.bull, t.bear];
+        for (v, ink) in quote.iter().zip(inks).filter(|(v, _)| labels & QUOTE_LINES != 0 && !v.is_nan()) {
+            let y = f.snap(price.scale.y(*v) as f32);
+            if y > price.plot.y && y < price.plot.bottom() {
+                // Up to a trading line's tag and on from its other end.
+                let tag = held.iter().find(|h| y >= h.y && y < h.bottom()).map_or((plot_w, plot_w), |h| (h.x, h.right()));
+                f.dashed_line(0.0, y, tag.0, y, 1.0, ink, 2.0, 4.0);
+                f.dashed_line(tag.1, y, plot_w, y, 1.0, ink, 2.0, 4.0);
             }
         }
 
@@ -3846,13 +3976,26 @@ impl Chart {
         }
         let p = self.precision();
         let shown = self.last_shown();
+        let price_tag = |badges: &mut Vec<Badge>, v: f64, aside: f32, inks: (Color, Option<Color>), outline: bool| {
+            tag(badges, 0, price.scale.y(v) as f32 + aside, self.axis_text(Group::Price, v), inks, None, outline);
+        };
         for &(level, color) in tags {
-            tag(&mut badges, 0, price.scale.y(level) as f32, self.price_text(level, 0.0), (color.with_alpha(255), None), None, false);
+            price_tag(&mut badges, level, 0.0, (color.with_alpha(255), None), false);
         }
-        for (k, &level) in levels.iter().enumerate().filter(|(_, v)| !v.is_nan()) {
-            // At the price now, the high goes over it and the others under.
-            tag(&mut badges, 0, price.scale.y(level) as f32 + k as f32 * 0.01, self.price_text(level, 0.0), (t.border, Some(t.text)), None, false);
-            name(&mut badges, [LEVELS[k], ""]);
+        // At the price now, which is mostly the bid or the ask: the high and the ask go over it, the others
+        // under, the bid after the countdown. Inverted, the other way about.
+        let [high, low, close] = *levels;
+        let [bid, ask] = if labels & QUOTES != 0 { quote } else { [f64::NAN; 2] };
+        let (mut ends, mut sides) = ([0.0, 0.01], [-0.002, 0.006]);
+        if self.invert_scale {
+            ends.reverse();
+            sides.reverse();
+        }
+        for (v, whose, aside, ink) in [(high, "High", ends[0], t.text), (low, "Low", ends[1], t.text), (close, "Prev close", 0.02, t.text), (bid, "Bid", sides[1], inks[0]), (ask, "Ask", sides[0], inks[1])] {
+            if !v.is_nan() {
+                price_tag(&mut badges, v, aside, (t.border, Some(ink.readable_on(t.border))), false);
+                name(&mut badges, [whose, ""]);
+            }
         }
         if let Some((floor, h, most, up, down)) = *volume {
             // A low bar's tag stays whole above the time axis, and the old one clear of the live one.
@@ -3892,7 +4035,7 @@ impl Chart {
                     if let Some(v) = line.values[..end].iter().rev().flatten().next().copied().filter(|_| on[usize::from(outline)]) {
                         let color = self.badge_color(study, line, index, li, end);
                         let color = if outline { color.with_alpha(255).readable_on(t.background) } else { color };
-                        tag(&mut badges, pane_index, pane.scale.y(v) as f32, if alone { String::new() } else { self.format_value(study.group, v) }, (color, None), mark, outline);
+                        tag(&mut badges, pane_index, pane.scale.y(v) as f32, if alone { String::new() } else { self.axis_text(study.group, v) }, (color, None), mark, outline);
                         if want[2] {
                             // Of several lines each is named, after the study without its numbers: BB Upper.
                             let many = study.lines.iter().filter(|l| l.kind == LineType::Line && l.badge).count() > 1;
@@ -3908,10 +4051,10 @@ impl Chart {
         // the last bar on screen's close too, outlined in its candle's colour.
         let [last_label, edge_label] = self.both_labels(labels & NO_LAST == 0, labels & NO_EDGE == 0, shown + 1 < n);
         if let Some(b) = self.bar(shown).filter(|_| edge_label) {
-            tag(&mut badges, 0, price.scale.y(b.close) as f32, self.price_text(b.close, 0.0), (self.last_color(&b), None), None, true);
+            price_tag(&mut badges, b.close, 0.0, (self.last_color(&b), None), true);
         }
         if last_label {
-            tag(&mut badges, 0, last_y, self.price_text(last.close, 0.0), (self.last_color(&last), None), None, false);
+            price_tag(&mut badges, last.close, 0.0, (self.last_color(&last), None), false);
             if let Some(b) = badges.last_mut() {
                 b.now = true;
             }
@@ -3971,7 +4114,7 @@ impl Chart {
             for b in badges.iter_mut().filter(|b| b.pane == pi && (b.y - cy).abs() < badge_h / 2.0) {
                 b.name[0] = "";
             }
-            tag(&mut badges, pi, cy, self.format_value(pane.group, value), (t.label_background, Some(t.countdown_text.readable_on(t.label_background))), None, false);
+            tag(&mut badges, pi, cy, self.axis_text(pane.group, value), (t.label_background, Some(t.countdown_text.readable_on(t.label_background))), None, false);
         }
         // The guides' own levels, boxed where no value stands.
         for guide in guides.iter().filter(|g| g.boxed) {
@@ -3994,16 +4137,16 @@ impl Chart {
                 footprint::table_names(f, t, axis, (top, height), font, self.char_width / t.font_px.max(1.0), self.footprint_options.stats);
             }
             // A label every 30 to 60 pixels, as dense as the badges between them allow.
-            let ticks = ticks::price_ticks(&pane.scale, 30.0, self.least_step(pane.group));
+            let (ticks, scale, counted) = self.ticks(pane);
             let decimals = match pane.group {
                 Group::Price => p,
                 Group::Pct | Group::Stoch => 2,
                 _ => ticks::step_decimals(&ticks).max(2),
             };
             let step = if ticks.len() > 1 { (ticks[1] - ticks[0]).abs() } else { 0.0 };
-            let label = |v: f64| if pane.group == Group::Price && self.billions { format_billions(v, step) } else if matches!(pane.group, Group::Oi | Group::Delta | Group::Cvd | Group::Volume) || matches!(pane.group, Group::Formula(_)) && v.abs() >= 1e4 { if v.abs() < 1.0 && v != 0.0 { format_volume(v) } else { format_compact(v) } } else { format_price(v, Some(decimals)) };
+            let label = |v: f64| if let Some(decimals) = counted { self.count_text(v, decimals) } else if pane.group == Group::Price && self.billions { format_billions(v, step) } else if matches!(pane.group, Group::Oi | Group::Delta | Group::Cvd | Group::Volume) || matches!(pane.group, Group::Formula(_)) && v.abs() >= 1e4 { if v.abs() < 1.0 && v != 0.0 { format_volume(v) } else { format_compact(v) } } else { format_price(v, Some(decimals)) };
             for v in ticks {
-                let y = pane.scale.y(v) as f32;
+                let y = scale.y(v) as f32;
                 let under_table = pi == 0 && table.is_some_and(|(top, _)| y > top - 6.0);
                 let near_badge = badges.iter().any(|b| b.pane == pi && !b.text.is_empty() && (b.y - y).abs() < badge_h);
                 if y < pane.plot.y + 6.0 || y > pane.plot.bottom() - 6.0 || (pi == 0 && y > overlaid - 6.0) || under_table || near_badge {
@@ -5165,7 +5308,7 @@ impl Chart {
                 }
             }
             Drag::PriceAxis { pane, last_y } => {
-                self.zoom_price(pane, (f64::from(y - last_y) * 0.004).exp(), None);
+                self.zoom_axis(pane, (f64::from(y - last_y) * 0.004).exp());
                 self.drag = Drag::PriceAxis { pane, last_y: y };
             }
             Drag::TimeAxis { last_x } => {
@@ -5605,7 +5748,7 @@ impl Chart {
             Zone::PriceAxis(p) if dy != 0.0 => {
                 // The same scaling as dragging the axis, without a limit: scrolling
                 // up narrows the range, down widens it. Autoscale turns off.
-                self.zoom_price(p, (f64::from(dy) * 0.002).exp(), None);
+                self.zoom_axis(p, (f64::from(dy) * 0.002).exp());
                 true
             }
             zone @ (Zone::Plot(_) | Zone::TimeAxis) => {
@@ -5614,6 +5757,7 @@ impl Chart {
                 } else {
                     let (at, before) = (self.zoom_anchor(x, pin), self.time.bar_spacing);
                     self.time.zoom_at(at, (-f64::from(dy) * 0.002).exp());
+                    self.ratio_at = (at == f64::from(x) && zone == Zone::Plot(0)).then(|| f64::from(y));
                     // Pinned, the pane's prices zoom with time, about the pointer: the picture keeps its shape.
                     if let (true, Zone::Plot(p)) = (pin, zone) {
                         let by = before / self.time.bar_spacing;
@@ -5760,6 +5904,16 @@ impl Chart {
         let first = self.bar(0)?.time;
         let step = self.bar(1).map_or(self.timeframe.end(first) - first, |b| b.time - first);
         Some(self.timeframe.align(first + slot * step))
+    }
+
+    /// Zoomed on a price axis: that pane alone or, locked to the bars' width, time, which takes the prices with it.
+    fn zoom_axis(&mut self, pane: usize, factor: f64) {
+        if self.ratio.is_some() && pane == 0 {
+            let at = self.zoom_anchor(self.plot_width(), false);
+            self.time.zoom_at(at, 1.0 / factor);
+        } else {
+            self.zoom_price(pane, factor, None);
+        }
     }
 
     fn zoom_price(&mut self, pane: usize, factor: f64, at: Option<f64>) {
@@ -7520,6 +7674,255 @@ mod tests {
             c.set_styles(&format!("chart/labels={}", bits | NO_CROSS_PRICE));
             c.pointer_move(300.0, y);
             assert_eq!(names(&mut c), all, "nothing covers it with the crosshair's price off");
+        }
+    }
+
+    #[test]
+    fn the_best_bid_and_ask_stand_either_side_of_the_price_now() {
+        let mut c = chart();
+        let close = c.bar(c.total_bars() - 1).unwrap().close;
+        c.set_countdown(true);
+        for (bid, ask, inverted) in [(close - 0.01, close, false), (close, close + 0.01, false), (close - 0.01, close, true), (close, close + 0.01, true)] {
+            c.set_styles(&format!("chart/labels={QUOTES}"));
+            c.set_invert_scale(inverted);
+            c.set_quote(bid, ask);
+            let all = on_axis(&mut c);
+            let at = |c: &mut Chart, name: &str| names(c).into_iter().find(|n| n.0 == name).unwrap();
+            let (mut over, mut under) = (at(&mut c, "Ask"), at(&mut c, "Bid"));
+            assert_eq!((over.2.clone().unwrap(), under.2.clone().unwrap()), (c.price_text(ask, 0.0), c.price_text(bid, 0.0)));
+            if inverted {
+                std::mem::swap(&mut over, &mut under);
+            }
+            let inside: Vec<_> = all.iter().filter(|t| t.1 > over.1 + 1.0 && t.1 < under.1 - 1.0).map(|t| t.0.clone()).collect();
+            assert!(inside.len() == 2 && inside[0] == c.price_text(close, 0.0) && inside[1].contains(':'), "the price and its countdown between them: {inside:?}");
+        }
+        // Not of a bar replay's moment, nor of bars far back, nor once the book is gone.
+        let said = |c: &mut Chart| names(c).iter().any(|n| n.0 == "Bid" || n.0 == "Ask");
+        c.set_replay(true);
+        assert!(!said(&mut c));
+        c.set_replay(false);
+        c.set_apart(true);
+        assert!(!said(&mut c));
+        c.set_apart(false);
+        assert!(said(&mut c));
+        c.set_quote(f64::NAN, f64::NAN);
+        assert!(!said(&mut c));
+        c.set_quote(close - 0.01, close);
+        c.set_styles("");
+        assert!(!said(&mut c), "off as it comes");
+    }
+
+    #[test]
+    fn a_quote_draws_its_lines_over_the_chart_and_leaves_the_chart_as_it_is() {
+        let mut c = chart();
+        let ink = Color::parse("#0102fa").unwrap();
+        assert!(c.set_theme_value("bull", "#0102fa"));
+        c.set_styles(&format!("chart/labels={QUOTE_LINES};price/lastUp=#00ff00,1;price/lastDown=#00ff00,1"));
+        c.render_base(1);
+        c.render_over(1);
+        let none = painted(c.over(), ink);
+        let bid = c.panes[0].scale.price(200.0);
+        c.set_quote(bid, f64::NAN);
+        assert!(!c.needs_render(2) && c.needs_over(2), "only the layer over the chart");
+        c.render_over(2);
+        let whole = painted(c.over(), ink) - none;
+        assert!(whole > 0);
+        // A position's tag on its row: the line stops at it and goes on from its other end.
+        let mut line = DrawingShape::new(Some(-2_000_000), DrawingKind::Horizontal, vec![Anchor { time: c.times[c.times.len() - 1], price: bid }]);
+        line.label = Some("SHORT 0.0022 +$0.41".into());
+        line.style = DrawingStyle::from_pairs([("compact", "1"), ("color", "#ff4d5e"), ("textBg", "#ff4d5e")]);
+        c.set_drawings(vec![line]);
+        c.render_base(3);
+        c.render_over(3);
+        let cut = painted(c.over(), ink) - none;
+        assert!(cut > 0 && cut < whole, "{cut} of {whole}");
+        c.set_quote(c.panes[0].scale.price(-50.0), f64::NAN);
+        c.render_over(4);
+        assert_eq!(painted(c.over(), ink), none, "none for a price out of sight");
+    }
+
+    #[test]
+    fn a_scale_in_per_cent_counts_from_the_first_bar_on_screen_and_moves_nothing() {
+        let mut c = chart();
+        c.set_studies("ema:20");
+        c.set_styles(&format!("chart/labels={};chart/grid=#112233,1", VALUES | HIGH_LOW));
+        let grid = Color::parse("#112233").unwrap();
+        c.render_base(1);
+        let (width, legend, range) = (c.axis_width, c.legend(), c.panes[0].scale.range);
+        for (percent, add, unit) in [(true, -100.0, "%"), (false, 0.0, "")] {
+            c.set_scale_ways(percent, !percent, false, false);
+            for back in [0.0, 300.0] {
+                c.time.pan(back);
+                c.touch();
+                let volume = format_volume(c.bar(c.total_bars() - 1).unwrap().volume);
+                let all: Vec<_> = on_axis(&mut c).into_iter().filter(|t| t.0 != volume).collect();
+                let from = c.time.visible().0.round().max(0.0) as usize;
+                let base = c.bar(from).unwrap().close;
+                assert!(back == 0.0 || from < 400, "scrolled back");
+                let share = |v: f64| v / base * 100.0 + add;
+                let last = c.bar(c.total_bars() - 1).unwrap().close;
+                assert!(all.iter().any(|t| t.0 == format!("{}{unit}", format_price(share(last), Some(2)))), "the price now: {all:?}");
+                assert!(all.iter().all(|t| t.0.contains(':') || t.0.ends_with('%') == percent), "{all:?}");
+                // Each tick a round figure, where the price it stands for is.
+                let read = |t: &str| t.trim_end_matches('%').replace(',', "").parse::<f64>().unwrap();
+                let ticks: Vec<_> = c.frame.texts.iter().filter(|t| t.background.is_none() && t.color == c.theme.text && t.x > c.panes[0].plot.right() && t.y < c.panes[0].plot.bottom() && !t.text.contains(':')).map(|t| (read(&t.text), t.y)).collect();
+                assert!(ticks.len() > 3, "{all:?}");
+                for (v, y) in ticks {
+                    let price = (v - add) / 100.0 * base;
+                    assert!((c.panes[0].scale.y(price) as f32 - y).abs() < 1.5 || (v * 4.0).fract().abs() > 1e-6, "{v} at {y}");
+                }
+                assert!(painted(&c.frame, grid) > 0);
+                assert_eq!(c.axis_width, width, "as wide wherever it counts from");
+            }
+            c.show_newest();
+            c.render_base(2);
+            assert_eq!(c.panes[0].scale.range, range, "the prices stand where they stood");
+            assert_eq!(c.legend(), legend, "and the legend tells prices");
+            let y = c.panes[0].scale.y(c.bar(c.total_bars() - 1).unwrap().close) as f32 - 60.0;
+            c.pointer_move(300.0, y);
+            c.render_over(3);
+            let under = c.axis_text(Group::Price, c.panes[0].scale.price(f64::from(y)));
+            assert!(c.over().texts.iter().any(|t| t.text == under) && under.ends_with('%') == percent, "the crosshair's too");
+            c.pointer_leave();
+        }
+        c.set_scale_ways(false, false, false, false);
+        assert!(on_axis(&mut c).iter().all(|t| !t.0.ends_with('%')), "prices again");
+    }
+
+    #[test]
+    fn a_scale_in_per_cent_reads_its_own_first_bar_as_nothing() {
+        let mut c = chart();
+        c.set_scale_ways(true, false, false, false);
+        c.render_base(1);
+        let first = c.bar(c.time.visible().0.round().max(0.0) as usize).unwrap().close;
+        assert_eq!(c.axis_text(Group::Price, first), "0.00%");
+        assert_eq!(c.axis_text(Group::Price, first * 1.5), "50.00%");
+        assert_eq!(c.axis_text(Group::Price, first * 20.0), "1,900.00%");
+        assert_eq!(c.axis_text(Group::Pct, 48.0), c.format_value(Group::Pct, 48.0), "the panes below keep their own");
+        c.set_scale_ways(false, true, false, false);
+        assert_eq!(c.axis_text(Group::Price, first), "100.00");
+        // Zoomed in until a label's hundredth is taller than the space between two: decimals enough to tell them apart.
+        for _ in 0..60 {
+            c.zoom_price(0, 0.8, None);
+        }
+        c.render_base(2);
+        let (ticks, _, decimals) = c.ticks(&c.panes[0]);
+        let said: Vec<_> = ticks.iter().map(|v| c.count_text(*v, decimals.unwrap())).collect();
+        assert!(said.len() > 3 && said.windows(2).all(|w| w[0] != w[1]), "{said:?}");
+    }
+
+    #[test]
+    fn a_scale_for_the_bars_alone_leaves_the_indicators_out() {
+        let mut c = chart();
+        c.set_formula("fx:1", "Far", "pane\t0\nplot\tline\t-\t15\t0\t0\t0\tLine\n", &vec![9_000.0; 500], false);
+        c.set_studies("fx:1,rsi:14");
+        c.render_base(1);
+        let (all, pct) = (c.panes[0].scale.range, c.panes[1].scale.range);
+        assert_eq!(all.1, 9_000.0, "its line is on the price, far over the bars");
+        c.set_scale_ways(false, false, true, false);
+        c.render_base(2);
+        let (i0, i1) = c.visible_indices(0.0);
+        let bars = c.joined_bar(i0, i1).unwrap();
+        assert_eq!(c.panes[0].scale.range, (bars.low, bars.high));
+        assert_eq!(c.panes[1].scale.range, pct, "the panes below as they were");
+        c.set_scale_ways(false, false, false, false);
+        c.render_base(3);
+        assert_eq!(c.panes[0].scale.range, all);
+        assert!(c.auto_scale());
+    }
+
+    #[test]
+    fn locked_to_the_bars_width_the_prices_zoom_with_them() {
+        for log in [false, true] {
+            let mut c = chart();
+            c.set_log_scale(log);
+            c.set_studies("rsi:14");
+            c.render_base(1);
+            let fitted = c.panes[0].scale.range;
+            let shape = |c: &Chart| {
+                let s = c.panes[0].scale;
+                (s.range.1 - s.range.0) / (s.height * (1.0 - s.margins.0 - s.margins.1)) * c.time.bar_spacing
+            };
+            c.set_scale_ways(false, false, false, true);
+            c.render_base(2);
+            assert_eq!(c.panes[0].scale.range, fitted, "locking moves nothing");
+            assert!(!c.auto_scale(), "but it follows the bars no more");
+            let want = shape(&c);
+            let same = |c: &Chart, what: &str| assert!((shape(c) / want - 1.0).abs() < 1e-6, "{what}: {} for {want}", shape(c));
+            let last = c.bar(c.total_bars() - 1).unwrap().close;
+            let y = |c: &Chart| c.panes[0].scale.y(last);
+            // The newest bar stands still, and so does its price.
+            let (x0, y0, spacing) = (c.time.x((c.total_bars() - 1) as f64), y(&c), c.time.bar_spacing);
+            c.wheel(300.0, 150.0, 0.0, -300.0, false);
+            c.render_base(3);
+            same(&c, "zoomed in");
+            assert!(c.time.bar_spacing > spacing * 1.5 && (c.time.x((c.total_bars() - 1) as f64) - x0).abs() < 1e-6 && (y(&c) - y0).abs() < 1e-6);
+            // On the price axis the bars go along.
+            let spacing = c.time.bar_spacing;
+            c.wheel(c.plot_width() + 10.0, 100.0, 0.0, 200.0, false);
+            c.render_base(4);
+            same(&c, "zoomed on the price axis");
+            assert!(c.time.bar_spacing < spacing * 0.8);
+            // The pane's height, the time axis, and a pan: the shape stays.
+            c.resize(1200.0, 420.0, 1.0);
+            c.render_base(5);
+            same(&c, "resized");
+            c.set_view(3.0, 5.0);
+            c.render_base(6);
+            same(&c, "set from elsewhere");
+            c.wheel(300.0, 150.0, -300.0, 0.0, false);
+            c.render_base(7);
+            same(&c, "scrolled");
+            assert!(c.last_shown() + 1 < c.total_bars(), "back");
+            // Scrolled back, a zoom is about the pointer, its price with it.
+            let under = (c.time.logical(300.0), c.panes[0].scale.price(150.0));
+            c.wheel(300.0, 150.0, 0.0, -200.0, false);
+            c.render_base(8);
+            same(&c, "zoomed at the pointer");
+            assert!((c.time.logical(300.0) - under.0).abs() < 1e-6, "{} for {}", c.time.logical(300.0), under.0);
+            assert!((c.panes[0].scale.price(150.0) / under.1 - 1.0).abs() < 1e-9, "{} for {}", c.panes[0].scale.price(150.0), under.1);
+            // Another market's bars are fitted, and held as fitted.
+            let bars: Vec<_> = c.candles().iter().map(|b| Candle { open: b.open * 40.0, high: b.high * 40.0, low: b.low * 40.0, close: b.close * 40.0, ..*b }).collect();
+            c.set_candles(bars);
+            c.reset_view();
+            c.render_base(9);
+            let s = c.panes[0].scale;
+            let last = c.bar(c.total_bars() - 1).unwrap().close;
+            assert!(s.y(last) > s.top && s.y(last) < s.top + s.height && !c.auto_scale());
+            // Unlocked, it fits the bars again.
+            c.set_scale_ways(false, false, false, false);
+            c.render_base(10);
+            assert!(c.auto_scale());
+        }
+    }
+
+    #[test]
+    fn a_locked_chart_without_bars_waits_for_them() {
+        let mut c = Chart::new(ChartTimeframe::H1);
+        c.resize(1000.0, 600.0, 1.0);
+        c.set_scale_ways(false, false, false, true);
+        c.render_base(1);
+        c.set_candles(chart().candles().to_vec());
+        c.render_base(2);
+        let (s, last) = (c.panes[0].scale, c.bar(c.total_bars() - 1).unwrap().close);
+        assert!(s.y(last) > s.top && s.y(last) < s.top + s.height, "{:?}", s.range);
+    }
+
+    #[test]
+    fn a_date_on_the_time_axis_says_its_day_of_the_week() {
+        let mut c = chart();
+        let dates = |c: &mut Chart| {
+            let foot = c.time_axis_top();
+            c.render(1_800_000_000_000).texts.iter().filter(|t| t.y > foot).map(|t| t.text.clone()).collect::<Vec<_>>()
+        };
+        let plain = dates(&mut c);
+        assert!(plain.iter().any(|d| d.parse::<u32>().is_ok()), "{plain:?}");
+        c.set_styles(&format!("chart/labels={WEEKDAYS}"));
+        let named = dates(&mut c);
+        assert_eq!(plain.len(), named.len(), "as many labels");
+        for (a, b) in plain.iter().zip(&named) {
+            let day = b.split_once(' ');
+            assert!(if a.parse::<u32>().is_ok_and(|d| d < 32) { day.is_some_and(|(w, d)| ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].contains(&w) && d == a) } else { a == b }, "{a} as {b}");
         }
     }
 

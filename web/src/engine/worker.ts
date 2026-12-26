@@ -149,13 +149,6 @@ const EMPTY = new Float64Array(0);
 /** The least time between formula runs within one forming bar. */
 const FORMULA_MS = 250;
 
-/** An alert line's style as the engine reads it: see `set_alerts`. */
-const DASHES: Record<string, number> = { solid: 1, dashed: 2, dotted: 3 };
-const rgba = (color: string | undefined): number => {
-  const hex = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(color ?? '');
-  return hex ? parseInt(hex[1]! + (hex[2] ?? 'ff'), 16) : 0;
-};
-
 const hub = new StreamHub();
 const theme = new Map<string, string>();
 /** The reader's time zone, minutes east of UTC; charts write intraday times in it. */
@@ -1987,7 +1980,10 @@ function handle(msg: ToWorker): void {
       slot.engine.set_drawings(msg.list);
       break;
     case 'alerts':
-      slot.engine.set_alerts(Float64Array.from(msg.list.flatMap((a) => [a.id, a.price, rgba(a.style?.color), DASHES[a.style?.dash ?? ''] ?? 0, a.style?.width ?? 0])));
+      slot.engine.set_alerts(msg.flat);
+      break;
+    case 'quote':
+      slot.engine.set_quote(msg.bid, msg.ask);
       break;
     case 'footprint': {
       const f = new Float64Array((msg.keep ??= 0) + msg.flat.length);
@@ -2004,7 +2000,7 @@ function handle(msg: ToWorker): void {
       slot.engine.set_footprint_options(msg.value);
       break;
     case 'flow':
-      slot.engine.set_flow(Float64Array.from(msg.marks.flatMap((m) => [m.at, m.price, m.usd])));
+      slot.engine.set_flow(msg.flat);
       break;
     case 'replayPick':
       slot.replayPick(msg.x);

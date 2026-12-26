@@ -1,5 +1,6 @@
 //! Where axis labels go.
 
+use tradoor_core::format::{push_clock, push_int};
 use tradoor_core::time::{civil, DAY};
 
 use crate::scale::{PriceScale, ScaleMode};
@@ -84,34 +85,47 @@ pub fn boundary_weight(prev: Option<i64>, t: i64) -> u8 {
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-pub fn tick_label(t: i64, weight: u8) -> String {
+/// `days`: a date with its day of the week.
+pub fn tick_label(t: i64, weight: u8, days: bool) -> String {
     let c = civil(t);
+    let mut out = String::new();
     match weight {
-        9 => format!("{}", c.year),
-        8 => MONTHS[c.month0 as usize].to_string(),
-        7 => format!("{}", c.day),
-        2.. => format!("{:02}:{:02}", c.hour, c.minute),
-        _ => format!("{:02}:{:02}:{:02}", c.hour, c.minute, c.second),
+        9 => push_int(&mut out, c.year as u64, 1),
+        8 => out.push_str(MONTHS[c.month0 as usize]),
+        7 => {
+            if days {
+                out.push_str(DAYS[tradoor_core::time::weekday(t) as usize]);
+                out.push(' ');
+            }
+            push_int(&mut out, u64::from(c.day), 1);
+        }
+        _ => push_clock(&mut out, &[c.hour, c.minute, c.second].map(u64::from)[..if weight > 1 { 2 } else { 3 }]),
     }
+    out
 }
 
 /// The crosshair's time: minutes on intraday bars, seconds on shorter ones, the date otherwise.
 pub fn crosshair_label(t: i64, bar_ms: Option<i64>, monthly: bool) -> String {
     let c = civil(t);
-    let yy = c.year.rem_euclid(100);
-    if monthly {
-        return format!("{} '{yy:02}", MONTHS[c.month0 as usize]);
+    let mut out = String::new();
+    if !monthly {
+        out.push_str(DAYS[tradoor_core::time::weekday(t) as usize]);
+        out.push(' ');
+        push_int(&mut out, u64::from(c.day), 2);
+        out.push(' ');
     }
-    let day = format!("{} {:02} {} '{yy:02}", DAYS[tradoor_core::time::weekday(t) as usize], c.day, MONTHS[c.month0 as usize]);
-    match bar_ms {
-        Some(ms) if ms < 60_000 => format!("{day} {:02}:{:02}:{:02}", c.hour, c.minute, c.second),
-        Some(ms) if ms < DAY => format!("{day} {:02}:{:02}", c.hour, c.minute),
-        _ => day,
+    out.push_str(MONTHS[c.month0 as usize]);
+    out.push_str(" '");
+    push_int(&mut out, c.year.rem_euclid(100) as u64, 2);
+    if let Some(ms) = bar_ms.filter(|ms| *ms < DAY && !monthly) {
+        out.push(' ');
+        push_clock(&mut out, &[c.hour, c.minute, c.second].map(u64::from)[..if ms < 60_000 { 3 } else { 2 }]);
     }
+    out
 }
 
 /// Pick labels most significant first, never closer than `gap` pixels.
-pub fn pick_time_labels(candidates: &[(u8, f32, i64)], gap: f32) -> Vec<(f32, String)> {
+pub fn pick_time_labels(candidates: &[(u8, f32, i64)], gap: f32, days: bool) -> Vec<(f32, String)> {
     let mut taken: Vec<f32> = Vec::new();
     let mut out = Vec::new();
     // Candidates stand in order along the axis, so taking each weight in turn
@@ -122,7 +136,7 @@ pub fn pick_time_labels(candidates: &[(u8, f32, i64)], gap: f32) -> Vec<(f32, St
         let clear = taken.get(pos).is_none_or(|n| n - x >= gap) && (pos == 0 || x - taken[pos - 1] >= gap);
         if clear {
             taken.insert(pos, x);
-            out.push((x, tick_label(t, weight)));
+            out.push((x, tick_label(t, weight, days)));
         }
     }
     out
@@ -165,9 +179,9 @@ mod tests {
         assert_eq!(boundary_weight(Some(t("2026-09-01T11:00Z")), t("2026-09-01T12:00Z")), 6);
         assert_eq!(boundary_weight(Some(t("2026-09-01T12:00Z")), t("2026-09-01T12:00Z") + 15_000), 1);
         assert_eq!(boundary_weight(Some(t("2026-09-01T12:00Z")), t("2026-09-01T12:00Z") + 5_000), 0);
-        assert_eq!(tick_label(t("2026-09-01"), 8), "Sep");
-        assert_eq!(tick_label(t("2026-09-01T12:00Z") + 15_000, 1), "12:00:15");
-        let picked = pick_time_labels(&[(7, 100.0, t("2026-09-02")), (8, 120.0, t("2026-09-01")), (5, 200.0, t("2026-09-01T13:00Z"))], 60.0);
+        assert_eq!(tick_label(t("2026-09-01"), 8, true), "Sep");
+        assert_eq!(tick_label(t("2026-09-01T12:00Z") + 15_000, 1, true), "12:00:15");
+        let picked = pick_time_labels(&[(7, 100.0, t("2026-09-02")), (8, 120.0, t("2026-09-01")), (5, 200.0, t("2026-09-01T13:00Z"))], 60.0, false);
         assert_eq!(picked.iter().map(|p| p.1.as_str()).collect::<Vec<_>>(), ["Sep", "13:00"]);
         assert_eq!(crosshair_label(t("2026-09-14T13:05Z"), Some(60_000), false), "Mon 14 Sep '26 13:05");
         assert_eq!(crosshair_label(t("2026-09-14T13:05Z") + 7_000, Some(1_000), false), "Mon 14 Sep '26 13:05:07");
