@@ -30,6 +30,14 @@ const MAX_SENT: i64 = 500_000;
 /// The days of volume the status page shows.
 const DAYS: i64 = 30;
 
+/// What was filled by exchange and network: ever, from $1 to $3, and since $2. The accounts that
+/// traded are those still connected: one taken out is not an account any more, though its fills stay.
+const FILLS: &str = "SELECT venue, network, count(*), count(*) FILTER (WHERE at >= $1 AND at < $3), count(*) FILTER (WHERE at >= $2),
+                        coalesce(sum(notional), 0), coalesce(sum(notional) FILTER (WHERE at >= $1 AND at < $3), 0), coalesce(sum(notional) FILTER (WHERE at >= $2), 0),
+                        coalesce(sum(fee), 0), count(DISTINCT a.account) FILTER (WHERE at >= $1 AND at < $3), count(*) FILTER (WHERE taker), min(at),
+                        coalesce(sum(fee) FILTER (WHERE at >= $1 AND at < $3), 0), count(*) FILTER (WHERE taker AND at >= $1 AND at < $3)
+                 FROM trade_fill f LEFT JOIN (SELECT venue, network, account FROM trade_account WHERE removed_at IS NULL) a USING (venue, network, account) GROUP BY 1, 2";
+
 #[derive(Deserialize)]
 pub struct Account {
     venue: String,
@@ -211,16 +219,7 @@ pub async fn admin(State(state): State<AppState>, headers: HeaderMap, Query(q): 
                 &[&month, &end],
             )
             .await?;
-        let fills = client
-            .query(
-                "SELECT venue, network, count(*), count(*) FILTER (WHERE at >= $1 AND at < $3), count(*) FILTER (WHERE at >= $2),
-                        coalesce(sum(notional), 0), coalesce(sum(notional) FILTER (WHERE at >= $1 AND at < $3), 0), coalesce(sum(notional) FILTER (WHERE at >= $2), 0),
-                        coalesce(sum(fee), 0), count(DISTINCT account) FILTER (WHERE at >= $1 AND at < $3), count(*) FILTER (WHERE taker), min(at),
-                        coalesce(sum(fee) FILTER (WHERE at >= $1 AND at < $3), 0), count(*) FILTER (WHERE taker AND at >= $1 AND at < $3)
-                 FROM trade_fill GROUP BY 1, 2",
-                &[&month, &today, &end],
-            )
-            .await?;
+        let fills = client.query(FILLS, &[&month, &today, &end]).await?;
         let days = client
             .query(
                 "SELECT at - at % $2 AS day, venue, network, count(*), sum(notional) FROM trade_fill WHERE at >= $1 AND at < $3 GROUP BY 1, 2, 3 ORDER BY 1 DESC, 2, 3",
@@ -340,6 +339,37 @@ mod tests {
         client.execute("DELETE FROM trade_fill WHERE account = $1", &[&hash]).await.unwrap();
         client.execute("DELETE FROM trade_account WHERE owner = $1", &[&who]).await.unwrap();
         client.execute("DELETE FROM trade_sent WHERE owner = ANY($1)", &[&vec![&who, &both]]).await.unwrap();
+    }
+
+    /// On the scenarios' database, which CI has.
+    #[tokio::test]
+    async fn an_account_taken_out_traded_no_more_but_its_fills_stay() {
+        let Some(pool) = crate::training::scenarios::database().await else { return };
+        let now = now_ms();
+        let who = format!("counts-gone-{now}");
+        let mut client = pool.get().await.unwrap();
+        // An exchange of this test's own, so nothing else is counted with it.
+        let account = |n: usize| Account { venue: "bitunix".into(), network: "mainnet".into(), account: format!("{now}-gone-{n}") };
+        let of = |n: usize, tid: &str| Fill { venue: "bitunix".into(), account: format!("{now}-gone-{n}"), ..fill(tid, now, 10.0) };
+        // Its accounts that traded, its fills and their volume, in the last day.
+        async fn read(client: &tokio_postgres::Client, now: i64) -> (i64, i64, f64) {
+            let rows = client.query(FILLS, &[&(now - DAY_MS), &(now - DAY_MS), &(now + DAY_MS)]).await.unwrap();
+            rows.iter().find(|r| r.get::<_, &str>(0) == "bitunix").map_or((0, 0, 0.0), |r| (r.get(9), r.get(3), r.get(6)))
+        }
+        let before = read(&client, now).await;
+        let both = Counts { accounts: vec![account(0), account(1)], all: true, fills: vec![of(0, "1"), of(0, "2"), of(1, "3")] };
+        keep(&mut client, &who, &both, now, 10, 100).await.unwrap();
+        assert_eq!(read(&client, now).await, (before.0 + 2, before.1 + 3, before.2 + 30.0));
+        // The second is removed in tradoor: one account is left that traded, and all three fills.
+        keep(&mut client, &who, &Counts { accounts: vec![account(0)], all: true, fills: vec![] }, now, 10, 100).await.unwrap();
+        assert_eq!(read(&client, now).await, (before.0 + 1, before.1 + 3, before.2 + 30.0));
+        // Connected again, it is back.
+        keep(&mut client, &who, &Counts { accounts: vec![account(0), account(1)], all: true, fills: vec![] }, now, 10, 100).await.unwrap();
+        assert_eq!(read(&client, now).await.0, before.0 + 2);
+
+        client.execute("DELETE FROM trade_fill f USING trade_account a WHERE f.account = a.account AND a.owner = $1", &[&who]).await.unwrap();
+        client.execute("DELETE FROM trade_account WHERE owner = $1", &[&who]).await.unwrap();
+        client.execute("DELETE FROM trade_sent WHERE owner = $1", &[&who]).await.unwrap();
     }
 
     #[test]

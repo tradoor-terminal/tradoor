@@ -849,10 +849,14 @@
 
   // ---- the order system's use: accounts, and what tradoor's own orders filled.
   let tradingRead = 0;
-  const NAMES = { hyperliquid: 'Hyperliquid', lighter: 'Lighter', bitget: 'Bitget', gate: 'Gate' };
+  const NAMES = { hyperliquid: 'Hyperliquid', lighter: 'Lighter', bitget: 'Bitget', gate: 'Gate', binance: 'Binance', bybit: 'Bybit', okx: 'OKX', bingx: 'BingX', bitunix: 'Bitunix' };
   const usd = (v) => (typeof v !== 'number' ? '–' : v >= 1e6 ? `$${(v / 1e6).toFixed(2)}M` : `$${v.toLocaleString('en-US', { maximumFractionDigits: v < 100 ? 2 : 0, minimumFractionDigits: v > 0 && v < 100 ? 2 : 0 })}`);
   const live = (r) => r.network === 'mainnet';
-  const tag = (r) => el('span', `tag ${live(r) ? 'real' : 'test'}`, live(r) ? 'real' : r.venue === 'bitget' ? 'demo' : 'test');
+  const tag = (r) => {
+    const t = el('span', `tag ${live(r) ? 'real' : 'test'}`);
+    t.append(el('span', '', live(r) ? 'live' : r.venue === 'bitget' ? 'demo' : 'test'));
+    return t;
+  };
   const place = (r) => {
     const s = el('span', 'ex');
     s.append(el('span', '', NAMES[r.venue] ?? r.venue), tag(r));

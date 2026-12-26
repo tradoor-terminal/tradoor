@@ -157,14 +157,16 @@
   .tc-side.test .tc-stats b { color: var(--text); }
   .tc-stats b.none { color: var(--dim) !important; }
   .tc-stats small { display: block; color: var(--dim); font-size: 11px; min-height: 1.5em; }
-  .tag { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border: 1px solid; border-radius: 10px; font-size: 10px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; white-space: nowrap; }
+  .tag { display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 8px; box-sizing: border-box; border: 1px solid; border-radius: 10px; font-size: 10px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; white-space: nowrap; }
+  .tag > span { margin-right: -.1em; text-box: trim-both cap alphabetic; }
   .tag::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
   .tag.real { color: var(--bull); border-color: color-mix(in oklab, var(--bull) 40%, transparent); background: color-mix(in oklab, var(--bull) 10%, transparent); }
   .tag.test { color: var(--warn); border-color: color-mix(in oklab, var(--warn) 40%, transparent); background: color-mix(in oklab, var(--warn) 8%, transparent); }
   .tc-table td, .tc-table th { padding-top: 8px; padding-bottom: 8px; white-space: nowrap; }
-  .tc-table .ex { display: inline-flex; align-items: center; gap: 8px; }
+  .tc-table .ex { display: inline-flex; align-items: center; gap: 8px; vertical-align: middle; }
+  .tc-table .ex > span:first-child { text-box: trim-both cap alphabetic; }
   .tc-table td.left, .tc-table th.left { text-align: left; }
-  .tc-table .tag { font-size: 9px; padding: 1px 6px; }
+  .tc-table .tag { height: 17px; padding: 0 6px; font-size: 9px; }
   .tc-table .sub { color: var(--dim); font-size: 11px; }
   .tc-bar { width: 120px; padding-left: 12px !important; }
   .tc-bar i { display: block; height: 8px; min-width: 2px; background: color-mix(in oklab, var(--bull) 55%, transparent); }
@@ -427,7 +429,7 @@
       </div>
       <div class="tc-split">
         <div class="tc-side real">
-          <h3><span class="tag real">Real money</span></h3>
+          <h3><span class="tag real"><span>Live</span></span></h3>
           <div class="tc-stats">
             <div><span>Accounts</span><b id="tc-r-accounts">–</b><small id="tc-r-accounts-sub"></small></div>
             <div><span>Fills</span><b id="tc-r-fills">–</b><small id="tc-r-fills-sub"></small></div>
@@ -444,7 +446,7 @@
         <thead><tr><th>exchange</th><th>accounts</th><th>active</th><th>fills</th><th>volume</th><th>fees</th><th>taker</th><th>first fill</th></tr></thead>
         <tbody id="tc-rows"><tr><td colspan="8" class="zero">–</td></tr></tbody>
       </table>
-      <p class="note">Active, fills, volume, fees and taker: in the days chosen above. Active: placed an order through tradoor in those days. Taker: the share of fills that took the book's price (the rest waited on it, as a maker).</p>
+      <p class="note">Active, fills, volume, fees and taker: in the days chosen above. Active: still connected, and placed an order through tradoor in those days. Fills, volume and fees keep those of accounts removed since. Taker: the share of fills that took the book's price (the rest waited on it, as a maker).</p>
     </div>
     <div class="card">
       <h2>Volume a day, UTC</h2>
