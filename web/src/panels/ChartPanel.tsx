@@ -741,6 +741,10 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   // A ratio is no market an alert can watch: no clock on its axis.
   // It goes with the crosshair's line under the pointer too: held where the pointer came on, it set its alert there.
   const clock = () => (!isRatio(market()) && !replayPicking() && tool() === '' && !legend()?.alert && !overAlert() ? (legend()?.cursor ?? null) : null);
+  /** The crosshair is on the move under a mouse: its clock comes once it rests, and is not dragged along with it. */
+  const [crossMoving, setCrossMoving] = createSignal(false);
+  let crossRest: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(crossRest));
   // The order system's lines on this chart, under the ids trade/chart-live gives them: each keeps its own
   // as fills and orders come and go (a TWAP), so the line under the pointer is still itself.
   /** A fill picked in the Trades tab, for this chart on its market: its bar in the middle, marked a few seconds. */
@@ -2572,8 +2576,15 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
           onPointerMove={(e) => {
             if (held_ && e.pointerType !== 'touch') return void (held_.move = e);
             setPointerX(local(e).x);
-            if (e.pointerType !== 'touch') setFingered(false);
-            if (e.pointerType === 'touch') {
+            if (e.pointerType !== 'touch') {
+              setFingered(false);
+              // On the clock itself it stays, or it could not be clicked.
+              if (!(e.target as Element).closest('.alert-add')) {
+                setCrossMoving(true);
+                clearTimeout(crossRest);
+                crossRest = setTimeout(setCrossMoving, 120, false);
+              }
+            } else {
               if (!fingers.has(e.pointerId) || exitFinger) return;
               fingers.set(e.pointerId, local(e));
               // Moved before the hold came due: a pan, not a hold.
@@ -2838,7 +2849,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             {(d) => <DrawingToolbar drawing={d()} onRestyle={(patch) => restyle(d(), patch)} onSettings={() => setEditing(d().id)} onDelete={() => void deleteDrawing(d().id)} />}
           </Show>
           <Show when={legend()?.mark}>{(m) => <ChartMark x={m().x} y={m().y} paused={paused()} />}</Show>
-          <Show when={crossButton() !== '0' && clock()}>
+          <Show when={crossButton() !== '0' && !crossMoving() && clock()}>
             {(c) => (
               <button
                 class="alert-add"

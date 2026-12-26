@@ -119,7 +119,7 @@ impl ChartEngine {
         let frame = self.chart.render_base(now as i64);
         surface.draw(frame);
         text.centre();
-        let own = text.draw(frame);
+        let own = text.draw(frame, false);
         self.chart.render_over(now as i64);
         text.draw_layer((!own).then(|| self.chart.frame()), self.chart.over(), false);
         text.draw_layer(None, self.chart.render_feed(now as i64), false);
@@ -499,9 +499,11 @@ impl ChartEngine {
         self.asked = now;
         let chart = self.chart.needs_render(now);
         if chart {
-            let frame = self.chart.render_base(now);
+            self.chart.render_base(now);
+            let frame = self.chart.frame();
             self.gl.draw(frame);
-            self.words_apart = self.text.draw(frame);
+            // Room before the first bar is where the tree stands.
+            self.words_apart = self.text.draw(frame, self.chart.visible_from() < 0.0);
         }
         // Over a chart drawn anew, whose panes may have moved, too.
         let over = chart || self.chart.needs_over(now);

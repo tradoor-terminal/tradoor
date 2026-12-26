@@ -117,17 +117,19 @@ impl TextLayer {
 
     /// The chart's own words. False: so few that the layer over the chart is to write them with its own, and this
     /// canvas is left blank: one of the whole screen more, wiped and shown with every frame, costs the browser far more.
-    pub fn draw(&mut self, frame: &Frame) -> bool {
-        let blank = frame.texts.len() <= FEW_WORDS && frame.icons.is_empty();
+    /// `tree`: the page may stamp its tree on it (start-tree.ts), so it is wiped all the same, or each frame's stays.
+    pub fn draw(&mut self, frame: &Frame, tree: bool) -> bool {
+        let few = frame.texts.len() <= FEW_WORDS && frame.icons.is_empty();
+        let blank = few && !tree;
         if !(blank && self.blank) {
             self.begin(frame, true);
         }
         self.blank = blank;
-        if !blank {
+        if !few {
             self.texts(frame, None);
             self.draw_marks(frame);
         }
-        !blank
+        !few
     }
 
     /// A frame of its own on this canvas — the crosshair's and the scales', or the
