@@ -1659,8 +1659,8 @@ const calls: Handlers = {
     const d = slots.get(id)?.engine.drawing_menu_at(x, y) ?? -1;
     return d < 0 ? null : d;
   },
-  priceAt: ({ id, y }) => {
-    const p = slots.get(id)?.engine.price_at(y);
+  priceAt: ({ id, y, x }) => {
+    const p = slots.get(id)?.engine.price_at(y, x);
     return Number.isFinite(p) ? p! : null;
   },
   values: valuesCall,

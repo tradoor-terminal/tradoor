@@ -717,9 +717,6 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
       .map((a) => ({ id: a.id, price: a.price, style: draft?.id === a.id ? draft.style : a.style }));
     send({ t: 'alerts', id: sid, flat: alertLines(list) });
   });
-  // The add-alert button and an alert's label stay while the pointer is on
-  // them, though the chart below has lost it by then.
-  const [overClock, setOverClock] = createSignal<{ y: number; price: number } | null>(null);
   /** The plus button's menu, and the price and bar it was opened at. */
   const [plus, setPlus] = createSignal<{ y: number; price: number; time: number } | null>(null);
   useDismiss(plus, () => setPlus(null));
@@ -727,6 +724,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   const crossButton = () => doc.theme.crossButton;
   /** Its top, its middle row on the very pixels the engine draws the crosshair's line on. */
   const crossTop = (y: number) => Math.round((y - 0.5) * devicePixelRatio) / devicePixelRatio - 9;
+  /** An alert's label stays while the pointer is on it, though off its line by then. */
   const [overAlert, setOverAlert] = createSignal<{ id: number; y: number } | null>(null);
   const axisX = () => legend()?.axisX ?? 0;
   /** The plot's edges on the page: the price scale on its right, or on its left. */
@@ -734,7 +732,8 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   const plotRight = () => plotLeft() + axisX();
   // Not over an alert's line: its own label is there, with its own delete.
   // A ratio is no market an alert can watch: no clock on its axis.
-  const clock = () => (isRatio(market()) || replayPicking() ? null : (overClock() ?? (tool() === '' && !legend()?.alert && !overAlert() ? (legend()?.cursor ?? null) : null)));
+  // It goes with the crosshair's line under the pointer too: held where the pointer came on, it set its alert there.
+  const clock = () => (!isRatio(market()) && !replayPicking() && tool() === '' && !legend()?.alert && !overAlert() ? (legend()?.cross ?? legend()?.cursor ?? null) : null);
   // The order system's lines on this chart, under the ids trade/chart-live gives them: each keeps its own
   // as fills and orders come and go (a TWAP), so the line under the pointer is still itself.
   /** A fill picked in the Trades tab, for this chart on its market: its bar in the middle, marked a few seconds. */
@@ -2787,14 +2786,20 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                 class="alert-add"
                 style={{ left: `${Math.round(props.panel.axisLeft ? plotLeft() + 4 : axisX() - 23)}px`, top: `${crossTop(c().y)}px` }}
                 data-tip={crossButton() === '1' ? 'Alert or line at this price' : tlf('Add alert at {0}', formatPrice(c().price, digitsFor(market(), c().price)))}
-                onPointerEnter={() => setOverClock(c())}
-                onPointerLeave={() => setOverClock(null)}
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation();
-                  if (crossButton() === '1') setPlus({ ...c(), time: legend()?.time ?? Date.now() });
-                  else addAlertAt(c().price);
-                  setOverClock(null);
+                  const { y, price } = c();
+                  const time = legend()?.time ?? Date.now();
+                  const take = (at: number | null) => {
+                    if (!at || at <= 0) return;
+                    if (crossButton() === '1') setPlus({ y, price: at, time });
+                    else addAlertAt(at);
+                  };
+                  // A finger's crosshair stands where it was left, wherever on the button the tap is, and a key has
+                  // no place at all. Under a mouse the engine is asked: the read-out comes a moment behind it.
+                  if (fingered() || e.detail === 0) take(price);
+                  else void call('priceAt', { id: sid, ...local(e) }).then(take);
                 }}
               >
                 {/* The circle and what is in it in one drawing about one middle, a whole pixel wide: no scale of the screen can part them. */}

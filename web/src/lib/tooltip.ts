@@ -33,8 +33,11 @@ export function installTooltips(): void {
   label(document.body);
   new MutationObserver((records) => {
     for (const r of records) {
-      if (r.type === 'attributes') label(r.target as Element);
-      else for (const node of r.addedNodes) if (node.nodeType === 1) label(node as Element);
+      if (r.type === 'attributes') {
+        label(r.target as Element);
+        // Its words changed while they show, as the clock's price does along the crosshair.
+        if (r.target === target && tip.classList.contains('show')) show(target);
+      } else for (const node of r.addedNodes) if (node.nodeType === 1) label(node as Element);
     }
   }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-tip'] });
 

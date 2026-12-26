@@ -15,6 +15,8 @@ export interface Legend {
   values: Record<string, string>;
   /** The pointer over the price pane, and the price there. */
   cursor: { y: number; price: number } | null;
+  /** Where the crosshair's level line stands instead, while the magnet holds it. */
+  cross: { y: number; price: number } | null;
   /** Where the price axis starts, in CSS pixels from the chart's left. */
   axisX: number;
   /** Where the bar under the pointer stands, in the same pixels. */
@@ -304,8 +306,8 @@ export interface Calls {
   key: { args: { id: string; key: string }; result: boolean };
   /** The reader's drawing under a right-click, null when none. */
   drawingAt: { args: { id: string; x: number; y: number }; result: number | null };
-  /** The price at a height on a chart's main pane, null when it has none. */
-  priceAt: { args: { id: string; y: number }; result: number | null };
+  /** The price at a height on a chart's main pane, null when it has none; with an `x`, the crosshair's there, magnet and all. */
+  priceAt: { args: { id: string; y: number; x?: number }; result: number | null };
   /** `profile: false` skips the session profile; `bars` caps the history read (1,500 by default). */
   values: { args: { market: string; timeframe: string; basis: ProfileBasis; profile?: boolean; bars?: number }; result: IndicatorValues | null };
   /** The last `days` closed UTC days. */
