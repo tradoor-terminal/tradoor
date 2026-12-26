@@ -14,9 +14,8 @@ export interface Legend {
   /** Formatted value per study line, keyed `studyId:lineKey`. */
   values: Record<string, string>;
   /** The pointer over the price pane, and the price there. */
-  cursor: { y: number; price: number } | null;
-  /** Where the crosshair's level line stands instead, while the magnet holds it. */
-  cross: { y: number; price: number } | null;
+  /** The pointer over the price pane and the price there; and the crosshair's level line, which the magnet may hold elsewhere. */
+  cursor: { y: number; price: number; lineY: number; linePrice: number } | null;
   /** Where the price axis starts, in CSS pixels from the chart's left. */
   axisX: number;
   /** Where the bar under the pointer stands, in the same pixels. */

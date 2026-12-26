@@ -302,8 +302,8 @@ pub struct Legend {
     /// The pointer over the price pane: its y and the price there, for the
     /// page's add-alert button on the price axis.
     pub cursor: Option<(f32, f64)>,
-    /// Where the crosshair's level line stands instead, and its price, while the magnet holds it.
-    pub cross: Option<(f32, f64)>,
+    /// The crosshair's level line with it, and its price: the pointer's own, or where the magnet holds it.
+    pub cross: (f32, f64),
     /// Where the price axis starts.
     pub axis_x: f32,
     /// Where the bar under the pointer stands, for a line the page holds on it.
@@ -4909,7 +4909,7 @@ impl Chart {
             volume: format!("Vol {}", format_volume(b.volume)),
             values,
             cursor: cursor.map(|(_, y)| (y, pane.scale.price(f64::from(y)))),
-            cross: cursor.and_then(|(x, y)| self.held_at(x, y)).map(|p| (pane.scale.y(p) as f32, p)),
+            cross: cursor.map_or((0.0, 0.0), |(x, y)| self.held_at(x, y).map_or_else(|| (y, pane.scale.price(f64::from(y))), |p| (pane.scale.y(p) as f32, p))),
             axis_x: pane.plot.w,
             bar_x: hovered.map(|i| self.page_x(self.time.x(i as f64) as f32)),
             alert: self.crosshair.filter(|_| self.tool.is_none() && matches!(self.drag, Drag::None)).and_then(|(x, y)| self.alert_handle_at(x, y)),
@@ -9376,7 +9376,7 @@ mod tests {
         assert_eq!(y, 150.0);
         assert!((price - c.anchor_at(300.0, 150.0).unwrap().price).abs() < 1e-6);
         assert!(l.axis_x > 900.0);
-        assert_eq!(l.cross, None, "the line is at the pointer");
+        assert_eq!(l.cross, (y, price), "the line is at the pointer");
     }
 
     #[test]
@@ -9385,12 +9385,13 @@ mod tests {
         c.set_magnet(Magnet::Strong);
         c.pointer_move(300.0, 150.0);
         let l = c.legend();
-        let (y, price) = l.cross.expect("a strong magnet holds the line");
+        let (y, price) = l.cross;
         let bar = c.bar(l.index.unwrap()).unwrap();
         assert!([bar.open, bar.high, bar.low, bar.close].contains(&price), "on one of the bar's own prices");
         assert!((c.price_at_y(y) - price).abs() < 0.01, "and at that price's height");
         assert_eq!(l.cursor.unwrap().0, 150.0, "the pointer is still where it is");
         assert_eq!(c.held_at(300.0, 150.0), Some(price), "asked for by place, the same price");
+        assert_eq!(c.held_at(f32::NAN, 150.0), None, "and by a height alone, none held");
     }
 
     #[test]

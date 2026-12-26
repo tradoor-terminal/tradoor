@@ -733,7 +733,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   // Not over an alert's line: its own label is there, with its own delete.
   // A ratio is no market an alert can watch: no clock on its axis.
   // It goes with the crosshair's line under the pointer too: held where the pointer came on, it set its alert there.
-  const clock = () => (!isRatio(market()) && !replayPicking() && tool() === '' && !legend()?.alert && !overAlert() ? (legend()?.cross ?? legend()?.cursor ?? null) : null);
+  const clock = () => (!isRatio(market()) && !replayPicking() && tool() === '' && !legend()?.alert && !overAlert() ? (legend()?.cursor ?? null) : null);
   // The order system's lines on this chart, under the ids trade/chart-live gives them: each keeps its own
   // as fills and orders come and go (a TWAP), so the line under the pointer is still itself.
   /** A fill picked in the Trades tab, for this chart on its market: its bar in the middle, marked a few seconds. */
@@ -2784,12 +2784,12 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             {(c) => (
               <button
                 class="alert-add"
-                style={{ left: `${Math.round(props.panel.axisLeft ? plotLeft() + 4 : axisX() - 23)}px`, top: `${crossTop(c().y)}px` }}
-                data-tip={crossButton() === '1' ? 'Alert or line at this price' : tlf('Add alert at {0}', formatPrice(c().price, digitsFor(market(), c().price)))}
+                style={{ left: `${Math.round(props.panel.axisLeft ? plotLeft() + 4 : axisX() - 23)}px`, top: `${crossTop(c().lineY)}px` }}
+                data-tip={crossButton() === '1' ? 'Alert or line at this price' : tlf('Add alert at {0}', formatPrice(c().linePrice, digitsFor(market(), c().linePrice)))}
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation();
-                  const { y, price } = c();
+                  const { lineY: y, linePrice } = c();
                   const time = legend()?.time ?? Date.now();
                   const take = (at: number | null) => {
                     if (!at || at <= 0) return;
@@ -2798,7 +2798,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                   };
                   // A finger's crosshair stands where it was left, wherever on the button the tap is, and a key has
                   // no place at all. Under a mouse the engine is asked: the read-out comes a moment behind it.
-                  if (fingered() || e.detail === 0) take(price);
+                  if (fingered() || e.detail === 0) take(linePrice);
                   else void call('priceAt', { id: sid, ...local(e) }).then(take);
                 }}
               >

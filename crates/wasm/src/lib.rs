@@ -451,9 +451,9 @@ impl ChartEngine {
     }
 
     /// The price at a height on the chart's main pane: where a line dragged from the page lands.
-    /// With an `x`, the crosshair's there: where the magnet holds it, if it does.
-    pub fn price_at(&self, y: f32, x: Option<f32>) -> f64 {
-        x.and_then(|x| self.chart.held_at(self.chart.chart_x(x), y)).unwrap_or_else(|| self.chart.price_at_y(y))
+    /// With an `x` (left out, it comes as NaN), the crosshair's there: where the magnet holds it, if it does.
+    pub fn price_at(&self, y: f32, #[wasm_bindgen(unchecked_optional_param_type = "number")] x: f32) -> f64 {
+        self.chart.held_at(self.chart.chart_x(x), y).unwrap_or_else(|| self.chart.price_at_y(y))
     }
 
     /// The reader's drawing under a right-click, -1 when none.
@@ -588,16 +588,16 @@ impl ChartEngine {
             set(&values, &k, v);
         }
         set(&o, "values", values);
-        for (key, at) in [("cursor", l.cursor), ("cross", l.cross)] {
-            match at {
-                Some((y, price)) => {
-                    let c = obj();
-                    set(&c, "y", f64::from(y));
-                    set(&c, "price", price);
-                    set(&o, key, c);
-                }
-                None => set(&o, key, JsValue::NULL),
+        match l.cursor {
+            Some((y, price)) => {
+                let c = obj();
+                set(&c, "y", f64::from(y));
+                set(&c, "price", price);
+                set(&c, "lineY", f64::from(l.cross.0));
+                set(&c, "linePrice", l.cross.1);
+                set(&o, "cursor", c);
             }
+            None => set(&o, "cursor", JsValue::NULL),
         }
         set(&o, "axisX", f64::from(l.axis_x));
         let panes = Array::new();
