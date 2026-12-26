@@ -46,7 +46,8 @@ impl Line {
         &mut self.values
     }
 
-    /// The runs not yet known, found: each from two of half its size.
+    /// The runs not yet known, found: each from two of half its size. Kept apart from `reach`, for all of a line's
+    /// are to be found when older bars join it, a million values for a handful of indicators.
     pub fn gather(&mut self) {
         for n in 0.. {
             let size = RUN << n;
@@ -56,9 +57,23 @@ impl Line {
             if n == self.runs.len() {
                 self.runs.push(Vec::new());
             }
-            for at in self.runs[n].len()..self.values.len() / size {
-                let run = self.reach(None, at * size, at * size + size - 1);
-                self.runs[n].push(run.map_or([f64::NAN; 2], |r| r.map(|v| v.0)));
+            let (halves, runs) = self.runs.split_at_mut(n);
+            for at in runs[0].len()..self.values.len() / size {
+                let (mut lo, mut hi, mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY, 0, 0);
+                for i in 0..if n == 0 { RUN } else { 4 } {
+                    let v = match halves.last() {
+                        Some(half) => half[at * 2 + i / 2][i % 2],
+                        // Nothing without end: that times 0 is not a number.
+                        None => self.values[at * RUN + i].map_or(f64::NAN, |v| v + v * 0.0),
+                    };
+                    if v < lo {
+                        (lo, low) = (v, i);
+                    }
+                    if v > hi {
+                        (hi, high) = (v, i);
+                    }
+                }
+                runs[0].push(if lo > hi { [f64::NAN; 2] } else if low <= high { [lo, hi] } else { [hi, lo] });
             }
         }
     }
@@ -161,6 +176,25 @@ mod tests {
                 let values = line.change(from);
                 values.truncate(from);
                 values.extend(new);
+            }
+        }
+    }
+
+    #[test]
+    fn a_run_holds_the_ends_of_its_bars_whatever_they_are() {
+        let mut seed = 11;
+        let odd = [None, Some(f64::NAN), Some(f64::INFINITY), Some(f64::NEG_INFINITY)];
+        let mut line: Line = (0..2_050).map(|_| if random(&mut seed) % 4 == 0 { odd[random(&mut seed) % 4] } else { Some(random(&mut seed) as f64 % 50.0 - 25.0) }).collect::<Series>().into();
+        line.change(0)[64..200].fill(None);
+        line.gather();
+        for (n, runs) in line.runs.iter().enumerate() {
+            let size = RUN << n;
+            assert_eq!(runs.len(), 2_050 / size);
+            for (at, ends) in runs.iter().enumerate() {
+                match plain(&line, None, at * size, at * size + size - 1) {
+                    Some(true_ends) => assert_eq!(*ends, true_ends.map(|v| v.0), "run {at} of {size}"),
+                    None => assert!(ends.iter().all(|v| v.is_nan()), "run {at} of {size}"),
+                }
             }
         }
     }
