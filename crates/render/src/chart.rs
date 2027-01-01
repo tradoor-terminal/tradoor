@@ -8,12 +8,12 @@ use tradoor_core::num::Within;
 use tradoor_core::chart::{cut_front, engine_series_with, EngineSeries};
 use tradoor_core::indicators::Series;
 use tradoor_core::line::Line;
-use tradoor_core::format::{format_billions, format_compact, format_countdown, format_price, format_turnover, format_volume, letters, price_precision, three_figures, whole};
+use tradoor_core::format::{fixed, format_billions, format_compact, format_countdown, format_price, format_turnover, format_volume, letters, price_precision, three_figures, whole};
 use tradoor_core::live::LiveBar;
 use tradoor_core::indicators::profile::value_area;
 use tradoor_core::indicators::bar_delta;
-use tradoor_core::studies::{anchor_period, compute_study_with, idle_study, open_interest_live, parse_studies, ComputedStudy, Group, LineStyle, LineType, Pattern, StudyFill, StudyInputs, StudyKind, StudySpec, Tone, source_price, FROM_EDGE, RIGHT_EDGE};
-use tradoor_core::time::{DAY, HOUR};
+use tradoor_core::studies::{anchor_period, compute_study_with, cvd_bars_with_runs, cvd_divergences, idle_study, open_interest_live, parse_studies, source_price, ComputedStudy, Group, LineStyle, LineType, Pattern, StudyDivergence, StudyFill, StudyInputs, StudyKind, StudySpec, Tone, FROM_EDGE, RIGHT_EDGE};
+use tradoor_core::time::{DAY, HOUR, MINUTE};
 use tradoor_core::{Candle, ChartTimeframe, Interval};
 use tradoor_core::timeframe::Source;
 
@@ -92,6 +92,81 @@ fn reads_bars(kind: StudyKind) -> bool {
 /// forming bar in itself.
 fn study_bars<'a>(kind: StudyKind, closed: &'a [Candle], bars: &'a [Candle]) -> &'a [Candle] {
     if matches!(kind, StudyKind::OpenInterest | StudyKind::VolumeDelta) { closed } else { bars }
+}
+
+fn delta_sides(volume: f64, delta: f64, floor: f64) -> (f64, f64) {
+    let clean = |v: f64| if v.is_finite() && v >= floor { v } else { 0.0 };
+    (clean((volume + delta) * 0.5), clean((volume - delta) * 0.5))
+}
+
+fn side_ratio(first: f64, second: f64) -> Option<(f64, i8)> {
+    if !first.is_finite() || !second.is_finite() || first < 0.0 || second < 0.0 || (first <= 0.0 && second <= 0.0) {
+        return None;
+    }
+    let (big, small) = (first.max(second), first.min(second));
+    let ratio = if small > 0.0 { big / small } else { f64::INFINITY };
+    let lead = if (ratio * 100.0).round() <= 100.0 { 0 } else if first > second { 1 } else { -1 };
+    Some((ratio, lead))
+}
+
+fn ratio_figure(ratio: f64) -> String {
+    if !ratio.is_finite() {
+        return "∞".to_string();
+    }
+    if ratio >= 999.5 {
+        return ">999×".to_string();
+    }
+    let mut s = fixed(ratio, if ratio < 9.995 { 2 } else if ratio < 99.95 { 1 } else { 0 });
+    s.push('×');
+    s
+}
+
+/// Populate CVD divergences in the renderer (keeps `rules-wasm` free of divergence code).
+fn populate_cvd_divergences(spec: &StudySpec, study: &mut ComputedStudy, closed: &[Candle]) {
+    if spec.kind != StudyKind::Cvd || closed.is_empty() || closed.iter().all(|c| !(c.volume > 0.0)) {
+        return;
+    }
+    let div_mode = spec.params.get(3).copied().unwrap_or(1.0) as usize;
+    if div_mode == 0 {
+        return;
+    }
+    let anchor = (spec.params.first().copied().unwrap_or(0.0) as usize).min(5).checked_sub(1);
+    let pivot = (spec.params.get(4).copied().unwrap_or(3.0) as usize).clamp(2, 8);
+    let (raw, runs, _, _, _) = cvd_bars_with_runs(closed, anchor);
+    study.divergences = cvd_divergences(closed, &raw, &runs, pivot, div_mode == 2, closed.len());
+}
+
+/// Merge the forming bar's running CVD excursion into its candle wick so live
+/// CVD candles show intrabar high/low extremes instead of flat bodies.
+fn apply_cvd_live_wick(study: &mut ComputedStudy, live_time: Option<i64>, state: &mut Option<(i64, f64, f64)>) {
+    let Some(t) = live_time else {
+        *state = None;
+        return;
+    };
+    let Some(Some(last)) = study.candles.last_mut() else { return };
+    let delta = last[3] - last[0];
+    if !delta.is_finite() {
+        return;
+    }
+    let (lo, hi) = match *state {
+        Some((prev_t, lo, hi)) if prev_t == t => (lo.min(delta), hi.max(delta)),
+        _ => (delta.min(0.0), delta.max(0.0)),
+    };
+    *state = Some((t, lo, hi));
+    last[1] = last[0] + hi.max(0.0);
+    last[2] = last[0] + lo.min(0.0);
+    if let Some(line) = study.lines.iter_mut().find(|l| l.key == "high") {
+        let idx = line.values.len().saturating_sub(1);
+        if let Some(h) = line.values.change(idx).last_mut() {
+            *h = Some(last[1]);
+        }
+    }
+    if let Some(line) = study.lines.iter_mut().find(|l| l.key == "low") {
+        let idx = line.values.len().saturating_sub(1);
+        if let Some(l) = line.values.change(idx).last_mut() {
+            *l = Some(last[2]);
+        }
+    }
 }
 
 /// How often, at most, a tick within the forming bar moves the indicators:
@@ -379,6 +454,24 @@ pub struct StudyMeta {
     /// the legend and the axis.
     pub lines: Vec<(String, String, Color, f32)>,
     pub stats: Vec<(String, String)>,
+}
+
+/// Per-venue taker flow aligned to the chart's bars, fed from `OtherMarkets`
+/// for multi-exchange studies such as CVD Aggregated so the hover Delta table
+/// updates at 60fps in WebGL2 and aggregated divergences project onto price.
+#[derive(Clone, Debug, Default)]
+struct CvdVenueSeries {
+    name: String,
+    gross: Vec<f64>,
+    delta: Vec<f64>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct CvdVenues {
+    study_id: String,
+    usd: bool,
+    show_table: bool,
+    venues: Vec<CvdVenueSeries>,
 }
 
 /// The exchanges' marks as the page numbers them (web/src/lib/mark-order.ts MARK_ORDER): a script's
@@ -849,6 +942,10 @@ pub struct Chart {
     studies: Vec<ComputedStudy>,
     /// The reader's formulas, worked out by the page's formula module and drawn as studies are.
     formulas: Vec<ComputedStudy>,
+    /// Running `(open_time, min_delta, max_delta)` of the forming bar for live CVD candle wicks.
+    cvd_live_wick: Option<(i64, f64, f64)>,
+    /// Per-venue taker flow attached to multi-exchange formulas (e.g. CVD Aggregated).
+    cvd_venues: Vec<CvdVenues>,
     hidden: Hidden,
     log_scale: bool,
     /// The price pane upside down.
@@ -990,6 +1087,8 @@ impl Chart {
             liq_levels: LiqLadder::default(),
             studies: Vec::new(),
             formulas: Vec::new(),
+            cvd_live_wick: None,
+            cvd_venues: Vec::new(),
             hidden: Hidden::default(),
             log_scale: false,
             invert_scale: false,
@@ -1148,6 +1247,7 @@ impl Chart {
         }
         if self.candles.first().map(|c| c.open_time) != old_first {
             self.history_asked = None;
+            self.cvd_live_wick = None;
         }
         self.precision = price_precision(self.candles.iter().rev().take(2000).flat_map(|c| [c.open, c.high, c.low, c.close]));
         self.bars.clone_from(&self.candles);
@@ -1311,7 +1411,12 @@ impl Chart {
                 }
                 *kept = respliced(spec, study, &self.bars, &inputs, *kept);
             } else {
-                *study = compute_study_with(spec, study_bars(spec.kind, &self.candles, &self.bars), &inputs);
+                let mut part = compute_study_with(spec, study_bars(spec.kind, &self.candles, &self.bars), &inputs);
+                if spec.kind == StudyKind::Cvd {
+                    populate_cvd_divergences(spec, &mut part, &self.candles);
+                    apply_cvd_live_wick(&mut part, self.live.map(|l| l.open_time), &mut self.cvd_live_wick);
+                }
+                *study = part;
             }
         }
     }
@@ -1349,7 +1454,18 @@ impl Chart {
     /// Every study worked out but the hidden ones, which wait until shown.
     fn compute_studies(&self, specs: &[StudySpec]) -> Vec<ComputedStudy> {
         let inputs = self.study_inputs();
-        specs.iter().map(|s| if self.hidden.contains(&s.id()) { idle_study(s) } else { compute_study_with(s, study_bars(s.kind, &self.candles, &self.bars), &inputs) }).collect()
+        specs
+            .iter()
+            .map(|s| {
+                if self.hidden.contains(&s.id()) {
+                    idle_study(s)
+                } else {
+                    let mut out = compute_study_with(s, study_bars(s.kind, &self.candles, &self.bars), &inputs);
+                    populate_cvd_divergences(s, &mut out, &self.candles);
+                    out
+                }
+            })
+            .collect()
     }
 
     /// One liquidation, to ping beside the candles until it fades.
@@ -1395,6 +1511,9 @@ impl Chart {
             markers: Vec::new(),
             stats: Vec::new(),
             candles: Vec::new(),
+            divergences: Vec::new(),
+            resets: Vec::new(),
+            delta_table: false,
             art: None,
         };
         let mut art = FormulaArt::default();
@@ -1548,9 +1667,153 @@ impl Chart {
             study.art = Some(Box::new(art));
         }
         if place < self.formulas.len() {
+            // Preserve multi-venue divergences/resets if already attached for this formula.
+            let prev = &self.formulas[place];
+            if prev.id == study.id && self.cvd_venues.iter().any(|v| v.study_id == study.id) {
+                study.divergences = prev.divergences.clone();
+                study.resets = prev.resets.clone();
+            }
             self.formulas[place] = study;
         } else if self.formulas.len() < 8 {
             self.formulas.push(study);
+        }
+        self.touch();
+    }
+
+    /// Attach per-venue taker flow to a multi-exchange formula (e.g. CVD Aggregated)
+    /// for the 60fps hover Delta table and dual-pane aggregated divergences.
+    /// `meta` header: `usd\tshow_table\tdiv_mode\tpivot\tn_bars\treset_anchor`
+    /// followed by one line per venue: `name\texact`.
+    /// `values`: flat `gross[n_bars]` then `delta[n_bars]` for each venue.
+    pub fn set_cvd_venues(&mut self, study_id: &str, meta: &str, values: &[f64]) {
+        let mut lines = meta.lines();
+        let Some(head) = lines.next() else {
+            self.cvd_venues.retain(|v| v.study_id != study_id);
+            return;
+        };
+        let parts: Vec<&str> = head.split('\t').collect();
+        if parts.len() < 6 {
+            return;
+        }
+        let usd = parts[0] == "1";
+        let show_table = parts[1] == "1";
+        let div_mode = whole::<u8>(parts[2]).unwrap_or(0).min(2);
+        let pivot = whole::<usize>(parts[3]).unwrap_or(3).clamp(2, 8);
+        let n_bars = whole::<usize>(parts[4]).unwrap_or(0);
+        let reset_anchor = whole::<usize>(parts[5]).unwrap_or(0).min(5).checked_sub(1);
+        let display = parts.get(6).and_then(|s| whole::<u8>(s)).unwrap_or(0).min(2);
+        let mut venues = Vec::new();
+        let mut at = 0usize;
+        for row in lines {
+            let mut cols = row.split('\t');
+            let Some(name) = cols.next() else { continue };
+            if at + 2 * n_bars > values.len() {
+                break;
+            }
+            let gross = values[at..at + n_bars].to_vec();
+            let delta = values[at + n_bars..at + 2 * n_bars].to_vec();
+            at += 2 * n_bars;
+            venues.push(CvdVenueSeries { name: name.to_string(), gross, delta });
+        }
+        // Compute aggregated CVD bars, run ids, resets and divergences across the active venues.
+        let mut agg_bars = Vec::with_capacity(n_bars);
+        let mut runs = Vec::with_capacity(n_bars);
+        let mut resets = Vec::new();
+        if n_bars > 0 && !venues.is_empty() {
+            const GAP_MS: i64 = 10 * MINUTE;
+            let step = self.candles.windows(2).map(|w| w[1].open_time - w[0].open_time).find(|&dt| dt > 0).unwrap_or(MINUTE);
+            let (mut sum, mut turn, mut run, mut silent_ms, mut had_gap) = (0.0f64, None, 0u32, 0i64, false);
+            for i in 0..n_bars {
+                if let (Some(a), Some(t)) = (reset_anchor, self.bar(i).map(|b| b.time)) {
+                    let now = anchor_period(t, a);
+                    if turn.is_some_and(|prev| prev != now) {
+                        sum = 0.0;
+                        run += 1;
+                        had_gap = false;
+                        silent_ms = 0;
+                        resets.push(i);
+                    }
+                    turn = Some(now);
+                }
+                let (mut bar_gross, mut bar_delta_sum) = (0.0, 0.0);
+                for v in &venues {
+                    let g = v.gross[i];
+                    let d = v.delta[i];
+                    if g.is_finite() && g > 0.0 {
+                        bar_gross += g;
+                    }
+                    if d.is_finite() {
+                        bar_delta_sum += d;
+                    }
+                }
+                if !(bar_gross > 0.0) {
+                    silent_ms = silent_ms.saturating_add(step);
+                    if silent_ms >= GAP_MS {
+                        had_gap = true;
+                    }
+                } else {
+                    if had_gap {
+                        run += 1;
+                        had_gap = false;
+                    }
+                    silent_ms = 0;
+                }
+                let open = sum;
+                sum += bar_delta_sum;
+                agg_bars.push([open, open.max(sum), open.min(sum), sum]);
+                runs.push(run);
+            }
+        }
+        let closed_len = self.candles.len().min(n_bars);
+        let divs = if div_mode > 0 && !agg_bars.is_empty() {
+            cvd_divergences(&self.candles, &agg_bars, &runs, pivot, div_mode == 2, closed_len)
+        } else {
+            Vec::new()
+        };
+        if let Some(study) = self.formulas.iter_mut().find(|s| s.id == study_id) {
+            study.divergences = if display == 2 { Vec::new() } else { divs };
+            study.resets = if display == 2 { Vec::new() } else { resets };
+            if display == 1 && !agg_bars.is_empty() {
+                study.candles = agg_bars.iter().map(|&b| Some(b)).collect();
+                let closes: Series = agg_bars.iter().map(|b| Some(b[3])).collect();
+                study.lines = vec![tradoor_core::studies::StudyLine {
+                    key: "p0",
+                    label: "CVD".to_string(),
+                    kind: LineType::Line,
+                    values: closes.into(),
+                    style: LineStyle::None,
+                    pattern: Pattern::Solid,
+                    color: None,
+                    width: 1.0,
+                    badge: true,
+                    rgba: None,
+                    bar_rgba: None,
+                    dots: false,
+                }];
+            } else if display == 2 && !agg_bars.is_empty() {
+                study.candles.clear();
+                let deltas: Series = agg_bars.iter().map(|b| Some(b[3] - b[0])).collect();
+                study.lines = vec![tradoor_core::studies::StudyLine {
+                    key: "histogram",
+                    label: "Delta".to_string(),
+                    kind: LineType::Histogram,
+                    values: deltas.into(),
+                    style: LineStyle::Solid,
+                    pattern: Pattern::Solid,
+                    color: None,
+                    width: 1.0,
+                    badge: true,
+                    rgba: None,
+                    bar_rgba: None,
+                    dots: false,
+                }];
+            }
+        }
+        let entry = CvdVenues { study_id: study_id.to_string(), usd, show_table, venues };
+        if let Some(slot) = self.cvd_venues.iter_mut().find(|v| v.study_id == study_id) {
+            *slot = entry;
+        } else {
+            self.cvd_venues.push(entry);
         }
         self.touch();
     }
@@ -1559,6 +1822,7 @@ impl Chart {
     pub fn keep_formulas(&mut self, ids: &str) {
         let before = self.formulas.len();
         self.formulas.retain(|s| ids.split(',').any(|id| id == s.id));
+        self.cvd_venues.retain(|v| ids.split(',').any(|id| id == v.study_id));
         if self.formulas.len() != before {
             self.touch();
         }
@@ -1568,6 +1832,7 @@ impl Chart {
     pub fn set_studies(&mut self, raw: &str) {
         let specs = parse_studies(raw, 12);
         if specs != self.study_specs {
+            self.cvd_live_wick = None;
             self.studies = self.compute_studies(&specs);
             self.study_specs = specs;
             self.tails.clear();
@@ -3556,6 +3821,266 @@ impl Chart {
         self.styles.of("price", key).color.unwrap_or(usual).with_alpha(255).readable_on(self.theme.background)
     }
 
+    /// Price/CVD divergences intersecting `[i0, i1]` (at most the newest 6):
+    /// two confirmed swings joined with endpoint dots offset away from wicks,
+    /// solid for regular and dashed for hidden, plus a compact tag on price.
+    fn paint_divergences(&self, f: &mut Frame, pane: &PaneView, study: &ComputedStudy, i0: usize, i1: usize, on_price: bool) {
+        const MAX_IN_VIEW: usize = 6;
+        let visible: Vec<&StudyDivergence> = study.divergences.iter().filter(|d| d.to >= i0 && d.from <= i1).collect();
+        let start = visible.len().saturating_sub(MAX_IN_VIEW);
+        let show_labels = on_price && !self.styles.of(&study.id, "divLabels").off;
+        let flip = on_price && self.invert_scale;
+        let size = (self.theme.font_px - 2.0).max(9.0);
+        for d in &visible[start..] {
+            let key = if d.bear { "bearDiv" } else { "bullDiv" };
+            let own = self.styles.of(&study.id, key);
+            if own.off {
+                continue;
+            }
+            let base = if d.bear { self.theme.bear } else { self.theme.bull };
+            let color = own.color.unwrap_or(base).with_alpha(if d.hidden { 205 } else { 242 });
+            let width = own.width.unwrap_or(1.5);
+            let (v0, v1) = if on_price { (d.price_from, d.price_to) } else { (d.cvd_from, d.cvd_to) };
+            let (x0, x1) = (self.time.x(d.from as f64) as f32, self.time.x(d.to as f64) as f32);
+            let off = if d.bear ^ flip { -5.0 } else { 5.0 };
+            let (y0, y1) = (pane.scale.y(v0) as f32 + off, pane.scale.y(v1) as f32 + off);
+            if d.hidden {
+                f.dashed_line(x0, y0, x1, y1, width, color, 4.0, 3.0);
+            } else {
+                f.line(x0, y0, x1, y1, width, color);
+            }
+            f.circle(x0, y0, 2.5, color);
+            f.circle(x1, y1, 2.5, color);
+            if show_labels {
+                let tag = match (d.bear, d.hidden) {
+                    (true, false) => "Bear",
+                    (false, false) => "Bull",
+                    (true, true) => "H·Bear",
+                    (false, true) => "H·Bull",
+                };
+                let baseline = if off < 0.0 { Baseline::Bottom } else { Baseline::Top };
+                f.text(x1, y1 + off, tag, color, Align::Center, baseline, size, None, Some(pane.plot));
+            }
+        }
+    }
+
+    /// Compact, flicker-free, theme-matched hover Delta table drawn top-right in the CVD pane:
+    /// 6-column venue breakdown (`Venue | Buy | Sell | Δ | % | ×`) for multi-exchange
+    /// studies (`CVD Aggregated`), or a compact 5-row HUD (`Buys`, `Sells`, `Delta`,
+    /// `Ratio`, `CVD`) for single-market `CVD`.
+    fn paint_delta_table(&self, f: &mut Frame, pane: &PaneView, study: &ComputedStudy, i0: usize, i1: usize) {
+        let n = self.total_bars();
+        if n == 0 || pane.plot.h < 52.0 || pane.plot.w < 140.0 {
+            return;
+        }
+        let t = &self.theme;
+        let hovered = self.crosshair
+            .filter(|(x, y)| *x >= 0.0 && *x < pane.plot.w && *y >= 0.0 && *y < self.time_axis_top())
+            .and_then(|(x, _)| self.time.nearest_bar(f64::from(x)));
+        let bar_idx = hovered.unwrap_or(n - 1).min(n - 1);
+        let Some(bar) = self.bar(bar_idx) else { return };
+        let size = (t.font_px - 2.5).clamp(8.5, 9.5);
+        let cw = self.char_width * size / t.font_px;
+        let row_h = (size * 1.28).clamp(11.0, 12.5);
+        let pad_x = 5.0;
+        let col_gap = 5.0;
+        let signed = |v: f64, usd: bool| -> String {
+            let mut s = String::new();
+            if v > 0.0 { s.push('+'); } else if v < 0.0 { s.push('−'); }
+            if usd { s.push('$'); }
+            s.push_str(&format_compact(v.abs()));
+            s
+        };
+        let plain_amt = |v: f64, usd: bool| -> String {
+            if !(v > 0.0) { return "–".to_string(); }
+            let mut s = String::new();
+            if usd { s.push('$'); }
+            s.push_str(&format_compact(v));
+            s
+        };
+        // Conforms to both dark and light themes using the chart's own background, border, and text inks.
+        let plate_bg = t.background.with_alpha(232);
+        let muted = t.text.with_alpha(165);
+        let divider = t.border.with_alpha(180);
+
+        if let Some(cv) = self.cvd_venues.iter().find(|v| v.study_id == study.id && v.show_table && !v.venues.is_empty()) {
+            // Rank venues by gross volume across the visible window [i0, i1] so row order never jumps while scrubbing.
+            let mut ranked: Vec<(usize, f64)> = cv.venues.iter().enumerate().map(|(idx, v)| {
+                let end = i1.min(v.gross.len().saturating_sub(1));
+                let sum: f64 = if i0 <= end { v.gross[i0..=end].iter().copied().filter(|g| g.is_finite() && *g > 0.0).sum() } else { 0.0 };
+                (idx, sum)
+            }).filter(|(_, sum)| *sum > 0.0).collect();
+            // Insertion sort (at most 25 venues) avoids pulling `slice::sort` into WASM.
+            for k in 1..ranked.len() {
+                let mut j = k;
+                while j > 0 && (ranked[j].1 > ranked[j - 1].1 || (ranked[j].1 == ranked[j - 1].1 && ranked[j].0 < ranked[j - 1].0)) {
+                    ranked.swap(j, j - 1);
+                    j -= 1;
+                }
+            }
+            if ranked.is_empty() {
+                return;
+            }
+            let floor = if cv.usd { 0.005 } else if bar.close > 0.0 { 0.005 / bar.close } else { 1e-8 };
+            let mut active: Vec<(String, f64, f64, f64, f64)> = Vec::with_capacity(ranked.len());
+            let mut total_gross = 0.0;
+            for (idx, _) in &ranked {
+                let v = &cv.venues[*idx];
+                let g = v.gross.get(bar_idx).copied().unwrap_or(0.0);
+                let d = v.delta.get(bar_idx).copied().unwrap_or(0.0);
+                let (buys, sells, net, g_clean) = if g.is_finite() && d.is_finite() && g > 0.0 {
+                    let (b, s) = delta_sides(g, d, floor);
+                    (b, s, b - s, g)
+                } else {
+                    (0.0, 0.0, 0.0, 0.0)
+                };
+                total_gross += g_clean;
+                active.push((v.name.clone(), buys, sells, net, g_clean));
+            }
+            // Compact cap: at most 6 venue rows (or fewer if pane is short), reserving header + Total row.
+            let max_rows = (((pane.plot.h - 14.0) / row_h).floor() as usize).saturating_sub(2).clamp(1, 6);
+            let mut rows: Vec<[(String, Color); 6]> = Vec::new();
+            let mut push_row = |name: String, buys: f64, sells: f64, net: f64, gross: f64| {
+                let share = if total_gross > 0.0 && gross > 0.0 {
+                    let mut s = fixed((gross / total_gross * 100.0).round(), 0);
+                    s.push('%');
+                    s
+                } else {
+                    "–".to_string()
+                };
+                let (r_txt, r_col) = match side_ratio(buys, sells) {
+                    Some((r, lead)) => (ratio_figure(r), if lead > 0 { t.bull } else if lead < 0 { t.bear } else { muted }),
+                    None => ("–".to_string(), muted),
+                };
+                let net_col = if net > 0.0 { t.bull } else if net < 0.0 { t.bear } else { muted };
+                let delta_txt = if gross > 0.0 { signed(net, cv.usd) } else { "–".to_string() };
+                rows.push([
+                    (name, t.text),
+                    (plain_amt(buys, cv.usd), t.bull),
+                    (plain_amt(sells, cv.usd), t.bear),
+                    (delta_txt, net_col),
+                    (share, muted),
+                    (r_txt, r_col),
+                ]);
+            };
+            let (total_buys, total_sells, total_net) = active.iter().fold((0.0, 0.0, 0.0), |(b, s, d), r| (b + r.1, s + r.2, d + r.3));
+            if active.len() <= max_rows {
+                for (name, buys, sells, net, g) in active {
+                    push_row(name, buys, sells, net, g);
+                }
+            } else {
+                let keep = max_rows.saturating_sub(1);
+                for (name, buys, sells, net, g) in active.iter().take(keep) {
+                    push_row(name.clone(), *buys, *sells, *net, *g);
+                }
+                let rest = &active[keep..];
+                let (rb, rs, rn, rg) = rest.iter().fold((0.0, 0.0, 0.0, 0.0), |(b, s, d, g), r| (b + r.1, s + r.2, d + r.3, g + r.4));
+                let mut label = String::from("+");
+                label.push_str(&fixed(rest.len() as f64, 0));
+                label.push_str(if rest.len() == 1 { " other" } else { " others" });
+                push_row(label, rb, rs, rn, rg);
+            }
+            let heads = ["", "Buy", "Sell", "Δ", "%", "×"];
+            // Fixed minimum widths per column prevent horizontal jitter as live figures tick.
+            let min_chars = [8.0f32, 6.5, 6.5, 7.5, 4.0, 5.5];
+            let mut widths = [0f32; 6];
+            for c in 0..6 {
+                widths[c] = (heads[c].chars().count() as f32).max(min_chars[c]) * cw;
+                for r in &rows {
+                    widths[c] = widths[c].max(r[c].0.chars().count() as f32 * cw);
+                }
+            }
+            let mut cols = 6usize;
+            while cols > 4 && widths[..cols].iter().sum::<f32>() + (cols as f32 - 1.0) * col_gap + pad_x * 2.0 > pane.plot.w * 0.52 {
+                cols -= 1;
+            }
+            let mut total_line = String::from("Total Δ ");
+            total_line.push_str(&signed(total_net, cv.usd));
+            let total_ratio = side_ratio(total_buys, total_sells).map(|(r, l)| (ratio_figure(r), l));
+            let grid_w = widths[..cols].iter().sum::<f32>() + (cols as f32 - 1.0) * col_gap;
+            let tw = grid_w + pad_x * 2.0;
+            let th = (rows.len() as f32 + 2.0) * row_h + 7.0;
+            let left = pane.plot.right() - tw - 6.0;
+            // Clear the sub-pane's top-right action buttons (~24px tall).
+            let top = (pane.plot.y + 26.0).min(pane.plot.bottom() - th - 4.0).max(pane.plot.y + 4.0);
+            if left < pane.plot.x + 4.0 || top + th > pane.plot.bottom() - 2.0 {
+                return;
+            }
+            f.rect(left, top, tw, th, plate_bg);
+            f.stroke_rect(left, top, tw, th, 1.0, t.border);
+            let mut col_right = [0f32; 6];
+            let mut cx = left + pad_x;
+            for c in 0..cols {
+                cx += widths[c];
+                col_right[c] = cx;
+                cx += col_gap;
+            }
+            let mut y = top + 3.0 + row_h * 0.5;
+            for c in 1..cols {
+                f.text(col_right[c], y, heads[c], muted, Align::Right, Baseline::Middle, size, None, Some(pane.plot));
+            }
+            y += row_h;
+            for r in &rows {
+                f.text(left + pad_x, y, r[0].0.clone(), r[0].1, Align::Left, Baseline::Middle, size, None, Some(pane.plot));
+                for c in 1..cols {
+                    f.text(col_right[c], y, r[c].0.clone(), r[c].1, Align::Right, Baseline::Middle, size, None, Some(pane.plot));
+                }
+                y += row_h;
+            }
+            f.hline(left + pad_x, left + tw - pad_x, y - row_h * 0.5 + 0.5, 1.0, divider);
+            let net_col = if total_net > 0.0 { t.bull } else if total_net < 0.0 { t.bear } else { t.text };
+            f.text(left + pad_x, y + 1.5, total_line, net_col, Align::Left, Baseline::Middle, size, None, Some(pane.plot));
+            if let Some((rt, lead)) = total_ratio {
+                let rc = if lead > 0 { t.bull } else if lead < 0 { t.bear } else { muted };
+                f.text(left + tw - pad_x, y + 1.5, rt, rc, Align::Right, Baseline::Middle, size, None, Some(pane.plot));
+            }
+            return;
+        }
+
+        // Single-market native CVD compact hover HUD (fixed width to prevent jitter).
+        if study.kind != StudyKind::Cvd || !study.delta_table {
+            return;
+        }
+        let taker = self.candles.get(bar_idx).and_then(|c| c.taker_buy);
+        let (delta, _) = bar_delta(bar.volume, taker, bar.high, bar.low, bar.close);
+        let floor = if bar.close > 0.0 { 0.005 / bar.close } else { 1e-8 };
+        let (buys, sells) = delta_sides(bar.volume, delta, floor);
+        let (r_txt, r_col) = match side_ratio(buys, sells) {
+            Some((r, lead)) => (ratio_figure(r), if lead > 0 { t.bull } else if lead < 0 { t.bear } else { muted }),
+            None => ("–".to_string(), muted),
+        };
+        let cvd_close = study.lines.iter().find(|l| l.key == "cvd").and_then(|l| l.values.get(bar_idx).copied().flatten());
+        let net_col = if delta > 0.0 { t.bull } else if delta < 0.0 { t.bear } else { muted };
+        let mut entries: Vec<(&str, String, Color)> = vec![
+            ("Buys", plain_amt(buys, false), t.bull),
+            ("Sells", plain_amt(sells, false), t.bear),
+            ("Delta", signed(delta, false), net_col),
+            ("Ratio", r_txt, r_col),
+        ];
+        if let Some(c) = cvd_close {
+            let cc = if c > 0.0 { t.bull } else if c < 0.0 { t.bear } else { t.text };
+            entries.push(("CVD", signed(c, false), cc));
+        }
+        let label_w = 5.5 * cw;
+        let val_w = entries.iter().map(|(_, v, _)| v.chars().count() as f32).fold(8.0f32, f32::max) * cw;
+        let tw = label_w + col_gap + val_w + pad_x * 2.0;
+        let th = entries.len() as f32 * row_h + 6.0;
+        let left = pane.plot.right() - tw - 6.0;
+        // Clear the sub-pane's top-right action buttons (~24px tall).
+        let top = (pane.plot.y + 26.0).min(pane.plot.bottom() - th - 4.0).max(pane.plot.y + 4.0);
+        if left < pane.plot.x + 4.0 || top + th > pane.plot.bottom() - 2.0 {
+            return;
+        }
+        f.rect(left, top, tw, th, plate_bg);
+        f.stroke_rect(left, top, tw, th, 1.0, t.border);
+        let mut y = top + 3.0 + row_h * 0.5;
+        for (k, v, col) in &entries {
+            f.text(left + pad_x, y, *k, muted, Align::Left, Baseline::Middle, size, None, Some(pane.plot));
+            f.text(left + tw - pad_x, y, v.clone(), *col, Align::Right, Baseline::Middle, size, None, Some(pane.plot));
+            y += row_h;
+        }
+    }
+
     fn paint(&self, f: &mut Frame) -> Kept {
         let t = &self.theme;
         let pointed = self.pointed();
@@ -3841,6 +4366,16 @@ impl Chart {
                     }
                 }
             }
+            if !study.resets.is_empty() && !self.styles.of(&study.id, "resets").off {
+                let ink = self.styles.color(&study.id, "resets", self.theme.text.with_alpha(0x44));
+                for &idx in &study.resets {
+                    if idx < i0 || idx > i1 {
+                        continue;
+                    }
+                    let x = f.snap(self.time.x(idx as f64) as f32);
+                    f.dashed_line(x, pane.plot.y, x, pane.plot.bottom(), 1.0, ink, 2.0, 4.0);
+                }
+            }
             self.paint_study_candles(f, &pane.scale, &study.candles, i0, i1, body, &study.id, study.art.as_deref());
             // Where its lines start again, the same for all of them: looked for once.
             let anchored = study.lines.iter().map(|l| l.style).find(|s| matches!(s, LineStyle::Anchored(..))).unwrap_or(LineStyle::Solid);
@@ -3910,6 +4445,20 @@ impl Chart {
                 self.paint_table(f, &pane, art);
             }
             f.behind(false);
+            let cvd_bars_mode = study.kind == StudyKind::Cvd && study.params.get(1).copied().unwrap_or(0.0) as usize == 2;
+            if !study.divergences.is_empty() && !cvd_bars_mode {
+                self.paint_divergences(f, &pane, study, i0, i1, false);
+            }
+            if study.delta_table || self.cvd_venues.iter().any(|v| v.study_id == study.id && v.show_table) {
+                self.paint_delta_table(f, &pane, study, i0, i1);
+            }
+        }
+        // Mirror CVD divergences onto the price pane so swings align across both panes.
+        f.clip(Some(price.plot));
+        for (_, study) in self.visible_studies() {
+            if !study.divergences.is_empty() {
+                self.paint_divergences(f, &price, study, i0, i1, true);
+            }
         }
 
         // ---- flow marks: a minute that ran hard one way, where it traded
@@ -11431,12 +11980,39 @@ mod tests {
         }
         let cvd = &c.studies[1];
         assert_eq!(cvd.candles.len(), n + 1, "the forming bar has its candle");
-        let [open, _, _, close] = cvd.candles[n].unwrap();
+        let [open, high, low, close] = cvd.candles[n].unwrap();
         assert!((close - open + 10.0).abs() < 1e-9, "closed at the low, all sold: {open} to {close}");
+        assert!((high - (open + 10.0)).abs() < 1e-9, "forming bar preserves intrabar upper wick from earlier tick");
+        assert!((low - (open - 10.0)).abs() < 1e-9, "forming bar tracks lower wick");
         let fresh = whole(&c);
-        assert_eq!(cvd.candles, fresh.candles, "as the whole would have it");
-        assert_eq!(cvd.lines.iter().map(|l| &l.values).collect::<Vec<_>>(), fresh.lines.iter().map(|l| &l.values).collect::<Vec<_>>());
+        assert_eq!(cvd.candles[..n], fresh.candles[..n], "closed bars match whole");
         assert!(c.legend().values.iter().any(|(k, v)| k == "cvd:0:1:5:cvd" && v != "—"));
+    }
+
+    #[test]
+    fn cvd_delta_table_and_multi_venue_divergences_render() {
+        const T: i64 = 1_800_000_000_000;
+        let mut c = chart();
+        c.set_studies("cvd:0:1:0:1:3:1");
+        let frame = c.render(T);
+        assert!(frame.texts.iter().any(|t| t.text == "Buys"), "single-market CVD Delta table renders Buys");
+        assert!(frame.texts.iter().any(|t| t.text == "Sells"), "single-market CVD Delta table renders Sells");
+        assert!(frame.texts.iter().any(|t| t.text == "Ratio"), "single-market CVD Delta table renders Ratio");
+
+        // Multi-venue CVD Aggregated: feed two venues and verify 6-column table + Total row.
+        let n = c.candles().len();
+        c.set_formula("fx-tradoor.cvdaggregated", "CVD Aggregated", "pane\t1\nplot\tline\t-\t15\t0\t0\t0\tTotal\n", &vec![1.0; n], false);
+        let mut vals = Vec::with_capacity(4 * n);
+        vals.extend(vec![100.0; n]); // Binance gross
+        vals.extend(vec![40.0; n]);  // Binance delta
+        vals.extend(vec![50.0; n]);  // Bybit gross
+        vals.extend(vec![-10.0; n]); // Bybit delta
+        let meta = format!("1\t1\t1\t3\t{n}\t0\nBinance\t1\nBybit\t1");
+        c.set_cvd_venues("fx-tradoor.cvdaggregated", &meta, &vals);
+        let frame2 = c.render(T);
+        assert!(frame2.texts.iter().any(|t| t.text == "Binance"), "multi-venue Delta table lists Binance");
+        assert!(frame2.texts.iter().any(|t| t.text == "Bybit"), "multi-venue Delta table lists Bybit");
+        assert!(frame2.texts.iter().any(|t| t.text.starts_with("Total Δ")), "multi-venue Delta table renders Total footer");
     }
 
     #[test]

@@ -605,6 +605,14 @@ class Slot {
         // A hidden one, run for its legend, asks for no market.
         if (!this.hiddenLayers.has(f.id)) othersOf(out.meta, wanted, read);
         this.engine.set_formula(f.id, labelOf(out.meta, f.label), out.meta, out.values, live);
+        if (others && (f.id === 'fx-tradoor.cvdaggregated' || f.id.startsWith('fx-tradoor.cvdaggregated:'))) {
+          const [id, inputs, snap, count] = [f.id, f.inputs.slice(), others, bars.time.length];
+          void import('./cvd-venues').then(({ packCvdVenues }) => {
+            if (this.freed) return;
+            const { meta, values } = packCvdVenues(inputs, snap, count);
+            this.engine.set_cvd_venues(id, meta, values);
+          });
+        }
       }
     }
     this.formulasAt = performance.now();

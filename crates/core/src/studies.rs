@@ -200,8 +200,15 @@ pub static STUDIES: [StudyDefinition; 23] = [
     StudyDefinition { kind: StudyKind::Moon, short: "Moon", group: Group::Price, params: &[] },
     // `view` 0 each bar's, 1 cumulative.
     StudyDefinition { kind: StudyKind::VolumeDelta, short: "Vol Delta", group: Group::Delta, params: &[p("view", 0, 0, 1)] },
-    // `reset` 0 never, else one more than a place in VWAP_ANCHORS; `view` 0 a line, 1 candles; `smooth` an EMA's length, 0 none.
-    StudyDefinition { kind: StudyKind::Cvd, short: "CVD", group: Group::Cvd, params: &[p("reset", 0, 0, 5), p("view", 0, 0, 1), p("smooth", 0, 0, 1000)] },
+    // `reset` 0 never, else one more than a place in VWAP_ANCHORS; `view` 0 a line, 1 candles, 2 delta bars;
+    // `smooth` an EMA's length, 0 none; `divergence` 0 off, 1 regular, 2 regular + hidden;
+    // `pivot` bars each side for a confirmed swing (2..=8); `table` 0 off, 1 on.
+    StudyDefinition {
+        kind: StudyKind::Cvd,
+        short: "CVD",
+        group: Group::Cvd,
+        params: &[p("reset", 0, 0, 5), p("view", 0, 0, 2), p("smooth", 0, 0, 1000), p("divergence", 1, 0, 2), p("pivot", 3, 2, 8), p("table", 1, 0, 1)],
+    },
     // `side` 0 against the right edge, 1 the left.
     StudyDefinition { kind: StudyKind::VisibleProfile, short: "VPVR", group: Group::Price, params: &[p("rows", 24, 5, 200), p("va", 70, 1, 100), p("width", 30, 5, 90), p("side", 0, 0, 1)] },
     // `window` a place in 12h, 1d, 3d, 7d, 14d, 30d; `lev` 0 every assumed leverage, 1 5–10×, 2 20–25×, 3 50–100×; `side` 0 the right edge, 1 the left.
@@ -266,7 +273,11 @@ impl StudySpec {
     pub fn id(&self) -> String {
         let defaults = self.def().params;
         let mut n = self.params.len();
-        let kept = if self.kind == StudyKind::Vwap { 4 } else { n };
+        let kept = match self.kind {
+            StudyKind::Vwap => 4,
+            StudyKind::Cvd => 3,
+            _ => n,
+        };
         while n > kept && defaults.get(n - 1).is_some_and(|d| d.default == self.params[n - 1]) {
             n -= 1;
         }
@@ -655,6 +666,22 @@ pub struct StudyBox {
     pub color: &'static str,
 }
 
+/// A price/CVD divergence between two confirmed closed-candle swings in the same CVD run.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StudyDivergence {
+    /// Bearish (true: swing highs) or bullish (false: swing lows).
+    pub bear: bool,
+    /// Regular (false) or hidden (true).
+    pub hidden: bool,
+    /// Bar indices (closed candles), older first.
+    pub from: usize,
+    pub to: usize,
+    pub price_from: f64,
+    pub price_to: f64,
+    pub cvd_from: f64,
+    pub cvd_to: f64,
+}
+
 #[derive(Clone, Debug)]
 pub struct ComputedStudy {
     pub id: String,
@@ -670,6 +697,12 @@ pub struct ComputedStudy {
     pub stats: Vec<(&'static str, String)>,
     /// Candles drawn in the study's pane, one per bar — the forming one included.
     pub candles: Vec<Option<[f64; 4]>>,
+    /// Price/CVD divergences drawn on both the study's pane and the price pane.
+    pub divergences: Vec<StudyDivergence>,
+    /// Bar indices where a running sum (such as CVD) reset to 0.
+    pub resets: Vec<usize>,
+    /// Whether to draw the hover-reactive Delta table in this study's pane.
+    pub delta_table: bool,
     /// A Frost Script's shapes, background, candle colours and table.
     pub art: Option<Box<FormulaArt>>,
 }
@@ -682,7 +715,24 @@ pub fn compute_study(spec: &StudySpec, candles: &[Candle]) -> ComputedStudy {
 /// until it is shown, its bars unread.
 pub fn idle_study(spec: &StudySpec) -> ComputedStudy {
     let def = spec.def();
-    ComputedStudy { id: spec.id(), kind: def.kind, label: spec.label(), group: spec.group(), params: spec.params.clone(), lines: Vec::new(), fills: Vec::new(), boxes: Vec::new(), segments: Vec::new(), markers: Vec::new(), stats: Vec::new(), candles: Vec::new(), art: None }
+    ComputedStudy {
+        id: spec.id(),
+        kind: def.kind,
+        label: spec.label(),
+        group: spec.group(),
+        params: spec.params.clone(),
+        lines: Vec::new(),
+        fills: Vec::new(),
+        boxes: Vec::new(),
+        segments: Vec::new(),
+        markers: Vec::new(),
+        stats: Vec::new(),
+        candles: Vec::new(),
+        divergences: Vec::new(),
+        resets: Vec::new(),
+        delta_table: false,
+        art: None,
+    }
 }
 
 pub fn compute_study_with(spec: &StudySpec, candles: &[Candle], inputs: &StudyInputs<'_>) -> ComputedStudy {
@@ -712,7 +762,15 @@ pub fn compute_study_with(spec: &StudySpec, candles: &[Candle], inputs: &StudyIn
         StudyKind::Moon if bar_length(candles) > Some(14 * DAY) => study.stats = vec![("Needs", "bars of two weeks or less".to_string())],
         StudyKind::Moon => study.markers = moon_marks(candles),
         StudyKind::VolumeDelta => (study.lines, study.stats) = volume_delta(candles, param(0) == 1),
-        StudyKind::Cvd => (study.lines, study.candles, study.stats) = cvd(candles, spec),
+        StudyKind::Cvd => {
+            let out = cvd(candles, spec, inputs);
+            study.lines = out.lines;
+            study.candles = out.candles;
+            study.stats = out.stats;
+            study.divergences = out.divergences;
+            study.resets = out.resets;
+            study.delta_table = out.delta_table;
+        }
         // The bars on screen are the chart's to know: it works the rows out as it
         // draws them, and these only carry the levels for the legend.
         // The levels come from the server and are the chart's to draw.
@@ -960,65 +1018,188 @@ fn volume_delta(candles: &[Candle], cumulative: bool) -> (Vec<StudyLine>, Vec<(&
     (vec![line], stats)
 }
 
+/// Confirmed swing highs (or lows) of `values` within `0..closed_len`: strictly
+/// beyond the `k` bars before and at least level with the `k` bars after.
+fn swing_pivots(values: &[f64], k: usize, high: bool, closed_len: usize) -> Vec<usize> {
+    let mut out = Vec::new();
+    if k == 0 || closed_len < 2 * k + 1 {
+        return out;
+    }
+    for i in k..=closed_len - 1 - k {
+        let v = values[i];
+        if !v.is_finite() {
+            continue;
+        }
+        let left_ok = (i - k..i).all(|j| values[j].is_finite() && if high { v > values[j] } else { v < values[j] });
+        if !left_ok {
+            continue;
+        }
+        let right_ok = (i + 1..=i + k).all(|j| values[j].is_finite() && if high { v >= values[j] } else { v <= values[j] });
+        if right_ok {
+            out.push(i);
+        }
+    }
+    out
+}
+
+/// Price/CVD divergences on closed candles (`0..closed_len`), comparing
+/// consecutive swing highs (bearish) and swing lows (bullish) within the same
+/// CVD run (`runs[a] == runs[b]`) so resets and data gaps are never bridged.
+pub fn cvd_divergences(candles: &[Candle], cvd: &[[f64; 4]], runs: &[u32], pivot: usize, include_hidden: bool, closed_len: usize) -> Vec<StudyDivergence> {
+    let n = closed_len.min(candles.len()).min(cvd.len()).min(runs.len());
+    if n < 2 * pivot + 1 {
+        return Vec::new();
+    }
+    let highs: Vec<f64> = candles[..n].iter().map(|c| c.high).collect();
+    let lows: Vec<f64> = candles[..n].iter().map(|c| c.low).collect();
+    let side = |bear: bool, series: &[f64]| -> Vec<StudyDivergence> {
+        let mut res = Vec::new();
+        for pair in swing_pivots(series, pivot, bear, n).windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            if runs[a] != runs[b] {
+                continue;
+            }
+            let (pa, pb) = (series[a], series[b]);
+            let (va, vb) = if bear { (cvd[a][1], cvd[b][1]) } else { (cvd[a][2], cvd[b][2]) };
+            if !va.is_finite() || !vb.is_finite() {
+                continue;
+            }
+            let regular = if bear { pb > pa && vb < va } else { pb < pa && vb > va };
+            let hidden = include_hidden && if bear { pb < pa && vb > va } else { pb > pa && vb < va };
+            if regular || hidden {
+                res.push(StudyDivergence { bear, hidden: !regular, from: a, to: b, price_from: pa, price_to: pb, cvd_from: va, cvd_to: vb });
+            }
+        }
+        res
+    };
+    // Merge the two already-sorted lists by `(to, from)` without pulling `slice::sort` into WASM.
+    let (bears, bulls) = (side(true, &highs), side(false, &lows));
+    let mut out = Vec::with_capacity(bears.len() + bulls.len());
+    let (mut i, mut j) = (0, 0);
+    while i < bears.len() && j < bulls.len() {
+        if (bears[i].to, bears[i].from) <= (bulls[j].to, bulls[j].from) {
+            out.push(bears[i]);
+            i += 1;
+        } else {
+            out.push(bulls[j]);
+            j += 1;
+        }
+    }
+    out.extend_from_slice(&bears[i..]);
+    out.extend_from_slice(&bulls[j..]);
+    out
+}
+
+/// Cumulative volume delta as a candle a bar, `[open, high, low, close]`: from
+/// the sum before the bar to the sum after it, started again from 0 as `anchor`
+/// turns over (a place in VWAP_ANCHORS; never at None). Also tracks the run id
+/// per bar (incremented on resets and prolonged unrecorded gaps) and reset bar
+/// indices.
+pub fn cvd_bars_with_runs(candles: &[Candle], anchor: Option<usize>) -> (Vec<[f64; 4]>, Vec<u32>, Vec<usize>, usize, bool) {
+    const GAP_MS: i64 = 10 * MINUTE;
+    let step = candles.windows(2).map(|w| w[1].open_time - w[0].open_time).find(|&dt| dt > 0).unwrap_or(MINUTE);
+    let (mut sum, mut turn, mut estimated, mut last) = (0.0f64, None, 0, false);
+    let (mut run, mut silent_ms, mut had_gap) = (0u32, 0i64, false);
+    let mut bars = Vec::with_capacity(candles.len());
+    let mut runs = Vec::with_capacity(candles.len());
+    let mut resets = Vec::new();
+    for (i, c) in candles.iter().enumerate() {
+        if let Some(a) = anchor {
+            let now = anchor_period(c.open_time, a);
+            if turn.is_some_and(|t| t != now) {
+                sum = 0.0;
+                run += 1;
+                had_gap = false;
+                silent_ms = 0;
+                resets.push(i);
+            }
+            turn = Some(now);
+        }
+        if !(c.volume > 0.0) {
+            silent_ms = silent_ms.saturating_add(step);
+            if silent_ms >= GAP_MS {
+                had_gap = true;
+            }
+        } else {
+            if had_gap {
+                run += 1;
+                had_gap = false;
+            }
+            silent_ms = 0;
+        }
+        let (delta, guessed) = indicators::bar_delta(c.volume, c.taker_buy, c.high, c.low, c.close);
+        (estimated, last) = (estimated + usize::from(guessed), guessed);
+        let open = sum;
+        if delta.is_finite() {
+            sum += delta;
+        }
+        bars.push([open, open.max(sum), open.min(sum), sum]);
+        runs.push(run);
+    }
+    (bars, runs, resets, estimated, last)
+}
+
 /// Cumulative volume delta as a candle a bar, `[open, high, low, close]`: from
 /// the sum before the bar to the sum after it, started again from 0 as `anchor`
 /// turns over (a place in VWAP_ANCHORS; never at None). Also how many bars were
 /// estimated, and whether the newest was: the forming bar has no buyers
 /// reported until it closes.
 pub fn cvd_bars(candles: &[Candle], anchor: Option<usize>) -> (Vec<[f64; 4]>, usize, bool) {
-    let (mut sum, mut turn, mut estimated, mut last) = (0.0f64, None, 0, false);
-    let bars = candles
-        .iter()
-        .map(|c| {
-            if let Some(a) = anchor {
-                let now = anchor_period(c.open_time, a);
-                if turn.is_some_and(|t| t != now) {
-                    sum = 0.0;
-                }
-                turn = Some(now);
-            }
-            let (delta, guessed) = indicators::bar_delta(c.volume, c.taker_buy, c.high, c.low, c.close);
-            (estimated, last) = (estimated + usize::from(guessed), guessed);
-            let open = sum;
-            if delta.is_finite() {
-                sum += delta;
-            }
-            [open, open.max(sum), open.min(sum), sum]
-        })
-        .collect();
+    let (bars, _, _, estimated, last) = cvd_bars_with_runs(candles, anchor);
     (bars, estimated, last)
 }
 
 const CVD_COLOR: &str = "#2962ff";
 const CVD_EMA_COLOR: &str = "#ff9800";
 
-/// Cumulative volume delta, as a line or as candles of each bar's move, with an
-/// EMA of it where asked. The legend says where the delta is estimated.
-fn cvd(candles: &[Candle], spec: &StudySpec) -> (Vec<StudyLine>, Vec<Option<[f64; 4]>>, Vec<(&'static str, String)>) {
+struct CvdOutput {
+    lines: Vec<StudyLine>,
+    candles: Vec<Option<[f64; 4]>>,
+    stats: Vec<(&'static str, String)>,
+    divergences: Vec<StudyDivergence>,
+    resets: Vec<usize>,
+    delta_table: bool,
+}
+
+/// Cumulative volume delta, as a line, as candles of each bar's move, or as
+/// per-bar delta bars, with an EMA, price/CVD divergences, reset dividers and a
+/// hover-reactive Delta table.
+fn cvd(candles: &[Candle], spec: &StudySpec, _inputs: &StudyInputs<'_>) -> CvdOutput {
     let anchor = spec.param(0).min(5).checked_sub(1);
-    let (as_candles, smooth) = (spec.param(1) == 1, spec.param(2));
+    let view = spec.param(1).min(2);
+    let (as_candles, as_bars) = (view == 1, view == 2);
+    let smooth = spec.param(2);
+    let delta_table = spec.param(5) == 1;
     let silent = !candles.is_empty() && candles.iter().all(|c| !(c.volume > 0.0));
-    let (bars, estimated, newest) = cvd_bars(candles, anchor);
-    let bars: Vec<Option<[f64; 4]>> = bars.into_iter().map(|b| (!silent).then_some(b)).collect();
+    let (raw_bars, _, resets, estimated, _) = cvd_bars_with_runs(candles, anchor);
+    let bars: Vec<Option<[f64; 4]>> = raw_bars.iter().map(|&b| (!silent).then_some(b)).collect();
     let (mut lines, close) = corners(&bars, as_candles);
+    let deltas: Series = bars.iter().map(|b| b.map(|b| b[3] - b[0])).collect();
     let n = candles.len();
     let stats = if silent {
         vec![("Volume", "none in this market".to_string())]
-    } else if estimated == 0 {
-        vec![("Delta", "taker buys".to_string())]
-    } else if estimated == 1 && newest && n > 1 {
-        vec![("Delta", "taker buys, forming bar estimated".to_string())]
-    } else if estimated == n {
-        vec![("Delta", "estimated from the close in the range".to_string())]
+    } else if estimated == n && n > 0 {
+        vec![("Delta", "estimated".to_string())]
     } else {
-        vec![("Estimated", format!("{estimated} of {n} bars"))]
+        Vec::new()
     };
-    let line = StudyLine::inked("cvd", "CVD", close.clone(), CVD_COLOR);
-    lines.push(if as_candles { StudyLine { style: LineStyle::None, ..line } } else { StudyLine { width: 1.5, ..line } });
-    if smooth > 0 {
+    if as_bars {
+        lines = vec![StudyLine { kind: LineType::Histogram, ..StudyLine::line("histogram", "Delta", deltas) }];
+    } else {
+        let line = StudyLine::inked("cvd", "CVD", close.clone(), CVD_COLOR);
+        lines.push(if as_candles { StudyLine { style: LineStyle::None, ..line } } else { StudyLine { width: 1.5, ..line } });
+    }
+    if smooth > 0 && !as_bars {
         lines.push(StudyLine { color: Some(CVD_EMA_COLOR), ..StudyLine::line("ema", format!("EMA {smooth}"), indicators::ema(&close, smooth)) });
     }
-    (lines, if as_candles { bars } else { Vec::new() }, stats)
+    CvdOutput {
+        lines,
+        candles: if as_candles { bars } else { Vec::new() },
+        stats,
+        divergences: Vec::new(),
+        resets: if as_bars { Vec::new() } else { resets },
+        delta_table,
+    }
 }
 
 /// Fold open interest steps into the chart's bars, the forming one last: each
@@ -1888,6 +2069,35 @@ mod tests {
     }
 
     #[test]
+    fn cvd_divergences_detect_regular_hidden_and_respect_resets() {
+        let t0 = parse_iso("2026-08-03").unwrap();
+        // Build 15 hourly bars with two clear swing highs (bars 3 and 9):
+        // bar 3: price high 110, CVD rises sharply; bar 9: price higher high 120, CVD lower high -> regular bearish div.
+        let highs = [100.0, 102.0, 105.0, 110.0, 106.0, 103.0, 102.0, 106.0, 112.0, 120.0, 114.0, 108.0, 105.0, 104.0, 103.0];
+        let buys =  [  8.0,   8.0,   8.0,   9.0,   2.0,   2.0,   2.0,   5.0,   5.0,   5.0,   3.0,   3.0,   3.0,   3.0,   3.0];
+        let bars: Vec<Candle> = (0..highs.len())
+            .map(|i| Candle { open_time: t0 + i as i64 * HOUR, open: 100.0, high: highs[i], low: 95.0, close: 100.0, volume: 10.0, quote_volume: None, taker_buy: Some(buys[i]) })
+            .collect();
+        let (raw, runs, _, _, _) = cvd_bars_with_runs(&bars, None);
+        let divs = cvd_divergences(&bars, &raw, &runs, 2, false, bars.len());
+        assert!(divs.iter().any(|d| d.bear && !d.hidden && d.from == 3 && d.to == 9), "regular bearish divergence detected: {divs:?}");
+
+        // With a daily reset placed between the two swings (bar 6 starts next UTC day), no divergence may bridge the reset.
+        let mut reset_bars = bars.clone();
+        for (i, b) in reset_bars.iter_mut().enumerate() {
+            b.open_time = if i < 6 { t0 + i as i64 * HOUR } else { t0 + DAY + (i - 6) as i64 * HOUR };
+        }
+        let (raw_r, runs_r, resets_r, _, _) = cvd_bars_with_runs(&reset_bars, Some(0));
+        assert_eq!(resets_r, vec![6]);
+        let across_reset = cvd_divergences(&reset_bars, &raw_r, &runs_r, 2, false, reset_bars.len());
+        assert!(!across_reset.iter().any(|d| d.from == 3 && d.to == 9), "never bridge a CVD reset");
+
+        // Forming bar is excluded from confirming pivots (non-repainting).
+        let forming = cvd_divergences(&bars[..12], &raw[..12], &runs[..12], 2, false, 11);
+        assert!(!forming.iter().any(|d| d.to == 9), "pivot at 9 needs 2 closed bars after it (10 and 11)");
+    }
+
+    #[test]
     fn a_gap_at_the_start_is_not_taken_for_the_bars_length() {
         let mut bars = series("2026-08-03", 30, HOUR, |_| (None, None, None, None, None));
         bars[0].open_time -= 3 * DAY;
@@ -2067,7 +2277,7 @@ mod tests {
         assert_eq!((study.id.as_str(), study.label.as_str(), study.group), ("cvd:0:0:0", "CVD", Group::Cvd));
         assert_eq!(line(&study, "cvd"), &vec![Some(4.0), Some(-2.0), Some(4.0), Some(4.0)], "a running sum of 4, -6, 6, 0");
         assert!(study.candles.is_empty(), "a line has no candles");
-        assert_eq!(study.stats, vec![("Delta", "taker buys".to_string())]);
+        assert!(study.stats.is_empty(), "exact taker buys need no legend clutter");
 
         let session = compute_study(&parse_studies("cvd:1", 12)[0], &exact);
         assert_eq!(session.label, "CVD Session");
@@ -2084,6 +2294,13 @@ mod tests {
         let smoothed = compute_study(&parse_studies("cvd:0:0:2", 12)[0], &exact);
         assert_eq!(smoothed.label, "CVD · EMA 2");
         assert_eq!(line(&smoothed, "ema"), &indicators::ema(line(&smoothed, "cvd"), 2));
+
+        // Delta bars mode (`view = 2`): per-bar histogram, no candles or reset lines.
+        let bars_mode = compute_study(&parse_studies("cvd:0:2:0", 12)[0], &exact);
+        assert_eq!(bars_mode.id, "cvd:0:2:0");
+        assert_eq!(bars_mode.lines[0].kind, LineType::Histogram);
+        assert_eq!(line(&bars_mode, "histogram"), &vec![Some(4.0), Some(-6.0), Some(6.0), Some(0.0)]);
+        assert!(bars_mode.candles.is_empty() && bars_mode.resets.is_empty());
     }
 
     #[test]
@@ -2101,13 +2318,13 @@ mod tests {
         let study = compute_study(&parse_studies("cvd:0:1", 12)[0], &forming);
         assert_eq!(line(&study, "cvd"), &vec![Some(4.0), Some(-2.0), Some(2.0)]);
         assert_eq!(study.candles.last(), Some(&Some([-2.0, 2.0, -2.0, 2.0])));
-        assert_eq!(study.stats, vec![("Delta", "taker buys, forming bar estimated".to_string())]);
+        assert!(study.stats.is_empty(), "forming bar estimate does not clutter legend");
         forming[2].close = 90.0;
         let ticked = compute_study(&parse_studies("cvd:0:1", 12)[0], &forming);
         assert_eq!(ticked.candles.last(), Some(&Some([-2.0, -2.0, -6.0, -6.0])), "a tick moves the forming bar's candle");
 
         let mixed = [bar(0, 110.0, 10.0, None), bar(1, 100.0, 10.0, Some(5.0)), bar(2, 100.0, 10.0, Some(5.0))];
-        assert_eq!(compute_study(&parse_studies("cvd", 12)[0], &mixed).stats, vec![("Estimated", "1 of 3 bars".to_string())]);
+        assert!(compute_study(&parse_studies("cvd", 12)[0], &mixed).stats.is_empty());
 
         // A bar with no trades holds the sum; a market with none has no CVD.
         let quiet = [bar(0, 110.0, 10.0, None), bar(1, 100.0, 0.0, None)];

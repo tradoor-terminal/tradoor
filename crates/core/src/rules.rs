@@ -201,6 +201,9 @@ pub fn script_study(id: &str, lines: &[(&[f64], i32)]) -> ComputedStudy {
         markers: Vec::new(),
         stats: Vec::new(),
         candles: Vec::new(),
+        divergences: Vec::new(),
+        resets: Vec::new(),
+        delta_table: false,
         art: None,
     }
 }

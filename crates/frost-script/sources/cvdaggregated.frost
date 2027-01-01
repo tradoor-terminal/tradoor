@@ -41,6 +41,10 @@ input bithumb = false "Bithumb"
 input place = "Under the candles" from "Under the candles", "Own pane" "Place"
 input height = 30 min 10 max 80 "Height %"
 input gap = 5 min 0 max 50 "Gap above it %"
+input display = "Lines" from "Lines", "Candles", "Delta bars" "Display"
+input divergence = "Regular" from "Off", "Regular", "Regular + Hidden" "Divergences"
+input pivot = 3 min 2 max 8 "Swing"
+input deltaTable = true "Delta table"
 
 overlay(place == "Own pane" ? na : height, gap)
 // Which markets, which coin and in what, in the legend: CVD Aggregated · Spot · ETH · USD.

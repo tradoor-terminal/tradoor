@@ -83,7 +83,22 @@ export function readStyles(raw: unknown): StudyStyles {
 
 /** A study swapped for the same one with other parameters: shown or hidden as it was, and styled. */
 export function replaceStudy(panel: { studies: string; hidden: string; studyStyles?: StudyStyles }, from: string, to: string): { studies: string; hidden: string; studyStyles: StudyStyles } {
-  const swap = (list: string) => list.split(',').map((s) => (s === from ? to : s)).join(',');
+  const swap = (list: string) => {
+    const items = list.split(',');
+    if (items.includes(from)) return items.map((s) => (s === from ? to : s)).join(',');
+    // Match shorter or untrimmed ids for the same study (e.g. `cvd` or `cvd:0:0:0:1:3:1` when the engine reports `cvd:0:0:0`).
+    const kind = from.split(':')[0]!;
+    let done = false;
+    return items
+      .map((s) => {
+        if (!done && s && (s === kind || s.startsWith(`${from}:`) || from.startsWith(`${s}:`))) {
+          done = true;
+          return to;
+        }
+        return s;
+      })
+      .join(',');
+  };
   return { studies: swap(panel.studies), hidden: swap(panel.hidden), studyStyles: renameOwner(panel.studyStyles, from, to) };
 }
 

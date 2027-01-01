@@ -206,7 +206,7 @@ export function searchEntries<T extends Pick<Entry, 'id' | 'name' | 'short' | 'k
 }
 
 /** The inputs a study gained after its first ones are written only where set, so the ids charts already hold still name it (`StudySpec::id` in tradoor-core). */
-const WRITTEN: Record<string, number> = { vwap: 4 };
+const WRITTEN: Record<string, number> = { vwap: 4, cvd: 3 };
 
 /** A study's id with these inputs. */
 export function studyId(def: Pick<StudyDefinition, 'kind' | 'params'>, values: readonly number[]): string {
@@ -312,8 +312,11 @@ const PARAMS: Record<string, Record<string, ParamUi>> = {
   volumedelta: { view: { label: 'View', options: ['Each bar', 'Cumulative'] } },
   cvd: {
     reset: { label: 'Reset', options: ['None', 'Session', 'Week', 'Month', 'Year', 'Quarter'], order: [0, 1, 2, 3, 5, 4], hint: 'Where the sum starts again from zero, as the VWAP’s anchor does. A session is a UTC day' },
-    view: { label: 'Display', options: ['Line', 'Candles'], hint: 'A line through each bar’s sum, or a candle from the sum before the bar to the sum after it' },
+    view: { label: 'Display', options: ['Line', 'Candles', 'Delta bars'], hint: 'A line through each bar’s sum, candles of each bar’s move, or each bar’s delta as a histogram' },
     smooth: { label: 'EMA length', hint: 'An exponential average of the CVD drawn over it; 0 draws none' },
+    divergence: { label: 'Divergences', options: ['Off', 'Regular', 'Regular + Hidden'], hint: 'Mark confirmed swing divergences between price and CVD on both panes, never across a reset' },
+    pivot: { label: 'Swing', hint: 'Closed bars each side a high or low must stand beyond to confirm a swing' },
+    table: { label: 'Delta table', toggle: true, hint: 'Show buys, sells, delta, buy/sell ratio and CVD for the hovered bar in the pane' },
   },
   stochrsi: { rsi: { label: 'RSI length' }, stoch: { label: 'Stochastic length' }, k: { label: '%K smoothing' }, d: { label: '%D smoothing' } },
   macd: { fast: { label: 'Fast length' }, slow: { label: 'Slow length' }, signal: { label: 'Signal length' } },
@@ -460,7 +463,14 @@ export function studyPlots(id: string, lines: readonly StudyLine[], group?: stri
   if (kind === 'cvd') {
     // As candles, the candles are drawn: the CVD line only carries their closes, unstroked.
     if (id.split(':')[2] === '1') out.push({ key: 'up', label: 'Rising', theme: 'bull', noToggle: true, noWidth: true }, { key: 'down', label: 'Falling', theme: 'bear', noToggle: true, noWidth: true });
-    out.push({ key: 'zero', label: 'Zero line', theme: 'text', alpha: '66', width: 1, pattern: '1', level: true });
+    if (id.split(':')[2] === '2') out.push({ key: 'histogramDown', label: 'Delta, below zero', theme: 'bear', alpha: '80', noToggle: true, noWidth: true, indent: true });
+    out.push(
+      { key: 'zero', label: 'Zero line', theme: 'text', alpha: '66', width: 1, pattern: '1', level: true },
+      { key: 'resets', label: 'Reset dividers', theme: 'text', alpha: '44', noWidth: true },
+      { key: 'bearDiv', label: 'Bearish divergence', theme: 'bear', width: 1.5, noPattern: true },
+      { key: 'bullDiv', label: 'Bullish divergence', theme: 'bull', width: 1.5, noPattern: true },
+      { key: 'divLabels', label: 'Divergence labels on price', onlyToggle: true },
+    );
   }
   if (kind === 'oi' && id.split(':')[3] !== '1') out.push({ key: 'up', label: 'Rising', theme: 'bull', noToggle: true, noWidth: true }, { key: 'down', label: 'Falling', theme: 'bear', noToggle: true, noWidth: true });
   return [...out, ...guideRows(kind, group)];

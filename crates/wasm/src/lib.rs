@@ -167,6 +167,12 @@ impl ChartEngine {
         self.chart.set_formula(id, label, meta, values, live);
     }
 
+    /// Per-venue taker flow for a multi-exchange formula (e.g. CVD Aggregated),
+    /// powering the 60fps hover Delta table and dual-pane aggregated divergences.
+    pub fn set_cvd_venues(&mut self, study_id: &str, meta: &str, values: &[f64]) {
+        self.chart.set_cvd_venues(study_id, meta, values);
+    }
+
     /// The formulas still on the chart, comma-separated ids: the rest are let go.
     pub fn keep_formulas(&mut self, ids: &str) {
         self.chart.keep_formulas(ids);
