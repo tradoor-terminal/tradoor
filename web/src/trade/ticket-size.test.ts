@@ -3,7 +3,7 @@
 
 /// <reference lib="deno.ns" />
 import { assertEquals } from 'jsr:@std/assert@1';
-import { minimumCoins, ticketAmount, ticketSize } from './ticket-size.ts';
+import { downTo, minimumCoins, sharesCoin, ticketAmount, ticketSize } from './ticket-size.ts';
 
 Deno.test('margin, order value and quantity describe the same order', () => {
   assertEquals(ticketSize(20, 'margin', 80000, 100), 0.025);
@@ -32,6 +32,25 @@ Deno.test('the slider and switching units do not leverage a value twice', () => 
   }
   const margin = ticketAmount(100, 'margin', 80000, 7, 3);
   assertEquals([margin, ticketAmount(margin * 7, 'usd', 80000, 7, 3)], [14.2857, 100]);
+});
+
+Deno.test('a coin is sold down to its decimals, never more than is owned', () => {
+  // 0.004 bought on spot, its fee taken in the coin: written as 0.004 it would be refused.
+  assertEquals(downTo(0.003996, 4), 0.0039);
+  assertEquals(downTo(0.0039, 4), 0.0039);
+  assertEquals(downTo(0.000096, 4), 0);
+  assertEquals(downTo(1234567.9, 0), 1234567);
+  for (let lots = 0; lots < 5000; lots++) assertEquals(downTo(lots / 10000, 4), lots / 10000);
+});
+
+Deno.test("a spot ticket's slider follows the side there is enough for", () => {
+  // Nothing picked: the USDT, unless it is spent and there is a coin to sell.
+  assertEquals(sharesCoin(null, true, true), false);
+  assertEquals(sharesCoin(null, false, true), true);
+  assertEquals(sharesCoin(null, false, false), false);
+  // Picked: kept, till only the other side has enough.
+  assertEquals([sharesCoin(true, true, true), sharesCoin(false, true, true)], [true, false]);
+  assertEquals([sharesCoin(true, true, false), sharesCoin(false, false, true)], [false, true]);
 });
 
 Deno.test('missing prices or leverage cannot create a margin order', () => {

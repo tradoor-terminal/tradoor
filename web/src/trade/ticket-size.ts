@@ -31,6 +31,12 @@ export function ticketAmount(value: number, unit: TicketUnit, price: number, lev
   return positive(price) ? Math.floor((value / price) * 10 ** decimals + 1e-9) / 10 ** decimals : 0;
 }
 
+/** A size down to the coin's decimals, never up: what is left of 0.004 after a fee (0.003996) sells as 0.0039. */
+export const downTo = (v: number, decimals: number): number => Math.floor(v * 10 ** decimals + 1e-9) / 10 ** decimals;
+
+/** What a spot ticket's slider is a share of: the coin owned (true) or the USDT. The one picked, unless only the other is enough for an order. */
+export const sharesCoin = (picked: boolean | null, usdt: boolean, coin: boolean): boolean => (picked ? coin || !usdt : coin && !usdt);
+
 /** Estimate from the ticket's quantity precision and notional floor. The venue checks its exact lot rules. */
 export function minimumCoins(price: number, decimals: number, minUsd: number, reduceOnly: boolean): number {
   if (!positive(price)) return 0;

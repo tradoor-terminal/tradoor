@@ -328,7 +328,7 @@ export function Scaler(props: { account: AccountRef; coin: string; info: MarketI
       const sells = ls.reduce((t, l) => t + (l.buy ? 0 : l.size), 0);
       const own = free(baseOf(props.coin));
       if (buys > free(SPOT_QUOTE)) return { no: tlf('Takes {0}, {1} free to buy with', usd(buys), usd(free(SPOT_QUOTE))), over: [] };
-      return { no: sells > own * (1 + 1e-9) ? tlf('Sells {0} {2}, {1} free to sell', coins(sells, dec()), coins(own, dec()), baseOf(props.coin)) : null, over: [] };
+      return { no: sells > own * (1 + 1e-9) ? tlf('Sells {0} {2}, {1} free to sell', coins(sells, dec()), coins(round().sz(own), dec()), baseOf(props.coin)) : null, over: [] };
     }
     if (s.margin > s.free) return { no: tlf('Takes {0} of margin at {1}×, {2} available', usd(s.margin), s.lev, usd(s.free)), over: [] };
     const over: string[] = [];

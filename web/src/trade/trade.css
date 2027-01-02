@@ -131,6 +131,17 @@ label.om-field.slid > span:first-child { flex: none; font-size: .59375rem; lette
 .om-field.slid .om-in i { position: absolute; right: 7px; top: 50%; transform: translateY(-50%); font-style: normal; color: var(--dim); pointer-events: none; text-box: trim-both cap alphabetic; }
 .om-field.slid .om-slide { flex: none; min-width: 0; margin: 6px 8px 0; }
 .om-sized dd.om-liq { color: var(--warn); }
+/* Spot: what there is to buy with and what there is to sell, side by side; the lit one is what the slider is a share of. */
+.om-funds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.om-funds button { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: center; gap: 8px 6px; min-width: 0; height: 40px; padding: 0 9px; border: 1px solid var(--border); background: var(--surface-2); text-align: left; transition: border-color .12s, background .12s; }
+.om-funds button > * { min-width: 0; overflow-x: clip; text-overflow: ellipsis; white-space: nowrap; text-box: trim-both cap alphabetic; }
+.om-funds button > span { color: var(--muted); }
+.om-funds small { grid-area: 1 / 2; color: var(--muted); font-size: .625rem; }
+.om-funds b { display: flex; grid-area: 2 / 1 / auto / -1; color: var(--text); font-size: .75rem; font-weight: 600; }
+.om-funds button:hover:not(:disabled) { border-color: var(--muted); }
+.om-funds button.on { border-color: var(--bull); background: color-mix(in oklab, var(--surface-2), var(--bull) 10%); }
+.om-funds button.on.sell { border-color: var(--bear); background: color-mix(in oklab, var(--surface-2), var(--bear) 10%); }
+.om-funds button:disabled { opacity: .5; }
 /* The size: the slider in one half, what it comes to in the other, label beside value. */
 .om-sizing { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 12px; }
 .om-sizing .om-slide { min-width: 0; margin: 16px 10px 0 8px; }

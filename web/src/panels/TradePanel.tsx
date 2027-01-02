@@ -42,7 +42,7 @@ import { coins, liqPrice, pct, price, rate, short, usd } from '../trade/format';
 import { fillEstimate } from '../trade/fill-estimate';
 import { countdown, fundingNow, type FundingNow } from '../trade/funding-now';
 import { Slider } from '../trade/Slider';
-import { minimumCoins, ticketAmount, ticketSize, type TicketUnit } from '../trade/ticket-size';
+import { downTo, minimumCoins, sharesCoin, ticketAmount, ticketSize, type TicketUnit } from '../trade/ticket-size';
 import { orderLiq } from '../trade/liq';
 import { baseOf, feeOf, freeFor, isSpot, isUsdc, netName, PAPER_ID, PARTNER_VENUES, spotOn, SPOT_QUOTE, VENUE_INFO, VENUE_NAME, type AccountRef, type Network, type Venue, type AlgoSpec, type Kind, type OrderRequest } from '../trade/protocol';
 import { chartFor, elsewhere, pricesOf, productFor, tickerOf } from '../trade/names';
@@ -378,10 +378,13 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
       setAmount('');
       setUnit('usd');
     }
+    // Nor a share of one coin owned to another.
+    if (sells()) setAmount('');
+    setSells(null);
   }, { defer: true }));
   const worth = () => size() * refPrice();
   /** The size as sent: down to the coin's decimals, as every venue rounds it. */
-  const sent = () => Math.floor(size() * 10 ** dec() + 1e-9) / 10 ** dec();
+  const sent = () => downTo(size(), dec());
   const tooSmall = () => size() > 0 && sent() < minimum();
   const marketing = () => kind() === 'market' && !algo() && !basket() && !scaler();
   /** What a market order of this size would fill at, each way, from the book's top levels. */
@@ -400,18 +403,26 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
   /** The most an order could be worth: the margin available times the leverage, or less where the exchange caps it. */
   const topWorth = (own: { leverage: number } | null = levered() ?? null) => {
     const px = refPrice();
-    // Spot: the USDT free, less what a market order or an algorithm holds back for the slippage it may take; with none, the coin free to sell.
-    if (spot()) return free('USDT') > 0 ? free('USDT') / (kind() === 'market' || algo() ? (1 + Math.min(0.05, Math.max(0.001, trade.guards().slippage))) * Math.max(1, (book()?.ask ?? 0) / px || 1) : 1) : free(baseOf(coin()!)) * px;
+    // Spot: the coin free to sell, or the USDT free, less what a market order or an algorithm holds back for the slippage it may take.
+    if (spot()) return selling() ? owned() * px : free('USDT') / (kind() === 'market' || algo() ? (1 + Math.min(0.05, Math.max(0.001, trade.guards().slippage))) * Math.max(1, (book()?.ask ?? 0) / px || 1) : 1);
     if (own) return freeFor(state(), coin()) * own.leverage;
     return px > 0 ? Math.min(freeFor(state(), coin()) * (data()?.leverage || 1), data()?.maxBuy ? data()!.maxBuy * px : Infinity) : 0;
   };
   /** What is owned on spot and free to trade, of a coin. */
   const free = (asset: string) => state()?.holdings?.find((h) => h.asset === asset)?.available ?? 0;
-  /** All of the coin that is free, as the size: a sell of everything. */
-  const sizeAllOwned = () => {
-    const n = Math.floor(free(baseOf(coin()!)) * 10 ** dec() + 1e-9) / 10 ** dec();
-    if (n > 0) (setUnit('coin'), setAmount(inFull(n)));
+  /** The ticket's coin that can be sold, down to the size step the market takes. */
+  const owned = () => downTo(free(baseOf(coin()!)), dec());
+  /** Whether a side has enough for the smallest order: the coin owned to sell, or the USDT to buy with. */
+  const enough = (sell: boolean) => {
+    const worth = sell ? owned() * Math.max(refPrice(), mid()) : free('USDT');
+    return worth > 0 && worth >= (info()?.minUsd ?? 0);
   };
+  /** The side picked for the slider on spot, true to sell; none until one is. */
+  const [sells, setSells] = createSignal<boolean | null>(null);
+  /** The slider is a share of the coin owned, not of the USDT. */
+  const selling = () => spot() && sharesCoin(sells(), enough(false), enough(true));
+  /** All there is of a side, as the size; the slider is a share of it from here. */
+  const sizeAll = (sell: boolean) => (setSells(sell), share(1));
   /** The size as a share of that: the slider's place. The slider sets it on the same scale, so the two agree. */
   const shareNow = () => (topWorth() > 0 ? Math.min(1, worth() / topWorth()) : 0);
   /** Where the order would be liquidated, bought or sold: a price, "none" where its margin covers a fall to 0, or a dash. */
@@ -468,9 +479,11 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
     const px = refPrice();
     const top = topWorth();
     if (!(top > 0) || !(px > 0)) return;
+    // In the coin itself: a size in dollars would ask for more than is owned once the price falls.
+    if (selling()) return void (setSells(true), setUnit('coin'), setAmount(inFull(downTo(owned() * f, dec()))));
     const worth = top * f;
     if (unit() === 'margin') return setAmount(lev() > 0 ? inFull(Math.floor((worth / lev()) * 100) / 100) : '');
-    setAmount(unit() === 'coin' ? inFull(Number((worth / px).toFixed(dec()))) : String(Math.floor(worth * 100) / 100));
+    setAmount(unit() === 'coin' ? inFull(spot() ? downTo(worth / px, dec()) : Number((worth / px).toFixed(dec()))) : String(Math.floor(worth * 100) / 100));
   };
 
   // A limit's price is set once, when the tab or the coin changes, to the middle of the book, and then
@@ -592,7 +605,10 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
         return toast({ title: 'Order refused', body: not, tone: 'warn' });
       }
     }
-    const no = wrapped ? await runAlgo(wrapped) : await order(id, req);
+    // A spot sell of more than is owned says so beside the exchange's own words, which name no figure.
+    const over = spot() && !buy && state()?.holdings && sent() > owned() ? tlf('Sells {0} {2}, {1} free to sell', coins(sent(), dec()), coins(owned(), dec()), baseOf(c)) : '';
+    const said = wrapped ? await runAlgo(wrapped) : await order(id, req);
+    const no = said && over ? `${tl(said)} · ${over}` : said;
     if (wrapped && !no) {
       setBusy(false);
       return setLast({ ok: true, text: 'Held: it goes out once its conditions are met (Positions → Algos)' });
@@ -770,9 +786,29 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
             <option value="coin">{baseOf(coin()!)}</option>
           </select>
         </label>
+        {/* Spot: what there is to buy with and to sell, the one the slider is a share of lit. */}
+        <Show when={spot()}>
+          <div class="om-funds num" role="group" aria-label={tl('Available')}>
+            <For each={[false, true]}>
+              {(sell) => (
+                <button
+                  classList={{ on: selling() === sell, sell }}
+                  aria-pressed={selling() === sell}
+                  disabled={!enough(sell)}
+                  data-tip={sell ? (enough(true) ? 'What you own of the coin and can sell. Click it to fill in all of it: nothing is sent until you press Sell' : 'Too little to sell: below the smallest order the exchange takes') : enough(false) ? 'Your USDT free to buy with. Click it to use all of it' : 'Too little to buy with: below the smallest order the exchange takes'}
+                  onClick={() => sizeAll(sell)}
+                >
+                  <span>{sell ? tl('To sell') : tl('To buy with')}</span>
+                  <b>{!state()?.holdings ? '—' : sell ? <Amount n={coins(owned(), dec())} of={baseOf(coin()!)} /> : <Amount n={coins(downTo(free('USDT'), 2), 2)} of="USDT" />}</b>
+                  <small>{sell && state()?.holdings && owned() > 0 && mid() > 0 ? usd(owned() * mid()) : ''}</small>
+                </button>
+              )}
+            </For>
+          </div>
+        </Show>
         {/* Half the slider, half what the size comes to: always there, so nothing moves in as the size is set. */}
         <div class="om-sizing" classList={{ boxed: !algo() && !spot() }}>
-          <Slider value={shareNow()} set={share} disabled={spot() ? !(topWorth() > 0) : !freeFor(state(), coin())} marks always tip={spot() ? 'Of the USDT you have free to buy with: drag, click, or the mouse wheel (Shift 5%)' : 'Of the margin available, times the leverage: drag, click, or the mouse wheel (Shift 5%)'} />
+          <Slider value={shareNow()} set={share} disabled={spot() ? !(topWorth() > 0) : !freeFor(state(), coin())} marks always tip={selling() ? 'Of the coin you own and can sell: drag, click, or the mouse wheel (Shift 5%)' : spot() ? 'Of the USDT you have free to buy with: drag, click, or the mouse wheel (Shift 5%)' : 'Of the margin available, times the leverage: drag, click, or the mouse wheel (Shift 5%)'} />
           <dl class="om-sized num">
             <div>
               <dt>{tl('Qty')}</dt>
@@ -782,29 +818,7 @@ function Ticket(props: { panel: TradePanelState; account: AccountRef; market: st
               <dt>{tl('Value')}</dt>
               <dd>{size() > 0 ? usd(sent() * refPrice()) : '—'}</dd>
             </div>
-            <Show
-              when={!spot()}
-              fallback={
-                <>
-                  <div>
-                    <dt data-tip="Your USDT free to buy with. Click it to use all of it">{tl('To buy with')}</dt>
-                    <dd>
-                      <button disabled={!(free('USDT') > 0)} onClick={() => share(1)}>
-                        {state()?.holdings ? `${coins(free('USDT'), 2)} USDT` : '—'}
-                      </button>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt data-tip="What you own of the coin and may sell. Click it to sell all of it">{tl('To sell')}</dt>
-                    <dd>
-                      <button disabled={!(free(baseOf(coin()!)) > 0)} onClick={sizeAllOwned}>
-                        {state()?.holdings ? <Amount n={coins(free(baseOf(coin()!)), dec())} of={baseOf(coin()!)} /> : '—'}
-                      </button>
-                    </dd>
-                  </div>
-                </>
-              }
-            >
+            <Show when={!spot()}>
             <div>
               <dt data-tip="What the order holds of your account: its value over the leverage">{tl('Margin')}</dt>
               <dd>{size() > 0 && (gear()?.leverage ?? 0) > 0 ? usd((sent() * refPrice()) / gear()!.leverage) : '—'}</dd>

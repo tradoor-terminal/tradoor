@@ -44,6 +44,7 @@ import { returnOf, roeOf, roiMargin } from '../trade/roi';
 import { fillNames, moveOf, roundTrips, type Trip } from '../trade/round-trips';
 import { keptReads } from '../trade/kept-reads';
 import { keepItems } from '../trade/settle';
+import { downTo } from '../trade/ticket-size';
 import { LazyRows } from './lazy-rows';
 import { tableSort, type SortTh } from './sort-table';
 import type { Shot } from '../trade/card/shot';
@@ -478,7 +479,9 @@ function BalanceRow(props: { r: HoldingRow; at: number; worth: number; many: boo
   const a = () => props.r.a;
   const places = () => (h().coin ? dec(a(), h().coin!) : props.r.futures || h().asset === 'USDT' ? 2 : 8);
   /** What can be sold: what is free, at the size step the market takes. */
-  const free = () => Math.floor(h().available * 10 ** places() + 1e-9) / 10 ** places();
+  const free = () => downTo(h().available, places());
+  /** All of it, the part under that step too: eight digits where there are so many. */
+  const whole = () => (h().coin ? Math.max(places(), 8 - String(Math.trunc(h().amount)).length) : places());
   const sells = () => a().mode === 'trade' && !!h().coin;
   const enough = () => free() > 0 && free() * props.at >= (marketOf(a(), h().coin!)?.minUsd ?? 0);
   const [asked, setAsked] = createSignal(false);
@@ -500,8 +503,8 @@ function BalanceRow(props: { r: HoldingRow; at: number; worth: number; many: boo
         <Coin a={a()} coin={h().coin!} label={h().asset} />
       </Show>
       <Who a={a()} many={props.many} />
-      <td class="num" data-l={tl('Amount')}>{coins(h().amount, places())}</td>
-      <td class="num" data-l={tl('Available')}>{coins(h().available, places())}</td>
+      <td class="num" data-l={tl('Amount')}>{coins(h().amount, whole())}</td>
+      <td class="num" data-l={tl('Available')}>{coins(free(), places())}</td>
       <td class="num" data-l={tl('Price')}>{props.at > 0 ? price(props.at) : '—'}</td>
       <td class="num" data-l={tl('Value')}>{props.worth > 0 ? usd(props.worth) : '—'}</td>
       <td class="om-acts" classList={{ 'om-noacts': !sells() }}>
