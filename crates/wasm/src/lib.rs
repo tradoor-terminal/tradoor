@@ -331,6 +331,11 @@ impl ChartEngine {
         self.chart.set_drawings(shapes);
     }
 
+    /// One drawing's words while they are typed.
+    pub fn set_words(&mut self, id: f64, words: String) {
+        self.chart.set_words(id as i64, words);
+    }
+
     /// NaN clears the selection.
     pub fn set_selected(&mut self, id: f64) {
         self.chart.set_selected((!id.is_nan()).then_some(id as i64));
@@ -561,63 +566,69 @@ impl ChartEngine {
             .into_iter()
             .map(|e| {
                 let o = obj();
-                match e {
+                // One of each kind of field is set in one place: written out at every event they were a kilobyte.
+                let number = |key: &str, v: f64| set(&o, key, v);
+                let spots = |points: Vec<Anchor>| set(&o, "points", points.iter().map(|p| JsValue::from(js::point(p.time, p.price))).collect::<Array>());
+                let name = match e {
                     Event::DrawingCreated { kind, points, pane } => {
-                        set(&o, "type", "drawingCreated");
                         set(&o, "kind", kind.as_str());
                         if let Some(group) = pane {
                             set(&o, "pane", group.as_str());
                         }
-                        let list: Array = points.iter().map(|p| JsValue::from(js::point(p.time, p.price))).collect();
-                        set(&o, "points", list);
+                        spots(points);
+                        "drawingCreated"
                     }
                     Event::SelectionChanged(id) => {
-                        set(&o, "type", "selection");
                         set(&o, "id", opt(id.map(|i| i as f64)));
+                        "selection"
                     }
                     Event::DeleteRequested(id) => {
-                        set(&o, "type", "delete");
-                        set(&o, "id", id as f64);
+                        number("id", id as f64);
+                        "delete"
                     }
                     Event::DrawingChanged { id, points } => {
-                        set(&o, "type", "drawingChanged");
-                        set(&o, "id", id as f64);
-                        let list: Array = points.iter().map(|p| JsValue::from(js::point(p.time, p.price))).collect();
-                        set(&o, "points", list);
+                        number("id", id as f64);
+                        spots(points);
+                        "drawingChanged"
                     }
                     Event::DrawingSized { id, size } => {
-                        set(&o, "type", "drawingSized");
-                        set(&o, "id", id as f64);
-                        set(&o, "size", f64::from(size));
+                        number("id", id as f64);
+                        number("size", f64::from(size));
+                        "drawingSized"
                     }
                     Event::EditRequested(id) => {
-                        set(&o, "type", "editRequested");
-                        set(&o, "id", id as f64);
+                        number("id", id as f64);
+                        "editRequested"
                     }
-                    Event::ToolFinished => set(&o, "type", "toolFinished"),
+                    Event::Inside(id) => {
+                        number("id", id as f64);
+                        "inside"
+                    }
+                    Event::ToolFinished => "toolFinished",
                     Event::NeedHistory { before } => {
-                        set(&o, "type", "needHistory");
-                        set(&o, "before", before as f64);
+                        number("before", before as f64);
+                        "needHistory"
                     }
-                    Event::Newest => set(&o, "type", "newest"),
+                    Event::Newest => "newest",
                     Event::PaneWeightsChanged(value) => {
-                        set(&o, "type", "paneWeights");
                         set(&o, "value", value);
+                        "paneWeights"
                     }
                     Event::FootprintTableChanged(row) => {
-                        set(&o, "type", "footprintTable");
-                        set(&o, "value", f64::from(row));
+                        number("value", f64::from(row));
+                        "footprintTable"
                     }
                     Event::AlertMoved { id, price } => {
-                        set(&o, "type", "alertMoved");
-                        set(&o, "id", id as f64);
-                        set(&o, "price", price);
+                        number("id", id as f64);
+                        number("price", price);
+                        "alertMoved"
                     }
                     Event::AutoScaleChanged(on) => {
-                        set(&o, "type", "autoScale");
                         set(&o, "value", on);
+                        "autoScale"
                     }
-                }
+                };
+                set(&o, "type", name);
                 JsValue::from(o)
             })
             .collect()

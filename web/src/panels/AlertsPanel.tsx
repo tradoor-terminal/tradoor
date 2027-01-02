@@ -10,7 +10,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js';
 import { setOverlay } from '../app/ui';
 import { lastPrice } from '../engine/client';
-import { conditionLabel, CONDITIONS, onClose, rose } from '../lib/alert-rules';
+import { BAND_CONDITIONS, conditionLabel, CONDITIONS, onClose, wayOf } from '../lib/alert-rules';
 import { RuleAlertForm, type RuleFormValue } from '../components/RuleAlertForm';
 import { AccountCard } from '../components/Account';
 import { pageOnly } from '../lib/rule-text';
@@ -35,7 +35,7 @@ import {
   titleOf,
   unread,
 } from '../lib/alerts';
-import { api, errorText, type Alert, type AlertCondition, type AlertKind, type AlertScript, type RuleScript } from '../lib/api';
+import { api, errorText, type Alert, type AlertCondition, type AlertLog, type AlertScript, type RuleScript } from '../lib/api';
 import { useDismiss } from '../lib/dismiss';
 import { ExchangeLogo, exchangeOfVenue } from '../lib/exchanges';
 import { formatPrice, inFull } from '../lib/format';
@@ -80,6 +80,8 @@ interface Form {
   script: AlertScript | null;
   /** The scripts the edited rule reads lines of. */
   scripts: RuleScript[] | null;
+  /** On a drawing, which has its price: a level or a line, or the band between two edges. */
+  drawing?: 'level' | 'band';
 }
 
 const failed = (what: string) => (e: unknown) => toast({ tone: 'warn', title: what, body: errorText(e) });
@@ -94,8 +96,8 @@ function MarketTag(props: { market: string }) {
 }
 
 /** Which way the price came to the level: green up, red down, nothing unknown. */
-function Way(props: { condition: AlertKind; level: number; startPrice: number | null }) {
-  const way = () => rose(props.condition, props.level, props.startPrice);
+function Way(props: { of: Alert | AlertLog }) {
+  const way = () => wayOf(props.of, 'value' in props.of ? props.of.value : null, props.of.startPrice);
   return (
     <Show when={way() !== null}>
       <span class={way() ? 'bull' : 'bear'}>{way() ? '▲' : '▼'} </span>
@@ -168,7 +170,7 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
     const chart = targetChart();
     const chartId = chart && marketOf(chart) === a.market ? chart.id : null;
     if (onClose(a.condition)) setForm({ id: a.id, kind: a.condition === 'script' ? 'script' : 'rule', market: a.market, condition: 'crossing', price: '', message: a.message ?? '', chartId, timeframe: a.timeframe ?? '1h', rule: a.rule ?? null, repeat: !!a.repeat, markets: a.markets ?? null, script: a.script ?? null, scripts: a.scripts ?? null });
-    else setForm({ id: a.id, kind: 'price', market: a.market, condition: a.condition as AlertCondition, price: inFull(a.price), message: a.message ?? '', chartId, timeframe: chart ? timeframeOf(chart) : '1h', rule: null, repeat: !!a.repeat, markets: null, script: null, scripts: null });
+    else setForm({ id: a.id, kind: 'price', market: a.market, condition: a.condition as AlertCondition, price: inFull(a.price), message: a.message ?? '', chartId, timeframe: chart ? timeframeOf(chart) : '1h', rule: null, repeat: !!a.repeat, markets: null, script: null, scripts: null, ...(a.drawing ? { drawing: a.price2 == null ? 'level' : 'band' } : {}) });
   };
   /** What the rule form last wrote, null while it writes nothing. */
   const [ruleValue, setRuleValue] = createSignal<RuleFormValue | null>(null);
@@ -227,14 +229,14 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
     if (f.kind === 'rule') return saveRule(f);
     if (f.kind === 'script') return saveScript(f);
     const price = Number(f.price.replaceAll(',', ''));
-    if (!(price > 0)) {
+    if (!f.drawing && !(price > 0)) {
       toast({ tone: 'warn', title: 'Enter a price above zero' });
       return;
     }
     const atPrice = marketPrice(f.market);
     try {
       if (f.id === null) await createAlert(f.market, f.condition, price, f.message.trim() || null, atPrice, f.repeat);
-      else await editAlert(f.id, { condition: f.condition, price, message: f.message.trim() || null, atPrice, repeat: f.repeat });
+      else await editAlert(f.id, { condition: f.condition, ...(f.drawing ? {} : { price }), message: f.message.trim() || null, atPrice, repeat: f.repeat });
       setForm(null);
     } catch (e) {
       failed(f.id === null ? 'Alert not created' : 'Alert not saved')(e);
@@ -383,13 +385,15 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
                   <label>
                     {tl('Condition')}
                     <select value={f().condition} onChange={(e) => setForm({ ...f(), condition: e.currentTarget.value as AlertCondition })}>
-                      <For each={CONDITIONS}>{(c) => <option value={c.value}>{tl(c.label)}</option>}</For>
+                      <For each={f().drawing === 'band' ? BAND_CONDITIONS : CONDITIONS}>{(c) => <option value={c.value}>{tl(c.label)}</option>}</For>
                     </select>
                   </label>
-                  <label>
-                    {tl('Price')}
-                    <input inputmode="decimal" value={f().price} onInput={(e) => setForm({ ...f(), price: e.currentTarget.value })} />
-                  </label>
+                  <Show when={!f().drawing} fallback={<div class="rl-note">{tl('On a drawing: move the drawing, and the alert moves with it.')}</div>}>
+                    <label>
+                      {tl('Price')}
+                      <input inputmode="decimal" value={f().price} onInput={(e) => setForm({ ...f(), price: e.currentTarget.value })} />
+                    </label>
+                  </Show>
                   <label>
                     {tl('Trigger')}
                     <select value={f().repeat ? 'every' : 'once'} onChange={(e) => setForm({ ...f(), repeat: e.currentTarget.value === 'every' })}>
@@ -439,7 +443,7 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
             {(a) => (
               <div class="al-row" classList={{ stopped: !a.active }} onClick={() => openMarket(a.market)}>
                 <div class="al-title">
-                  <Way condition={a.condition} level={a.price} startPrice={a.startPrice} />
+                  <Way of={a} />
                   {titleOf(a)}
                 </div>
                 <Show when={a.message}>
@@ -508,7 +512,7 @@ export function AlertsPanel(props: { panel: AlertsPanelState }) {
             {(l) => (
               <div class="al-row" onClick={() => openMarket(l.market)}>
                 <div class="al-title">
-                  <Way condition={l.condition} level={l.price} startPrice={l.startPrice} />
+                  <Way of={l} />
                   {titleOf(l)}
                 </div>
                 <Show when={l.text}>

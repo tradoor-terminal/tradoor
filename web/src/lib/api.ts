@@ -173,7 +173,8 @@ export type LiquidationStats =
   | { ticker: string; tracked: false; tickers: string[] }
   | { ticker: string; tracked: true; now: number; coverageFrom: number; windows: LiquidationWindow[]; venues: CollectorVenue[]; recent: LiquidationRow[] };
 
-export type AlertCondition = 'crossing' | 'crossing_up' | 'crossing_down' | 'greater' | 'less';
+/** The last four are of a band between two edges, which takes `greater` and `less` too. */
+export type AlertCondition = 'crossing' | 'crossing_up' | 'crossing_down' | 'greater' | 'less' | 'entering' | 'exiting' | 'inside' | 'outside';
 /** A price alert's condition, or `rule`: a rule over a chart's indicators (crates/core/src/rules.rs). */
 export type AlertKind = AlertCondition | 'rule' | 'script';
 
@@ -229,6 +230,12 @@ export interface Alert extends AlertRule {
   servedMarkets?: string[];
   /** A watchlist alert's markets that have fired, and the newest bar each fired on. */
   firedBars?: Record<string, number>;
+  /** The drawing it is on: it moves with it, and goes with it. */
+  drawing?: number | null;
+  /** The upper edge of a band, `price` its lower. */
+  price2?: number | null;
+  /** A slanted line, or a slanted band's lower edge: `[t1, p1, t2, p2, log]`. */
+  line?: number[] | null;
   /** A script alert's script. */
   script?: AlertScript | null;
   /** The scripts a rule alert's rule reads lines of; none for one on built-in indicators alone. */
@@ -251,6 +258,9 @@ export interface AlertLog extends AlertRule {
   market: string;
   condition: AlertKind;
   price: number;
+  /** The upper edge of the band it was on; `slanted`: on a line that is no level. */
+  price2?: number | null;
+  slanted?: boolean;
   message: string | null;
   time: number;
   value: number;
@@ -816,7 +826,7 @@ export const api = {
   deleteDrawing: (id: number) => json<{ id: number }>(`/api/drawings/${id}`, { method: 'DELETE' }),
   clearDrawings: (market: string, timeframe: string, chart: ChartKind) => json<{ deleted: number }>(`/api/drawings?${scope(market, timeframe, chart)}`, { method: 'DELETE' }),
   alerts: () => json<{ alerts: Alert[]; log: AlertLog[]; account?: boolean }>('/api/alerts'),
-  createAlert: (input: { market: string; condition: AlertCondition; price: number; message?: string | null; atPrice?: number; style?: AlertStyle; repeat?: boolean } | { market: string; rule: string; scripts?: RuleScript[]; timeframe: string; repeat: boolean; message?: string | null; markets?: string[] | null } | { market: string; script: AlertScript; timeframe: string; repeat: boolean; message?: string | null; markets?: string[] | null }) =>
+  createAlert: (input: { market: string; condition: AlertCondition; price: number; message?: string | null; atPrice?: number; style?: AlertStyle; repeat?: boolean } | { market: string; condition: AlertCondition; drawing: number; log: boolean; message?: string | null; atPrice?: number; repeat?: boolean } | { market: string; rule: string; scripts?: RuleScript[]; timeframe: string; repeat: boolean; message?: string | null; markets?: string[] | null } | { market: string; script: AlertScript; timeframe: string; repeat: boolean; message?: string | null; markets?: string[] | null }) =>
     json<{ alert: Alert }>('/api/alerts', { method: 'POST', body: input }),
   updateAlert: (id: number, patch: { price?: number; condition?: AlertCondition; message?: string | null; active?: boolean; atPrice?: number; style?: AlertStyle; rule?: string; scripts?: RuleScript[]; script?: AlertScript; timeframe?: string; repeat?: boolean; markets?: string[]; rearm?: boolean }) =>
     json<{ alert: Alert }>(`/api/alerts/${id}`, { method: 'PATCH', body: patch }),

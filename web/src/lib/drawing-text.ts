@@ -36,26 +36,16 @@ export function spotOf(kind: string): readonly [string, string] {
 
 type Worded = { id: number; kind: string; label: string | null; style: Style };
 
-/** A shape whose words are typed on the chart: one that is saved, and not locked. */
-export const typable = (d: Worded): boolean => d.id >= 0 && d.style.locked !== true && /^(rect|rotrect|disk|ellipse|triangle|polyline)$/.test(d.kind);
+const SHAPES = /^(rect|rotrect|disk|ellipse|triangle|polyline)$/;
 
-/**
- * Whether a click is on a shape's middle, where its words are typed: a shape is caught by its edge alone, so the chart
- * is still moved from inside it. `time` is the clicked bar's, `low` and `high` the prices a little under and over the click.
- */
-export function onMiddle(d: { kind: string; points: readonly { time: number; price: number }[] }, time: number, low: number, high: number): boolean {
-  // A circle is its centre and a point on its edge.
-  const at = d.kind === 'disk' ? [d.points[0]!, d.points[0]!] : d.points;
-  const ends = (v: number[]) => [Math.min(...v), Math.max(...v)] as const;
-  const [[from, to], [foot, top]] = [ends(at.map((p) => p.time)), ends(at.map((p) => p.price))];
-  const half = Math.max(...d.points.map((p) => Math.abs(p.time - (from + to) / 2))) / 2;
-  // Halfway on screen is the mean of the two prices, or on a log scale the root of their product.
-  const [mean, root] = [(foot + top) / 2, foot > 0 ? Math.sqrt(foot * top) : (foot + top) / 2];
-  return Math.abs(time - (from + to) / 2) <= half && high >= root && low <= mean;
-}
+/** A shape whose words are typed in it at a click: one not locked, on its way to the server too. */
+export const typable = (d: Worded): boolean => d.style.locked !== true && SHAPES.test(d.kind);
 
-/** A shape's style as its first words have it: in its middle, unless it says where. */
-export const midStyle = (d: Worded): Style => (d.label ? d.style : { textH: 'center', textV: 'middle', ...d.style });
+/** The kinds with a price an alert can watch: a level, a line, or the band between two edges. */
+export const WATCHED = /^(horizontal|ray|cross|trendline|rect|channel)$/;
+
+/** A shape's style as its first words have it: in its middle, unless it says where. A line has them where its kind does. */
+export const midStyle = (d: Worded): Style => (d.label || !SHAPES.test(d.kind) ? d.style : { textH: 'center', textV: 'middle', ...d.style });
 
 /** Words being typed: what there is so far, and where the caret stands in it. */
 export interface Typing {
@@ -64,8 +54,11 @@ export interface Typing {
   at: number;
 }
 
-/** A shape as it is typed in, its caret among its words. */
-export const typed = (d: Worded, t: Typing): Pick<Worded, 'label' | 'style'> => ({ label: `${t.text.slice(0, t.at)}|${t.text.slice(t.at)}`, style: midStyle(d) });
+/** The words with their caret among them. */
+export const caretIn = (t: Typing): string => `${t.text.slice(0, t.at)}|${t.text.slice(t.at)}`;
+
+/** A drawing as it is typed in: its words shown whether or not they fit it. */
+export const typed = (d: Worded, t: Typing): Pick<Worded, 'label' | 'style'> => ({ label: caretIn(t), style: { ...midStyle(d), typing: true } });
 
 /** One picked with no words yet: it says, faintly, that it takes some. */
 export const invited = (d: Worded, words: string): Pick<Worded, 'label' | 'style'> => ({

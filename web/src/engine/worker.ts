@@ -2011,6 +2011,9 @@ function handle(msg: ToWorker): void {
     case 'drawings':
       slot.setDrawings(msg.list);
       break;
+    case 'words':
+      slot.engine.set_words(msg.drawing, msg.label);
+      break;
     case 'zoomBox':
       slot.engine.zoom_box(...(msg.box ?? ([Number.NaN, 0, 0, 0] as const)));
       slot.afterInput();

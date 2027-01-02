@@ -24,6 +24,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tradoor_store::now_ms;
 use tradoor_venues::{woofi, MarketRef, Venue};
 
+use crate::alert_shape;
 use crate::alerts;
 use crate::catalog::Catalog;
 use crate::dns::Doh;
@@ -64,9 +65,26 @@ pub struct Watched {
     pub symbol: String,
     pub condition: String,
     pub price: f64,
+    /// On a drawing: a band's upper edge, and a slanted one's line (`alert_shape`).
+    pub price2: Option<f64>,
+    pub line: Option<Vec<f64>>,
     /// Fires every time, armed again once the price has gone back from the level.
     pub repeat: bool,
     pub armed: bool,
+}
+
+impl Watched {
+    fn edges(&self, at: i64) -> (f64, f64) {
+        alert_shape::edges(self.price, self.price2, self.line.as_deref(), at)
+    }
+
+    /// Whether the move between two trades, each a price and its time, meets it. A slanted line has moved between
+    /// them too: the price before is held against it where it was then.
+    fn met(&self, before: Option<(f64, i64)>, (price, now): (f64, i64)) -> bool {
+        let (low, high) = self.edges(now);
+        let prev = before.map(|(p, then)| if self.line.is_some() { p - self.edges(then).0 + low } else { p });
+        fires(&self.condition, (low, high), prev, price)
+    }
 }
 
 /// How far back from its level, as a share of it, the price must go before an
@@ -74,26 +92,38 @@ pub struct Watched {
 /// not fire it over and over.
 pub const REARM: f64 = 0.002;
 
-/// Whether `cur` has gone far enough back from `level` to arm an alert of
-/// `condition` again: below it for one that fires going up, above for one going
-/// down, either side for a cross. The page follows the same rule.
-pub fn rearms(condition: &str, level: f64, cur: f64) -> bool {
-    let band = level.abs() * REARM;
+/// Whether `cur` has gone far enough back from a level, or a band's edges, to
+/// arm an alert of `condition` again: below it for one that fires going up,
+/// above for one going down, either side for a cross or for coming in, and well
+/// in for going out. The page follows the same rule.
+pub fn rearms(condition: &str, (low, high): (f64, f64), cur: f64) -> bool {
+    let band = low.abs() * REARM;
     match condition {
-        "greater" | "crossing_up" => cur <= level - band,
-        "less" | "crossing_down" => cur >= level + band,
-        "crossing" => (cur - level).abs() >= band,
+        "greater" | "crossing_up" => cur <= high - band,
+        "less" | "crossing_down" => cur >= low + band,
+        "crossing" => (cur - low).abs() >= band,
+        "entering" | "inside" => cur <= low - band || cur >= high + band,
+        // A thin band has no such middle: a quarter of its height is enough.
+        "exiting" | "outside" => {
+            let band = band.min((high - low) / 4.0);
+            cur >= low + band && cur <= high - band
+        }
         _ => false,
     }
 }
 
-/// Whether a move from `prev` to `cur` meets `condition` at `level`: the rule
-/// the page follows. A cross needs a price on each
+/// Whether a move from `prev` to `cur` meets `condition` at a level, or a band's
+/// edges: the rule the page follows. A cross needs a price on each
 /// side, so the first price only arms it; reaching the level exactly counts.
-pub fn fires(condition: &str, level: f64, prev: Option<f64>, cur: f64) -> bool {
+/// A band jumped over whole was come into and left.
+pub fn fires(condition: &str, (level, high): (f64, f64), prev: Option<f64>, cur: f64) -> bool {
     match condition {
-        "greater" => cur > level,
+        "greater" => cur > high,
         "less" => cur < level,
+        "inside" => cur >= level && cur <= high,
+        "outside" => cur < level || cur > high,
+        "entering" => prev.is_some_and(|p| (p < level && cur >= level) || (p > high && cur <= high)),
+        "exiting" => prev.is_some_and(|p| (p <= high && cur > high) || (p >= level && cur < level)),
         "crossing_up" => prev.is_some_and(|p| p < level) && cur >= level,
         "crossing_down" => prev.is_some_and(|p| p > level) && cur <= level,
         "crossing" => prev.is_some_and(|p| (p < level && cur >= level) || (p > level && cur <= level)),
@@ -154,7 +184,7 @@ async fn read(pool: &deadpool_postgres::Pool) -> anyhow::Result<Vec<Watched>> {
     // A browser id made by a script, with no one to tell, fires in its page.
     let rows = client
         .query(
-            "SELECT a.id, a.owner, a.market, a.condition, a.price, a.repeat, a.armed FROM alert a
+            "SELECT a.id, a.owner, a.market, a.condition, a.price, a.repeat, a.armed, a.price2, a.line FROM alert a
              WHERE a.active AND a.condition NOT IN ('rule', 'script')
                AND (EXISTS (SELECT 1 FROM account c WHERE c.owner = a.owner)
                     OR EXISTS (SELECT 1 FROM telegram_chat t WHERE t.owner = a.owner)
@@ -169,7 +199,7 @@ async fn read(pool: &deadpool_postgres::Pool) -> anyhow::Result<Vec<Watched>> {
             let market: String = r.get(2);
             let m = MarketRef::parse(&market)?;
             (!stream_urls(m.venue).is_empty()).then_some(())?;
-            Some(Watched { id: r.get(0), owner: r.get(1), market, venue: m.venue, symbol: m.symbol, condition: r.get(3), price: r.get(4), repeat: r.get(5), armed: r.get(6) })
+            Some(Watched { id: r.get(0), owner: r.get(1), market, venue: m.venue, symbol: m.symbol, condition: r.get(3), price: r.get(4), repeat: r.get(5), armed: r.get(6), price2: r.get(7), line: r.get(8) })
         })
         .collect())
 }
@@ -301,13 +331,15 @@ async fn session(
 /// One trade's price on a market with alerts: arms again what has gone back,
 /// fires what it reaches.
 async fn traded_at(market: &mut Market, fired: &mut HashSet<i64>, pool: &deadpool_postgres::Pool, notify: Option<&Arc<Notifier>>, price: f64) {
-    let prev = market.last.replace(price);
+    let now = now_ms();
+    let before = market.last.replace((price, now));
+    let prev = before.map(|(p, _)| p);
     // An alert firing every time that fired is armed again once the price has gone back.
     if market.alerts.iter().any(|a| a.repeat && !a.armed) {
         let back: Vec<i64> = market
             .alerts
             .iter_mut()
-            .filter(|a| a.repeat && !a.armed && rearms(&a.condition, a.price, price))
+            .filter(|a| a.repeat && !a.armed && rearms(&a.condition, a.edges(now), price))
             .map(|a| {
                 a.armed = true;
                 a.id
@@ -319,12 +351,13 @@ async fn traded_at(market: &mut Market, fired: &mut HashSet<i64>, pool: &deadpoo
             }
         }
     }
-    // Between the nearest levels nothing can fire: most trades end here.
-    if !market.may_fire(prev, price) {
+    // Between the nearest levels nothing can fire: most trades end here. Only a slanted line moves by itself.
+    let may = market.may_fire(prev, price);
+    if !may && !market.slanted {
         return;
     }
     market.fresh = false;
-    let due: Vec<Watched> = market.alerts.iter().filter(|a| a.armed && (a.repeat || !fired.contains(&a.id)) && fires(&a.condition, a.price, prev, price)).cloned().collect();
+    let due: Vec<Watched> = market.alerts.iter().filter(|a| (may || a.line.is_some()) && a.armed && (a.repeat || !fired.contains(&a.id)) && a.met(before, (price, now))).cloned().collect();
     for alert in due {
         // Once: done for this session. Every time: unarmed until the price goes back.
         if alert.repeat {
@@ -408,9 +441,11 @@ async fn poll_session(
 /// One market's alerts on a socket, and the price before the last.
 struct Market {
     alerts: Vec<Watched>,
-    /// Their levels, lowest first.
+    /// Their levels and the edges of their bands, lowest first; a slanted line has none that stays.
     levels: Vec<f64>,
-    last: Option<f64>,
+    slanted: bool,
+    /// The last price and when.
+    last: Option<(f64, i64)>,
     /// Alerts came or changed since the last trade: the next one looks at all.
     fresh: bool,
 }
@@ -449,11 +484,12 @@ impl Markets {
         }
         for a in list.iter().filter(|a| a.venue == venue) {
             let name = theirs.get(a.symbol.as_str()).copied().unwrap_or(a.symbol.as_str());
-            self.0.entry(name.to_string()).or_insert_with(|| Market { alerts: Vec::new(), levels: Vec::new(), last: None, fresh: true }).alerts.push(a.clone());
+            self.0.entry(name.to_string()).or_insert_with(|| Market { alerts: Vec::new(), levels: Vec::new(), slanted: false, last: None, fresh: true }).alerts.push(a.clone());
         }
         self.0.retain(|_, m| !m.alerts.is_empty());
         for market in self.0.values_mut() {
-            market.levels = market.alerts.iter().map(|a| a.price).collect();
+            market.levels = market.alerts.iter().filter(|a| a.line.is_none()).flat_map(|a| [Some(a.price), a.price2]).flatten().collect();
+            market.slanted = market.alerts.iter().any(|a| a.line.is_some());
             market.levels.sort_unstable_by(f64::total_cmp);
             market.fresh = true;
         }
@@ -485,22 +521,53 @@ mod tests {
     #[test]
     fn an_alert_firing_every_time_is_armed_again_once_the_price_has_gone_back() {
         // 0.2% of 50 000 is 100.
-        assert!(!rearms("crossing_up", 50_000.0, 49_950.0) && rearms("crossing_up", 50_000.0, 49_900.0), "below, by the band");
-        assert!(!rearms("greater", 50_000.0, 50_500.0), "still above: not again");
-        assert!(rearms("crossing_down", 50_000.0, 50_100.0) && !rearms("less", 50_000.0, 49_000.0));
-        assert!(rearms("crossing", 50_000.0, 49_900.0) && rearms("crossing", 50_000.0, 50_100.0) && !rearms("crossing", 50_000.0, 50_040.0));
+        assert!(!rearms("crossing_up", (50_000.0, 50_000.0), 49_950.0) && rearms("crossing_up", (50_000.0, 50_000.0), 49_900.0), "below, by the band");
+        assert!(!rearms("greater", (50_000.0, 50_000.0), 50_500.0), "still above: not again");
+        assert!(rearms("crossing_down", (50_000.0, 50_000.0), 50_100.0) && !rearms("less", (50_000.0, 50_000.0), 49_000.0));
+        assert!(rearms("crossing", (50_000.0, 50_000.0), 49_900.0) && rearms("crossing", (50_000.0, 50_000.0), 50_100.0) && !rearms("crossing", (50_000.0, 50_000.0), 50_040.0));
     }
 
     #[test]
     fn a_level_fires_the_way_the_page_fires_it() {
-        assert!(fires("greater", 100.0, None, 101.0) && !fires("greater", 100.0, None, 100.0));
-        assert!(fires("less", 100.0, Some(101.0), 99.0) && !fires("less", 100.0, None, 100.0));
-        assert!(!fires("crossing_up", 100.0, None, 101.0), "the first price only arms a cross");
-        assert!(fires("crossing_up", 100.0, Some(99.0), 100.0), "reaching the level counts");
-        assert!(!fires("crossing_up", 100.0, Some(101.0), 102.0));
-        assert!(fires("crossing_down", 100.0, Some(101.0), 100.0) && !fires("crossing_down", 100.0, Some(99.0), 98.0));
-        assert!(fires("crossing", 100.0, Some(99.0), 101.0) && fires("crossing", 100.0, Some(101.0), 99.0));
-        assert!(!fires("crossing", 100.0, Some(101.0), 102.0) && !fires("nonsense", 100.0, Some(1.0), 200.0));
+        assert!(fires("greater", (100.0, 100.0), None, 101.0) && !fires("greater", (100.0, 100.0), None, 100.0));
+        assert!(fires("less", (100.0, 100.0), Some(101.0), 99.0) && !fires("less", (100.0, 100.0), None, 100.0));
+        assert!(!fires("crossing_up", (100.0, 100.0), None, 101.0), "the first price only arms a cross");
+        assert!(fires("crossing_up", (100.0, 100.0), Some(99.0), 100.0), "reaching the level counts");
+        assert!(!fires("crossing_up", (100.0, 100.0), Some(101.0), 102.0));
+        assert!(fires("crossing_down", (100.0, 100.0), Some(101.0), 100.0) && !fires("crossing_down", (100.0, 100.0), Some(99.0), 98.0));
+        assert!(fires("crossing", (100.0, 100.0), Some(99.0), 101.0) && fires("crossing", (100.0, 100.0), Some(101.0), 99.0));
+        assert!(!fires("crossing", (100.0, 100.0), Some(101.0), 102.0) && !fires("nonsense", (100.0, 100.0), Some(1.0), 200.0));
+    }
+
+    #[test]
+    fn a_band_is_come_into_and_left_from_either_side() {
+        let band = (100.0, 110.0);
+        let f = |c: &str, prev: f64, cur: f64| fires(c, band, Some(prev), cur);
+        assert!(f("entering", 99.0, 100.0) && f("entering", 111.0, 110.0), "its edge is in it");
+        assert!(!f("entering", 101.0, 105.0) && !f("entering", 99.0, 99.5) && !fires("entering", band, None, 105.0), "in already, or never yet seen out");
+        assert!(f("exiting", 105.0, 110.5) && f("exiting", 100.0, 99.9) && !f("exiting", 105.0, 110.0) && !f("exiting", 99.0, 98.0));
+        assert!(f("entering", 99.0, 111.0) && f("exiting", 111.0, 99.0), "jumped over whole: in and out");
+        assert!(fires("inside", band, None, 105.0) && !fires("inside", band, None, 99.0));
+        assert!(fires("outside", band, None, 99.0) && fires("outside", band, None, 111.0) && !fires("outside", band, None, 100.0));
+        assert!(!f("greater", 105.0, 109.0) && f("greater", 105.0, 111.0) && !f("less", 105.0, 101.0) && f("less", 105.0, 99.0), "over it all, under it all");
+        assert!(!rearms("entering", band, 99.9) && rearms("entering", band, 99.8) && !rearms("entering", band, 105.0));
+        assert!(rearms("exiting", band, 105.0) && !rearms("exiting", band, 109.9) && !rearms("exiting", band, 120.0));
+        assert!(rearms("exiting", (100.0, 100.1), 100.05), "a band thinner than the way back still has a middle");
+    }
+
+    #[test]
+    fn a_slanted_line_is_met_where_it_is_by_then() {
+        let mut a = watched(1, Venue::BinancePerp, "BTCUSDT", "crossing_down", 120.0);
+        a.line = Some(vec![1000.0, 100.0, 2000.0, 120.0, 0.0]);
+        assert!(!a.met(Some((111.0, 1500)), (111.0, 1540)), "the line is at 110.8 by then");
+        assert!(a.met(Some((111.0, 1500)), (111.0, 1560)), "and has passed a price that stood still by then");
+        assert!(a.met(Some((145.0, 3000)), (139.0, 3000)), "past its end it goes on, at 140");
+        a.price2 = Some(130.0);
+        a.condition = "entering".into();
+        assert!(a.met(Some((151.0, 3000)), (149.0, 3000)) && !a.met(Some((149.0, 3000)), (145.0, 3000)), "a channel is its width all along");
+        let mut markets = Markets::of(Venue::BinancePerp, &HashMap::new(), &[a]);
+        let m = markets.get_mut("BTCUSDT").expect("the market");
+        assert_eq!((m.levels.len(), m.slanted), (0, true), "looked at on every trade");
     }
 
     /// Needs a Postgres at DATABASE_URL with the schema applied; run with
@@ -538,7 +605,7 @@ mod tests {
     }
 
     fn watched(id: i64, venue: Venue, symbol: &str, condition: &str, price: f64) -> Watched {
-        Watched { id, owner: "o".into(), market: format!("{}:{symbol}", venue.id()), venue, symbol: symbol.into(), condition: condition.into(), price, repeat: false, armed: true }
+        Watched { id, owner: "o".into(), market: format!("{}:{symbol}", venue.id()), venue, symbol: symbol.into(), condition: condition.into(), price, price2: None, line: None, repeat: false, armed: true }
     }
 
     #[test]
@@ -578,6 +645,8 @@ mod tests {
             symbol: symbol.into(),
             condition: "crossing".into(),
             price: 1.0,
+            price2: None,
+            line: None,
             repeat: false,
             armed: true,
         };

@@ -19,7 +19,7 @@ export function OrderMenu(props: { can(move: OrderMove): boolean; onMove(move: O
     <For each={MOVES}>
       {([move, label]) => (
         <button class="sub" disabled={!props.can(move)} onClick={() => props.onMove(move)}>
-          {tl(label)}
+          <span>{tl(label)}</span>
         </button>
       )}
     </For>

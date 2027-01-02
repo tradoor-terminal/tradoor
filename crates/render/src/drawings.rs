@@ -408,6 +408,11 @@ impl DrawingKind {
         matches!(self, Self::Note | Self::Table | Self::Emoji | Self::Image)
     }
 
+    /// Drawn another way under the pointer: a position's figures, a profile's box.
+    pub fn is_lit(self) -> bool {
+        matches!(self, Self::Note | Self::Table | Self::Emoji | Self::Image | Self::Long | Self::Short | Self::VolumeProfile | Self::AnchoredProfile)
+    }
+
     pub fn is_position(self) -> bool {
         matches!(self, Self::Long | Self::Short)
     }
@@ -709,6 +714,8 @@ pub struct DrawingStyle {
     /// Picked up only with nothing else in reach: an order form's preview, which follows the pointer and
     /// would otherwise always be the line under it, gives way to a resting order's line beside it.
     pub under: bool,
+    /// Its words are being typed: shown whether or not they fit it.
+    pub typing: bool,
     /// Sent to the back: drawn under the candles, and picked up through them all the same. Never a tagged
     /// trading line (`compact`), which stands over all.
     pub behind: bool,
@@ -820,6 +827,7 @@ impl DrawingStyle {
             "alwaysStats" => self.always_stats = flag(),
             "locked" => self.locked = flag(),
             "under" => self.under = flag(),
+            "typing" => self.typing = flag(),
             "behind" => self.behind = flag(),
             "source" => self.source = num().map_or(0, |v| v.within(0.0, 7.0) as u8),
             "bandMode" => self.band_percent = value == "pct",
@@ -1426,9 +1434,31 @@ impl Spot {
     }
 }
 
+/// Whether words so wide and tall have room inside a shape on screen. A kind with no inside has room for any.
+fn fits(kind: DrawingKind, p: &[(f32, f32)], at: Spot, wide: f32, tall: f32) -> bool {
+    let Spot::In(l, t, r, b) = at else { return true };
+    if matches!(kind, DrawingKind::Rect | DrawingKind::Polyline) {
+        return wide + 8.0 <= r - l && tall <= b - t;
+    }
+    let Some((pts, true)) = outline(kind, p) else { return true };
+    // About the middle of its box, where words in one of these sit: none of their corners out of it.
+    (0..4u8).all(|i| inside_convex(&pts, ((l + r + if i & 1 > 0 { wide } else { -wide }) / 2.0, (t + b + if i > 1 { tall } else { -tall }) / 2.0)))
+}
+
+/// How wide words are at a size, by their longest line; and how many lines there are of them.
+#[inline(never)]
+fn extent(text: &str, size: f32) -> (f32, f32) {
+    let (mut most, mut rows) = (0, 0.0);
+    for line in text.lines() {
+        most = letters(line).max(most);
+        rows += 1.0;
+    }
+    (most as f32 * size * 0.6, rows)
+}
+
 /// Where a block of words with its left at `x` is set from for its lines to stand against its left, middle or right.
 fn block(x: f32, text: &str, size: f32, h: u8) -> (f32, Align) {
-    let wide = text.lines().map(letters).max().unwrap_or(0) as f32 * size * 0.6;
+    let (wide, _) = extent(text, size);
     match h {
         1 => (x + wide / 2.0, Align::Center),
         2 => (x + wide, Align::Right),
@@ -1440,7 +1470,7 @@ fn block(x: f32, text: &str, size: f32, h: u8) -> (f32, Align) {
 #[allow(clippy::too_many_arguments)]
 fn say(frame: &mut Frame, style: &DrawingStyle, at: (f32, f32), text: &str, color: Color, align: Align, base: Baseline, size: f32, bg: Option<Color>, plot: Rect) {
     // The first line is higher by all of the others over its foot, or half of them about its middle.
-    let up = (text.lines().count().max(1) - 1) as f32 * 0.5 * f32::from(base as u8);
+    let up = (extent(text, size).1.max(1.0) - 1.0) * 0.5 * f32::from(base as u8);
     for (i, line) in text.lines().enumerate() {
         frame.text(at.0, at.1 + (i as f32 - up) * (size + 4.0), line, color, align, base, size, bg, Some(plot));
         if let Some(t) = frame.texts.last_mut() {
@@ -1750,8 +1780,13 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
     // Its words where its settings have them, or `h` and `v`, where its kind does.
     let words = |frame: &mut Frame, at: Spot, h: u8, v: u8| {
         if let Some(text) = d.shape.label.as_ref().filter(|t| !t.is_empty()) {
-            let wide = text.lines().map(letters).max().unwrap_or(0) as f32 * font * 0.6;
-            let (v, (x, y, align, base)) = { let v = style.text_v.unwrap_or(v); (v, at.place(style.text_h.unwrap_or(h), v, wide)) };
+            let (wide, rows) = extent(text, font);
+            let v = style.text_v.unwrap_or(v);
+            // In a shape smaller than they are they are not shown, but while they are typed.
+            if !style.typing && matches!(v, 1 | 3) && !fits(kind, &d.points, at, wide, rows * (font + 4.0)) {
+                return;
+            }
+            let (x, y, align, base) = at.place(style.text_h.unwrap_or(h), v, wide);
             // On a line, the line is not read through them.
             let bg = style.text_bg.or((v == 1 && matches!(at, Spot::Line(..))).then_some(theme.background));
             say(frame, style, (x, y), text, text_color, align, base, font, bg, plot);
@@ -2104,7 +2139,7 @@ pub fn paint(frame: &mut Frame, d: &Placed<'_>, plot: Rect, theme: &Theme) {
             } else if let Some(text) = &d.shape.label {
                 // A line of the note each, stacked down from where the box was put.
                 let (x, align) = block(b.0, text, font, style.text_h.unwrap_or(0));
-                let down = (text.lines().count().max(1) - 1) as f32 * (font + 4.0) / 2.0;
+                let down = (extent(text, font).1.max(1.0) - 1.0) * (font + 4.0) / 2.0;
                 say(frame, style, (x, b.1 + down), text, style.text_color.unwrap_or(color.contrast_text()), align, Baseline::Middle, font, Some(style.text_bg.unwrap_or(color)), plot);
             }
         }
@@ -2447,7 +2482,7 @@ fn span(part: f32, plot: Rect) -> (f32, f32) {
 }
 
 /// How far the nearest of these points is.
-fn nearest(points: &[(f32, f32)], at: (f32, f32)) -> f32 {
+pub fn nearest(points: &[(f32, f32)], at: (f32, f32)) -> f32 {
     points.iter().map(|p| (at.0 - p.0).hypot(at.1 - p.1)).fold(f32::INFINITY, f32::min)
 }
 
@@ -2455,6 +2490,10 @@ fn nearest(points: &[(f32, f32)], at: (f32, f32)) -> f32 {
 fn outside(at: (f32, f32), (left, top): (f32, f32), (right, bottom): (f32, f32)) -> f32 {
     (left - at.0).max(at.0 - right).max(0.0).hypot((top - at.1).max(at.1 - bottom).max(0.0))
 }
+
+/// As far as a drawing is caught from: how far off the inside of a filled shape counts as, so that the edge of
+/// anything drawn in it is nearer.
+pub const INSIDE: f32 = 8.0;
 
 pub fn distance(d: &Placed<'_>, cursor: (f32, f32), plot: Rect) -> f32 {
     let style = &d.shape.style;
@@ -2483,7 +2522,7 @@ pub fn distance(d: &Placed<'_>, cursor: (f32, f32), plot: Rect) -> f32 {
                     let y0 = p0.1 + (q0.1 - p0.1) * t;
                     let y1 = y0 + (p1.1 - p0.1);
                     if cursor.1 >= y0.min(y1) && cursor.1 <= y0.max(y1) {
-                        best = 0.0;
+                        best = best.min(INSIDE);
                     }
                 }
             }
@@ -2523,7 +2562,7 @@ pub fn distance(d: &Placed<'_>, cursor: (f32, f32), plot: Rect) -> f32 {
         k if k.is_outline() => match outline(kind, &d.points) {
             Some((pts, closed)) => {
                 let near = polyline_distance(&pts, cursor).min(if closed { distance_to_segment(cursor, pts[pts.len() - 1], pts[0]) } else { f32::INFINITY });
-                if closed && style.fill_on.unwrap_or(true) && inside_convex(&pts, cursor) { 0.0 } else { near }
+                if closed && (d.selected || style.fill_on.unwrap_or(true)) && inside_convex(&pts, cursor) { near.min(INSIDE) } else { near }
             }
             None => f32::INFINITY,
         },
@@ -2582,7 +2621,15 @@ pub fn distance(d: &Placed<'_>, cursor: (f32, f32), plot: Rect) -> f32 {
         }
         DrawingKind::Vertical => (cursor.0 - d.points[0].0).abs(),
         DrawingKind::Cross => (cursor.0 - d.points[0].0).abs().min((cursor.1 - d.points[0].1).abs()),
-        _ => distance_to_drawing(kind, &d.points, cursor, &FIB_LEVELS),
+        DrawingKind::Rect | DrawingKind::Measure if d.points.len() >= 2 => {
+            let Spot::In(l, t, r, b) = Spot::around(&d.points, 0.0) else { return f32::INFINITY };
+            // Its edges over and under go on where they are drawn on.
+            let off = outside(cursor, (if ext_left { plot.x } else { l }, t), (if ext_right { plot.right() } else { r }, b));
+            let side = (cursor.0 - l).abs().min((cursor.0 - r).abs()).min((cursor.1 - t).abs()).min((cursor.1 - b).abs());
+            let filled = (d.selected || style.fill_on.unwrap_or(true)) && cursor.0 >= l && cursor.0 <= r;
+            if off > 0.0 { off } else if filled { side.min(INSIDE) } else { side }
+        }
+        _ => distance_to_drawing(kind, &d.points, cursor),
     }
 }
 

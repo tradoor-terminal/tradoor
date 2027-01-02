@@ -11,6 +11,7 @@
 //! its network blocks the exchanges' names.
 
 mod account;
+mod alert_shape;
 mod alert_watch;
 mod alerts;
 mod announce;

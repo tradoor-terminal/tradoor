@@ -17,8 +17,8 @@
  */
 import { createEffect, createRoot, createSignal } from 'solid-js';
 import { createStore, produce } from 'solid-js/store';
-import { api, catalog, errorText, type Alert, type AlertCondition, type AlertKind, type AlertLog, type AlertRule, type AlertScript, type AlertStyle, type Catalog, type RuleScript } from './api';
-import { alertTitle, EVERY_TIME_GAP_MS, fires, onClose, rearms, rose } from './alert-rules';
+import { api, catalog, errorText, type Alert, type AlertCondition, type AlertLog, type AlertScript, type AlertStyle, type Catalog, type RuleScript } from './api';
+import { alertTitle, edges, EVERY_TIME_GAP_MS, met, onClose, rearms, type Titled, wayOf } from './alert-rules';
 import { watchDay } from './day-feed';
 import { formatPrice, priceDecimals } from './format';
 import { readJson, readPref, writePref } from './prefs';
@@ -72,7 +72,7 @@ export function markLogSeen(): void {
 const [products, setProducts] = createSignal<Catalog | null>(null);
 /** Decimals a market's price is written with: the exchange's tick, else the price's own. */
 export const digitsFor = (market: string, price: number): number => products()?.byMarket.get(market)?.priceDecimals ?? priceDecimals(price);
-export const titleOf = (a: { market: string; condition: AlertKind; price: number; markets?: string[] | null } & AlertRule): string => alertTitle(a, digitsFor(a.market, a.price));
+export const titleOf = (a: Titled): string => alertTitle(a, digitsFor(a.market, a.price));
 
 const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tradoor-alerts') : null;
 /** Tells the other tabs the list changed. */
@@ -116,6 +116,22 @@ export async function createAlert(market: string, condition: AlertCondition, pri
   upsert(alert);
   changed();
   return alert;
+}
+
+/** An alert on a drawing, which it follows. `log`: the chart is on a log scale, where a straight line is another. */
+export async function createDrawingAlert(market: string, on: { id: number; log: boolean }, condition: AlertCondition, message: string | null = null, atPrice?: number, repeat = false): Promise<Alert> {
+  askNotifications();
+  const { alert } = await api.createAlert({ market, condition, drawing: on.id, log: on.log, message, atPrice, repeat });
+  ensurePanel();
+  upsert(alert);
+  changed();
+  return alert;
+}
+
+/** A drawing was deleted, and its alerts with it. */
+export function dropAlerts(drawing: number): void {
+  setState('alerts', (list) => list.filter((a) => a.drawing !== drawing));
+  changed();
 }
 
 /** An alert on a rule over a chart's indicators, weighed on `timeframe`'s closed bars; on each of `markets` when given. `scripts`: those it reads lines of. */
@@ -235,35 +251,37 @@ function askNotifications(): void {
 export function announce(a: Alert, value: number, from: number | null): void {
   const title = titleOf(a);
   // Without the price it was set from, the price it came from says the way.
-  const way = rose(a.condition, a.price, a.startPrice ?? from);
+  const way = wayOf(a, value, a.startPrice ?? from);
   const body = `${a.message ? `${a.message} · ` : ''}${onClose(a.condition) ? 'close' : 'price'} ${formatPrice(value, digitsFor(a.market, value))}`;
   toast({ tone: 'alert', title, body, way, action: () => openMarket(a.market) }, 30_000);
   // The sound set in Settings, and a notice from the system when the page is out of sight (lib/alert-ring).
   void import('./alert-ring').then((m) => m.ring(a.id, title, body, () => openMarket(a.market)));
 }
 
-const last = new Map<string, number>();
+/** Each market's last price, and when it came. */
+const last = new Map<string, readonly [price: number, time: number]>();
 const firing = new Set<number>();
 
 function onPrice(market: string, cur: number): void {
-  const prev = last.get(market) ?? null;
-  last.set(market, cur);
+  const before = last.get(market);
+  const now = [cur, Date.now()] as const;
+  last.set(market, now);
   for (const a of state.alerts) {
     if (onClose(a.condition)) continue;
     if (!a.active || a.market !== market || firing.has(a.id)) continue;
-    const condition = a.condition as AlertCondition;
     // Every time: once fired, armed again when the price has gone back from the level.
     if (a.repeat && a.armed === false) {
-      if (!rearms(condition, a.price, cur)) continue;
+      if (!rearms(a.condition as AlertCondition, edges(a, now[1]), cur)) continue;
       firing.add(a.id);
       upsert({ ...a, armed: true });
       api.updateAlert(a.id, { rearm: true }).then(({ alert }) => upsert(alert), () => {}).finally(() => firing.delete(a.id));
       continue;
     }
-    if (!fires(condition, a.price, prev, cur)) continue;
+    if (!met(a, before, now)) continue;
     if (a.repeat && a.triggeredAt && Date.now() - a.triggeredAt < EVERY_TIME_GAP_MS) continue;
     firing.add(a.id);
     upsert({ ...a, active: !!a.repeat, armed: false, triggeredAt: Date.now(), triggerPrice: cur });
+    const prev = before?.[0] ?? null;
     announce(a, cur, prev);
     api.triggerAlert(a.id, cur, prev).then(recorded, () => {}).finally(() => firing.delete(a.id));
   }

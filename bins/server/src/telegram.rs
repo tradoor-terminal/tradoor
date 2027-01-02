@@ -603,14 +603,18 @@ pub fn stamp(at: i64, offset: i32) -> String {
 /// What an alert says when it fires, in the page's own wording and hours. The
 /// chart at the front says which way the price came to the level, since a chat
 /// message carries no colour of its own.
-pub fn alert_text(market: &str, condition: &str, level: f64, value: f64, start: Option<f64>, message: Option<&str>, at: i64, offset: i32) -> String {
+/// `on` is its level, a zone's upper edge where it is on one, and whether it slants.
+#[allow(clippy::too_many_arguments)]
+pub fn alert_text(market: &str, condition: &str, on: (f64, Option<f64>, bool), value: f64, start: Option<f64>, message: Option<&str>, at: i64, offset: i32) -> String {
+    let (level, high, slanted) = on;
     let digits = Some(price_precision([level, value]));
-    let way = match crate::alerts::rose(condition, level, start) {
+    // To a zone's edge or a line that moved, the way is the price's own.
+    let way = match crate::alerts::rose(condition, if high.is_some() || slanted { value } else { level }, start) {
         Some(true) => "🟢 ",
         Some(false) => "🔴 ",
         None => "",
     };
-    let mut text = format!("{way}{} {} {}\nfired at {} — {}", tv_name(market), condition_label(condition), format_price(level, digits), format_price(value, digits), stamp(at, offset));
+    let mut text = format!("{way}{} {} {}\nfired at {} — {}", tv_name(market), condition_label(condition), crate::alert_shape::named(level, high, slanted, value), format_price(value, digits), stamp(at, offset));
     if let Some(note) = message.map(str::trim).filter(|m| !m.is_empty()) {
         text.push('\n');
         text.push_str(note);
@@ -698,6 +702,10 @@ fn condition_label(condition: &str) -> &str {
         "crossing_down" => "Crossing Down",
         "greater" => "Greater Than",
         "less" => "Less Than",
+        "entering" => "Entering",
+        "exiting" => "Exiting",
+        "inside" => "Inside",
+        "outside" => "Outside",
         other => other,
     }
 }
@@ -717,7 +725,8 @@ pub async fn notify_fired(notify: Option<&Arc<crate::notify::Notifier>>, owner: 
     }
     let (level, note, start): (f64, Option<String>, Option<f64>) = (alert.get(3), alert.get::<_, Option<String>>(4).map(|n| unlinked(&n)), alert.get(9));
     let from = start.or(approach);
-    notify.send_to_owner(owner, |offset| alert_text(&market, &condition, level, value, from, note.as_deref(), at, offset)).await;
+    let on = (level, alert.get::<_, Option<f64>>(23), alert.get::<_, Option<Vec<f64>>>(24).is_some());
+    notify.send_to_owner(owner, |offset| alert_text(&market, &condition, on, value, from, note.as_deref(), at, offset)).await;
 }
 
 // ---------------------------------------------------------------- the API
@@ -813,11 +822,11 @@ mod tests {
     #[test]
     fn an_alert_reads_the_way_the_page_writes_it() {
         let at = tradoor_core::time::parse_iso("2026-09-24T22:05:00Z").unwrap();
-        let text = alert_text("binance-perp:BTCUSDT", "crossing", 83_520.5, 83_734.9, None, None, at, 0);
+        let text = alert_text("binance-perp:BTCUSDT", "crossing", (83_520.5, None, false), 83_734.9, None, None, at, 0);
         assert_eq!(text, "BTCUSDT.P Crossing 83,520.50\nfired at 83,734.90 — 2026-09-24 22:05 UTC", "a bare crossing with nothing to compare says no way");
-        let noted = alert_text("bybit-spot:SOLUSDT", "greater", 114.8, 115.2, None, Some("  take the swing  "), at, 0);
+        let noted = alert_text("bybit-spot:SOLUSDT", "greater", (114.8, None, false), 115.2, None, Some("  take the swing  "), at, 0);
         assert_eq!(noted, "🟢 SOLUSDT Greater Than 114.80\nfired at 115.20 — 2026-09-24 22:05 UTC\ntake the swing");
-        let fell = alert_text("binance-perp:BTCUSDT", "crossing", 80_000.0, 79_990.0, Some(83_000.0), None, at, 0);
+        let fell = alert_text("binance-perp:BTCUSDT", "crossing", (80_000.0, None, false), 79_990.0, Some(83_000.0), None, at, 0);
         assert!(fell.starts_with("🔴 BTCUSDT.P Crossing"), "set below the price and reached: a fall");
     }
 
@@ -853,7 +862,7 @@ mod tests {
         assert_eq!(stamp(at, 5 * 60 + 30), "2026-09-25 03:35 UTC+5:30");
         assert_eq!(stamp(at, 0), "2026-09-24 22:05 UTC");
         assert_eq!(stamp(at, 99 * 60), stamp(at, MAX_OFFSET), "nothing beyond a real offset is one");
-        assert!(alert_text("binance-perp:BTCUSDT", "less", 1.0, 0.9, None, None, at, 7 * 60).ends_with("2026-09-25 05:05 UTC+7"));
+        assert!(alert_text("binance-perp:BTCUSDT", "less", (1.0, None, false), 0.9, None, None, at, 7 * 60).ends_with("2026-09-25 05:05 UTC+7"));
     }
 
     #[test]

@@ -55,7 +55,7 @@ pub fn arity(kind: &str) -> Option<(usize, bool)> {
     })
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Point {
     pub time: f64,
     pub price: f64,
@@ -282,6 +282,9 @@ pub async fn update(State(state): State<AppState>, headers: HeaderMap, Path(id):
             &[&id, &points, &label, &style, &owner],
         )
         .await?;
+    if let Some(points) = points {
+        crate::alerts::follow_drawing(&client, &owner, id, &kind, points).await?;
+    }
     let drawing = row_json(&row);
     if chart != "training" {
         journal(&client, &owner, &drawing).await;

@@ -73,22 +73,16 @@ pub fn distance_to_segment(p: Pt, a: Pt, b: Pt) -> f32 {
     (p.0 - (a.0 + t * dx)).hypot(p.1 - (a.1 + t * dy))
 }
 
-/// Distance to a rectangle's OUTLINE: a zone's interior is the chart showing
-/// through, and clicks inside it must still reach the candles.
-pub fn distance_to_rect(p: Pt, a: Pt, b: Pt) -> f32 {
-    let (l, r, t, bo) = (a.0.min(b.0), a.0.max(b.0), a.1.min(b.1), a.1.max(b.1));
-    distance_to_segment(p, (l, t), (r, t)).min(distance_to_segment(p, (r, t), (r, bo))).min(distance_to_segment(p, (r, bo), (l, bo))).min(distance_to_segment(p, (l, bo), (l, t)))
-}
-
 /// From the nearest stretch of a line through these points.
 pub fn polyline_distance(points: &[Pt], cursor: Pt) -> f32 {
     points.windows(2).map(|w| distance_to_segment(cursor, w[0], w[1])).fold(f32::INFINITY, f32::min)
 }
 
-/// A few pixels of slack at a ray's or fib's starting edge.
+/// A few pixels of slack at a ray's starting edge.
 const HANDLE_SLACK: f32 = 4.0;
 
-pub fn distance_to_drawing(kind: DrawingKind, points: &[Pt], cursor: Pt, fib_levels: &[f64]) -> f32 {
+/// Of the kinds that are a line through their points; `drawings::distance` has the others'.
+pub fn distance_to_drawing(kind: DrawingKind, points: &[Pt], cursor: Pt) -> f32 {
     let Some(&a) = points.first() else { return f32::INFINITY };
     match kind {
         DrawingKind::Horizontal => return (cursor.1 - a.1).abs(),
@@ -96,22 +90,7 @@ pub fn distance_to_drawing(kind: DrawingKind, points: &[Pt], cursor: Pt, fib_lev
         DrawingKind::Path | DrawingKind::Brush => return polyline_distance(points, cursor),
         _ => {}
     }
-    let Some(&b) = points.get(1) else { return f32::INFINITY };
-    match kind {
-        DrawingKind::Rect | DrawingKind::Measure => distance_to_rect(cursor, a, b),
-        DrawingKind::Fib => {
-            let left = a.0.min(b.0);
-            if cursor.0 < left - HANDLE_SLACK {
-                return f32::INFINITY;
-            }
-            fib_levels.iter().map(|level| (cursor.1 - (a.1 + (b.1 - a.1) * *level as f32)).abs()).fold(f32::INFINITY, f32::min)
-        }
-        DrawingKind::Long | DrawingKind::Short => match points.get(2) {
-            Some(&c) => distance_to_rect(cursor, a, b).min(distance_to_rect(cursor, a, c)),
-            None => distance_to_rect(cursor, a, b),
-        },
-        _ => distance_to_segment(cursor, a, b),
-    }
+    points.get(1).map_or(f32::INFINITY, |&b| distance_to_segment(cursor, a, b))
 }
 
 #[cfg(test)]
@@ -140,10 +119,8 @@ mod tests {
     fn distances() {
         assert_eq!(distance_to_segment((5.0, 3.0), (0.0, 0.0), (10.0, 0.0)), 3.0);
         assert_eq!(distance_to_segment((20.0, 0.0), (0.0, 0.0), (10.0, 0.0)), 10.0);
-        assert_eq!(distance_to_rect((50.0, 25.0), (0.0, 0.0), (100.0, 50.0)), 25.0);
-        assert_eq!(distance_to_rect((50.0, -4.0), (100.0, 50.0), (0.0, 0.0)), 4.0);
-        assert_eq!(distance_to_drawing(DrawingKind::Horizontal, &[(10.0, 100.0)], (9999.0, 103.0), &[]), 3.0);
-        assert_eq!(distance_to_drawing(DrawingKind::Trendline, &[], (0.0, 0.0), &[]), f32::INFINITY);
-        assert_eq!(distance_to_drawing(DrawingKind::Rect, &[(0.0, 0.0), (100.0, 0.0)], (50.0, 10.0), &[]), 10.0);
+        assert_eq!(distance_to_drawing(DrawingKind::Horizontal, &[(10.0, 100.0)], (9999.0, 103.0)), 3.0);
+        assert_eq!(distance_to_drawing(DrawingKind::Trendline, &[], (0.0, 0.0)), f32::INFINITY);
+        assert_eq!(distance_to_drawing(DrawingKind::Trendline, &[(0.0, 0.0), (100.0, 0.0)], (50.0, 10.0)), 10.0);
     }
 }

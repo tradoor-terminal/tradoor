@@ -169,10 +169,23 @@
   .tc-table td.left, .tc-table th.left { text-align: left; }
   .tc-table .tag { height: 17px; padding: 0 6px; font-size: 9px; }
   .tc-table .sub { color: var(--dim); font-size: 11px; }
-  .tc-bar { width: 120px; padding-left: 12px !important; }
-  .tc-bar i { display: block; height: 8px; min-width: 2px; background: color-mix(in oklab, var(--bull) 55%, transparent); }
-  .tc-bar i.test { background: color-mix(in oklab, var(--warn) 50%, transparent); }
-  @media (max-width: 620px) { .tc-split { grid-template-columns: 1fr; } .tc-bar { width: 60px; } .tc-stats b { font-size: 20px; } }
+  /* Volume a day: a row a day, its total and bar, then a narrow column an exchange, shaded by what was traded there. */
+  .tc-grid td, .tc-grid th { padding: 0 4px; height: 30px; }
+  .tc-grid th img { display: block; width: 18px; height: 18px; margin: 0 auto; }
+  .tc-grid .of { width: 44px; min-width: 44px; padding: 0 1px; text-align: center; }
+  .tc-grid .of span { display: flex; align-items: center; justify-content: center; height: 24px; font-size: 11px; background: color-mix(in oklab, var(--bull) calc(var(--part) * 1%), transparent); }
+  .tc-grid .of.test span { background: color-mix(in oklab, var(--warn) calc(var(--part) * 1%), transparent); }
+  .tc-grid .of.test img { outline: 1px solid var(--warn); outline-offset: 2px; border-radius: 50%; }
+  .tc-grid .of b { font-weight: 400; text-box: trim-both cap alphabetic; }
+  .tc-grid .all > span { display: flex; align-items: center; gap: 8px; }
+  .tc-grid .all .track { flex: 1; min-width: 34px; }
+  .tc-grid .all i { display: block; height: 8px; min-width: 2px; border-radius: 0 2px 2px 0; background: color-mix(in oklab, var(--bull) 55%, transparent); }
+  .tc-grid .all b { min-width: 7ch; font-weight: 400; }
+  .tc-grid .all { padding-right: 8px; }
+  .tc-grid tbody tr:hover td { background-color: color-mix(in oklab, var(--text) 5%, var(--surface)); }
+  .tc-more { display: inline-flex; align-items: center; height: 28px; margin-top: 10px; font-size: 11px; }
+  .tc-more span { text-box: trim-both cap alphabetic; }
+  @media (max-width: 620px) { .tc-split { grid-template-columns: 1fr; } .tc-stats b { font-size: 20px; } .tc-grid { font-size: 12px; } .tc-grid .all .track { min-width: 18px; } .tc-grid .all > span { gap: 4px; } .tc-grid th:first-child, .tc-grid td:first-child { position: sticky; left: 0; z-index: 1; background: var(--surface); } }
   /* Gate's own count: as the order system's card, the state beside its name in its own letters. */
   #gc-state { letter-spacing: 0; text-transform: none; }
   #gc .tc-table { margin-top: 12px; }
@@ -482,11 +495,12 @@
     </div>
     <div class="card">
       <h2>Volume a day, UTC</h2>
-      <table class="days tc-table">
-        <thead><tr><th>day</th><th class="left">exchange</th><th>fills</th><th>volume</th><th class="tc-barh"></th></tr></thead>
-        <tbody id="tc-days"><tr><td colspan="5" class="zero">–</td></tr></tbody>
+      <table class="days tc-table tc-grid">
+        <thead><tr id="tc-days-head"><th>day</th><th>fills</th><th>volume</th></tr></thead>
+        <tbody id="tc-days"><tr><td colspan="3" class="zero">–</td></tr></tbody>
       </table>
-      <p class="note">Only orders tradoor placed are counted (its mark is in each order's id); other trades on the same account are not. Volume is price × size in US dollars. An account is kept as a hash, never its address or key.</p>
+      <button type="button" class="tc-more" id="tc-days-all" hidden><span></span></button>
+      <p class="note">A column an exchange, in the order of the table above: the stronger its shade, the more was traded there that day. Point at an amount for the exact figure and its fills. Only orders tradoor placed are counted (its mark is in each order's id); other trades on the same account are not. Volume is price × size in US dollars. An account is kept as a hash, never its address or key.</p>
     </div>
     </div>
   </section>

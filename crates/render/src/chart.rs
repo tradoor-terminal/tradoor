@@ -178,6 +178,8 @@ const CLICK_SLOP: f32 = 5.0;
 /// A fingertip rolls further than a mouse moves in a click: past five pixels a
 /// tap read as a slide, and a tool's point was not placed.
 const TAP_SLOP: f32 = 12.0;
+/// How far a press on a picked drawing may move and still be a click on it.
+const SHAPE_SLOP: f32 = 3.0;
 /// How near an anchor handle counts as grabbing it.
 const HANDLE_HIT: f32 = 9.0;
 const HIT_TOLERANCE: f32 = 8.0;
@@ -232,6 +234,8 @@ pub enum Event {
     DrawingSized { id: i64, size: f32 },
     /// Double-clicked; the page opens its label for editing.
     EditRequested(i64),
+    /// A click within a shape that was picked already, clear of its edge: its words are typed there.
+    Inside(i64),
     /// A tool finished or was cancelled; the palette falls back to select.
     ToolFinished,
     /// The view is near the oldest bar held.
@@ -932,6 +936,8 @@ pub struct Chart {
     shift: bool,
     /// Which way Shift last held a trendline: upright, or level.
     upright: std::cell::Cell<bool>,
+    /// What `drawing_at` last found, and where: asked for again and again as the pointer moves, until the chart is drawn anew.
+    under: std::cell::Cell<Option<(f32, f32, Option<i64>)>>,
     /// Where drawing anchors are pulled: nowhere, a bar's price when near it, or always.
     magnet: Magnet,
     /// Ctrl held: a strong magnet for as long as it is while drawing, whichever is chosen.
@@ -1048,6 +1054,7 @@ impl Chart {
             tool_style: DrawingStyle::default(),
             shift: false,
             upright: std::cell::Cell::default(),
+            under: std::cell::Cell::default(),
             magnet: Magnet::Off,
             ctrl: false,
             touch_input: false,
@@ -2023,7 +2030,7 @@ impl Chart {
     /// The page's own line under the pointer (a negative id, not locked), and where it is drawn.
     fn live_at(&self, x: f32, y: f32) -> Option<(i64, f32)> {
         let id = self.drawing_at(x, y).filter(|id| *id < 0)?;
-        let shape = self.drawings.iter().find(|d| d.id == Some(id))?;
+        let shape = self.drawn(id)?;
         Some((id, self.place(shape, false)?.points.first()?.1))
     }
 
@@ -2256,11 +2263,11 @@ impl Chart {
             _ => None,
         };
         if let Some(old) = held.or(self.selected).filter(|id| (-1_000_000..0).contains(id) && !shapes.iter().any(|s| s.id == Some(*id))) {
-            let mut fresh = shapes.iter_mut().filter(|s| s.id.is_some_and(|id| id >= 0 && !self.drawings.iter().any(|d| d.id == Some(id))));
+            let mut fresh = shapes.iter_mut().filter(|s| s.id.is_some_and(|id| id >= 0 && self.drawn(id).is_none()));
             if let (Some(new), None) = (fresh.next(), fresh.next()) {
                 let to = new.id.unwrap_or(old);
                 if held == Some(old) {
-                    if let Some(d) = self.drawings.iter().find(|d| d.id == Some(old)) {
+                    if let Some(d) = self.drawn(old) {
                         new.points = d.points.clone();
                     }
                 }
@@ -2279,6 +2286,14 @@ impl Chart {
         }
         self.drawings = shapes;
         self.touch();
+    }
+
+    /// One drawing's words as they are typed: it alone, the others as they are.
+    pub fn set_words(&mut self, id: i64, words: String) {
+        if let Some(i) = self.index_of(id) {
+            self.drawings[i].label = Some(words);
+            self.touch();
+        }
     }
 
     pub fn set_selected(&mut self, id: Option<i64>) {
@@ -2322,6 +2337,7 @@ impl Chart {
         // A finger takes hold from further off: what it is on may be another thing.
         self.moved |= touch != self.touch_input;
         self.touch_input = touch;
+        self.under.take();
         self.pinned &= touch;
     }
 
@@ -2520,13 +2536,18 @@ impl Chart {
         !self.replay && !self.apart && self.countdown && self.labels() & NO_COUNTDOWN == 0
     }
 
+    fn panning(&self) -> bool {
+        matches!(self.drag, Drag::Press { panning: true, .. })
+    }
+
     /// What the pointer is on, with no tool in hand.
     fn pointed(&self) -> Pointed {
         let Some((x, y)) = self.crosshair.filter(|_| self.tool.is_none()) else { return Pointed::default() };
         Pointed {
             profile: self.tpo_hovered().filter(|_| matches!(self.drag, Drag::None)).map(|(k, _)| k),
             flow: self.flow_at(x, y).map(|(i, _, _)| i),
-            drawing: self.drawing_at(x, y),
+            // Most show their dots alone, which are the layer's over it. The chart pulled along keeps the one it was pulled by.
+            drawing: if self.panning() { self.kept.pointed.drawing } else { self.drawing_at(x, y).filter(|id| self.drawn(*id).is_some_and(|d| d.kind.is_lit())) },
             alert: self.alert_handle_at(x, y).map(|(id, _)| id),
             table: self.panes.first().is_some_and(|p| x < p.plot.w) && self.on_table_edge(y),
         }
@@ -3145,6 +3166,7 @@ impl Chart {
 
     fn draw(&mut self, now: i64, whole: bool) -> &Frame {
         self.dirty = false;
+        self.under.take();
         self.settle_live(now);
         let mut frame = std::mem::take(&mut self.frame);
         frame.begin(self.width, self.height, self.dpr, self.theme.background);
@@ -4223,6 +4245,15 @@ impl Chart {
         let tpo = self.tpo().is_some() && self.tpo_profiles.is_some();
         let last = self.bar(n - 1).unwrap(); // n > 0
         let last_y = price.scale.y(last.close) as f32;
+
+        // ---- the dots of the reader's own drawing under a mouse, to be taken hold of at once
+        if let Some((x, y)) = self.crosshair.filter(|_| self.tool.is_none() && !self.panning())
+            && let Some(mut d) = self.offered(x, y).filter(|id| self.selected != Some(*id)).and_then(|id| self.place(self.drawn(id)?, false))
+        {
+            d.selected = true;
+            f.clip(Some(d.plot));
+            drawings::paint_handles(f, &d, t);
+        }
 
         // ---- crosshair
         let hover = self.crosshair.filter(|(x, y)| *x >= 0.0 && *x < plot_w && *y >= 0.0 && *y < avail && !matches!(self.drag, Drag::Separator { .. } | Drag::Table { .. }));
@@ -5715,13 +5746,23 @@ impl Chart {
         Some(Anchor { time: bar.time as f64, price })
     }
 
-    /// An anchor handle of the selected drawing under the pointer.
+    /// An anchor handle under the pointer: of the selected drawing, else of the reader's own under a mouse, which shows its.
     fn handle_at(&self, x: f32, y: f32) -> Option<(i64, usize)> {
-        let id = self.selected?;
-        let shape = self.drawings.iter().find(|d| d.id == Some(id)).filter(|d| d.kind != DrawingKind::Brush && !d.style.locked)?;
-        let placed = self.place(shape, false)?;
-        let hit = drawings::handles(&placed).iter().position(|p| (p.0 - x).hypot(p.1 - y) <= HANDLE_HIT)?;
-        Some((id, hit))
+        for mine in [self.selected, self.offered(x, y)] {
+            if let Some(id) = mine
+                && let Some(shape) = self.drawn(id).filter(|d| d.kind != DrawingKind::Brush && !d.style.locked)
+                && let Some(placed) = self.place(shape, false)
+                && let Some(hit) = drawings::handles(&placed).iter().position(|p| (p.0 - x).hypot(p.1 - y) <= HANDLE_HIT)
+            {
+                return Some((id, hit));
+            }
+        }
+        None
+    }
+
+    /// The reader's own drawing under a mouse, which shows its dots: a finger has no hover to show them by.
+    fn offered(&self, x: f32, y: f32) -> Option<i64> {
+        self.drawing_at(x, y).filter(|id| *id >= 0 && !self.touch_input)
     }
 
     fn select(&mut self, id: Option<i64>) {
@@ -5736,10 +5777,10 @@ impl Chart {
     }
 
     fn move_anchor(&mut self, id: i64, index: usize, x: f32, y: f32) {
-        self.draw_pane = self.drawings.iter().find(|d| d.id == Some(id)).and_then(|d| self.pane_of(d)).unwrap_or(0);
+        self.draw_pane = self.drawn(id).and_then(|d| self.pane_of(d)).unwrap_or(0);
         let Some(mut anchor) = self.point_at(x, y) else { return };
         // A table's, an emoji's or a picture's corners make it larger or smaller round its point.
-        if let Some(i) = self.drawings.iter().position(|d| d.id == Some(id) && d.kind.is_sticker()) {
+        if let Some(i) = self.index_of(id).filter(|i| self.drawings[*i].kind.is_sticker()) {
             let Some((cx, cy)) = self.place(&self.drawings[i], false).map(|p| p.points[0]) else { return };
             let style = &mut self.drawings[i].style;
             let wide = 2.0 * (x - cx).abs().max((y - cy).abs() / style.ratio.unwrap_or(1.0));
@@ -5749,12 +5790,12 @@ impl Chart {
         }
         let shift = self.shift;
         // Shift keeps a trendline level with its other end, or upright over it.
-        let line = self.drawings.iter().find(|d| d.id == Some(id) && d.kind == DrawingKind::Trendline && d.points.len() == 2 && index < 2);
+        let line = self.drawn(id).filter(|d| d.kind == DrawingKind::Trendline && d.points.len() == 2 && index < 2);
         if let Some(other) = line.map(|d| d.points[1 - index]) {
             anchor = self.constrain(DrawingKind::Trendline, &[other], anchor, (x, y));
         }
         // A channel's handles past its first line's ends work on screen, where its lines are parallel.
-        let channel = self.drawings.iter().find(|d| d.id == Some(id)).filter(|d| d.kind == DrawingKind::Channel && d.points.len() == 3 && (2..=4).contains(&index));
+        let channel = self.drawn(id).filter(|d| d.kind == DrawingKind::Channel && d.points.len() == 3 && (2..=4).contains(&index));
         if let Some(placed) = channel.and_then(|d| self.place(d, false)) {
             let (a, b) = (placed.points[0], placed.points[1]);
             if index == 4 {
@@ -5861,7 +5902,7 @@ impl Chart {
 
     /// `move_shape` for some of a drawing's anchors only; none named moves them all.
     fn move_points(&mut self, id: i64, only: &[usize], from: (f32, f32), to: (f32, f32)) {
-        let Some(index) = self.drawings.iter().position(|d| d.id == Some(id)) else { return };
+        let Some(index) = self.index_of(id) else { return };
         let Some(pane) = self.pane_of(&self.drawings[index]).and_then(|p| self.panes.get(p)).copied() else { return };
         let bars = self.time.logical(f64::from(to.0)) - self.time.logical(f64::from(from.0));
         let scale = pane.scale;
@@ -5884,19 +5925,37 @@ impl Chart {
         self.touch();
     }
 
-    fn drawing_at(&self, x: f32, y: f32) -> Option<i64> {
-        self.drawing_near(x, y, false)
+    /// Where one is among the drawings: one copy of the search for all who ask.
+    #[inline(never)]
+    fn index_of(&self, id: i64) -> Option<usize> {
+        self.drawings.iter().position(|d| d.id == Some(id))
     }
 
-    /// The reader's own drawing under a right-click, a locked one too: its menu unlocks it.
+    fn drawn(&self, id: i64) -> Option<&DrawingShape> {
+        self.index_of(id).map(|i| &self.drawings[i])
+    }
+
+    /// The drawing under the pointer. An indicator's line seen through a filled shape is the indicator's.
+    fn drawing_at(&self, x: f32, y: f32) -> Option<i64> {
+        if let Some((_, _, id)) = self.under.get().filter(|at| !self.dirty && (at.0, at.1) == (x, y)) {
+            return id;
+        }
+        let id = self.drawing_near(x, y, false).filter(|(id, off)| *off < drawings::INSIDE || self.selected == Some(*id) || self.study_at(x, y).is_empty()).map(|(id, _)| id);
+        self.under.set((!self.dirty).then_some((x, y, id)));
+        id
+    }
+
+    /// The reader's own drawing under a right-click, a locked one too: its menu unlocks it. Inside a shape that is not
+    /// picked the chart's own menu opens.
     pub fn drawing_menu_at(&self, x: f32, y: f32) -> Option<i64> {
         if self.tool.is_some() || !matches!(self.zone(x, y), Zone::Plot(_)) {
             return None;
         }
-        self.drawing_near(x, y, true).filter(|id| *id >= 0)
+        self.drawing_near(x, y, true).filter(|(id, off)| *id >= 0 && (*off < drawings::INSIDE || self.selected == Some(*id))).map(|(id, _)| id)
     }
 
-    fn drawing_near(&self, x: f32, y: f32, locked: bool) -> Option<i64> {
+    /// The nearest drawing in reach, and how far off it is: `INSIDE` within a filled one.
+    fn drawing_near(&self, x: f32, y: f32, locked: bool) -> Option<(i64, f32)> {
         let (mut best, mut best_distance) = (None, f32::INFINITY);
         for d in &self.drawings {
             let Some(placed) = self.place(d, false) else { continue };
@@ -5904,13 +5963,21 @@ impl Chart {
             if (placed.shape.style.locked && !(locked && d.id.is_some_and(|id| id >= 0))) || !placed.plot.contains(x, y) {
                 continue;
             }
-            let distance = drawings::distance(&placed, (x, y), placed.plot);
+            let mut distance = drawings::distance(&placed, (x, y), placed.plot);
+            // The reader's own by its points too, which some kinds have off their lines: an ellipse's corners, what a curve leans to.
+            if d.id >= Some(0) && d.kind != DrawingKind::Brush {
+                distance = distance.min(drawings::nearest(&placed.points, (x, y)));
+            }
+            // A finger's tap within a zone is the crosshair's, and its drag the chart's.
+            if self.touch_input && distance >= drawings::INSIDE && matches!(d.kind, DrawingKind::Rect | DrawingKind::Measure) {
+                continue;
+            }
             // Within reach, then nearest; one that gives way (`under`) ranks behind any other in reach.
             let rank = distance + if placed.shape.style.under { HIT_TOLERANCE } else { 0.0 };
             // `<=`: later drawings are painted on top, so the visible one wins a tie.
             if distance <= HIT_TOLERANCE && rank <= best_distance {
                 best_distance = rank;
-                best = d.id;
+                best = d.id.map(|id| (id, distance));
             }
         }
         best
@@ -6031,9 +6098,12 @@ impl Chart {
                 self.move_anchor(id, index, x, y);
                 self.drag = Drag::Anchor { id, index, moved: true };
             }
-            Drag::Shape { id, last, .. } => {
-                self.move_shape(id, last, (x, y));
-                self.drag = Drag::Shape { id, last: (x, y), moved: true };
+            // A click's tremble is not a move of the reader's own drawing; an order's line goes with the first pixel.
+            Drag::Shape { id, last, moved } => {
+                if moved || id < 0 || (x - last.0).hypot(y - last.1) > SHAPE_SLOP {
+                    self.move_shape(id, last, (x, y));
+                    self.drag = Drag::Shape { id, last: (x, y), moved: true };
+                }
             }
             Drag::Draw { kind, start, start_px, moved } => {
                 let moved = moved || (x - start_px.0).hypot(y - start_px.1) > self.slop();
@@ -6119,6 +6189,7 @@ impl Chart {
             // across the chart is easily caught by a press meant for the chart.
             Zone::Plot(p) if free => {
                 if let Some((id, index)) = self.handle_at(x, y) {
+                    self.select(Some(id));
                     Drag::Anchor { id, index, moved: false }
                 } else if let Some((id, _)) = self.alert_at(x, y).filter(|(id, _)| p == 0 && grab_alerts && self.selected_alert == Some(*id)) {
                     Drag::Alert { id, moved: false }
@@ -6202,13 +6273,14 @@ impl Chart {
                 }
             }
             Drag::Anchor { id, moved: true, .. } | Drag::Shape { id, moved: true, .. } => {
-                if let Some(shape) = self.drawings.iter().find(|d| d.id == Some(id)) {
+                if let Some(shape) = self.drawn(id) {
                     self.events.push(match shape.style.size.filter(|_| resized && shape.kind.is_sticker()) {
                         Some(size) => Event::DrawingSized { id, size },
                         None => Event::DrawingChanged { id, points: shape.points.clone() },
                     });
                 }
             }
+            Drag::Shape { id, .. } if !self.touch_input && self.drawing_near(x, y, false).is_some_and(|(at, off)| at == id && off >= drawings::INSIDE) => self.events.push(Event::Inside(id)),
             Drag::Draw { kind, start, start_px, moved } => {
                 if !moved || (x - start_px.0).hypot(y - start_px.1) <= self.slop() {
                     if !self.pin(x, y) {
@@ -10988,6 +11060,137 @@ mod tests {
         assert!(((y(&c, 0) - y(&c, 1)) - 22.0).abs() < 0.5 && ((y(&c, 1) - y(&c, 2)) - 22.0).abs() < 0.5, "each badge a badge's height further over the high");
         c.set_drawings(vec![mark("0"), mark("0")]);
         assert!(((y(&c, 0) - y(&c, 1)) - 17.0).abs() < 0.5, "each arrow an arrow's height further");
+    }
+
+    /// A zone of the reader's own on screen: the chart, and where its corners are.
+    fn zoned(style: &[(&str, &str)], label: Option<&str>) -> (Chart, (f32, f32), (f32, f32)) {
+        let mut c = chart();
+        let _ = c.render(0);
+        let (a, b) = (c.anchor_at(300.0, 100.0).unwrap(), c.anchor_at(500.0, 220.0).unwrap());
+        let mut d = DrawingShape::new(Some(6), DrawingKind::Rect, vec![a, b]);
+        d.style = drawings::DrawingStyle::from_pairs(style.iter().copied());
+        d.label = label.map(str::to_string);
+        c.set_drawings(vec![d]);
+        let p = c.place(&c.drawings[0], false).unwrap().points;
+        (c, p[0], p[1])
+    }
+
+    #[test]
+    fn a_zone_is_picked_anywhere_in_it_and_only_its_dots_are_held_before_that() {
+        let (mut c, a, b) = zoned(&[], None);
+        let m = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+        let dots = |c: &mut Chart, x: f32, y: f32| {
+            c.pointer_move(x, y);
+            let h = c.theme.handle;
+            c.render(0).colors.iter().filter(|v| **v == [h.r, h.g, h.b, h.a]).count()
+        };
+        let bare = dots(&mut c, a.0 - 60.0, m.1);
+        assert!(dots(&mut c, m.0, m.1) > bare, "under the mouse it shows its dots");
+        c.pointer_move(a.0 - 60.0, m.1);
+        assert!(!c.needs_render(0) && c.needs_over(0), "its dots are the light layer's: the chart is not drawn again for them");
+        c.pointer_move(m.0, m.1);
+        assert!(!c.needs_render(0));
+        assert_eq!(c.cursor, Cursor::Pointer);
+        // A drag from inside it still moves the chart.
+        let before = (c.time.right_offset, c.drawings[0].points.clone());
+        c.pointer_down(m.0, m.1, 0);
+        c.pointer_move(m.0 - 40.0, m.1);
+        c.pointer_up(m.0 - 40.0, m.1);
+        assert!(c.time.right_offset != before.0 && c.drawings[0].points == before.1 && c.selected.is_none(), "the chart went, not the zone");
+        let (mut c, a, b) = zoned(&[], None);
+        let m = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+        // One from a dot reshapes it, and picks it.
+        c.pointer_down(a.0, a.1, 0);
+        c.pointer_move(a.0 - 20.0, a.1 - 10.0);
+        c.pointer_up(a.0 - 20.0, a.1 - 10.0);
+        assert_eq!(c.selected, Some(6));
+        assert!(c.take_events().iter().any(|e| matches!(e, Event::DrawingChanged { id: 6, .. })));
+        // Picked, a click in it asks for its words; a tremble is still a click, and its edge asks for nothing.
+        c.pointer_down(m.0, m.1, 0);
+        c.pointer_move(m.0 + 2.0, m.1);
+        c.pointer_up(m.0 + 2.0, m.1);
+        assert_eq!(c.take_events(), [Event::Inside(6)]);
+        c.pointer_down(b.0, m.1 + 20.0, 0);
+        c.pointer_up(b.0, m.1 + 20.0);
+        assert_eq!(c.take_events(), []);
+        // And a drag from inside it moves it now.
+        c.pointer_down(m.0, m.1, 0);
+        c.pointer_move(m.0 + 30.0, m.1);
+        c.pointer_up(m.0 + 30.0, m.1);
+        assert!(matches!(c.take_events()[..], [Event::DrawingChanged { id: 6, .. }]));
+    }
+
+    #[test]
+    fn every_kind_shows_its_dots_under_the_mouse_and_is_held_by_them_at_once() {
+        let spots = [(300.0, 120.0), (520.0, 220.0), (420.0, 260.0), (600.0, 140.0), (650.0, 240.0), (700.0, 160.0), (740.0, 220.0)];
+        let mut without = Vec::new();
+        for kind in DrawingKind::ALL {
+            let mut c = chart();
+            c.set_made(stand_in);
+            let _ = c.render(0);
+            // A position's entry is between its stop and its target.
+            let spots = if kind.is_position() { vec![(300.0, 180.0), (520.0, 240.0), (420.0, 120.0)] } else { spots.to_vec() };
+            let points: Vec<Anchor> = spots.iter().take(kind.arity().clamp(1, 7)).map(|(x, y)| c.anchor_at(*x, *y).unwrap()).collect();
+            let mut shape = DrawingShape::new(Some(3), kind, points);
+            shape.label = Some("words".into());
+            c.set_drawings(vec![shape]);
+            let _ = c.render(0);
+            let dots = |c: &mut Chart| {
+                let h = c.theme.handle;
+                c.render(0).colors.iter().filter(|v| **v == [h.r, h.g, h.b, h.a]).count()
+            };
+            let bare = dots(&mut c);
+            let all: Vec<(f32, f32)> = drawings::handles(&c.place(&c.drawings[0], false).unwrap());
+            let held: Vec<usize> = (0..all.len()).filter(|i| {
+                c.pointer_move(all[*i].0, all[*i].1);
+                c.drawing_at(all[*i].0, all[*i].1) == Some(3) && dots(&mut c) > bare && c.handle_at(all[*i].0, all[*i].1).is_some()
+            }).collect();
+            if held.len() < all.len() {
+                without.push((kind, all.len(), held));
+            }
+            c.pointer_move(5.0, 5.0);
+            assert_eq!(dots(&mut c), bare, "{kind:?}: away from it they are gone");
+        }
+        assert!(without.is_empty(), "{without:?}");
+    }
+
+    #[test]
+    fn a_zone_without_a_fill_or_under_a_finger_is_caught_by_its_edge_alone() {
+        let (mut c, a, b) = zoned(&[("fillOn", "0")], None);
+        let m = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+        assert_eq!((c.drawing_at(m.0, m.1), c.drawing_at(a.0, m.1)), (None, Some(6)));
+        c.set_selected(Some(6));
+        assert_eq!(c.drawing_at(m.0, m.1), Some(6), "picked, all of it is in the hand");
+        let (mut c, a, b) = zoned(&[], None);
+        let m = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+        assert_eq!((c.drawing_menu_at(m.0, m.1), c.drawing_menu_at(a.0, m.1)), (None, Some(6)), "the chart's own menu opens inside it");
+        c.set_touch(true);
+        assert_eq!((c.drawing_at(m.0, m.1), c.drawing_at(a.0, m.1)), (None, Some(6)), "a tap inside is the crosshair's");
+    }
+
+    #[test]
+    fn a_line_drawn_in_a_zone_is_nearer_than_the_zone_around_it() {
+        let (mut c, a, b) = zoned(&[], None);
+        let m = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+        let line = DrawingShape::new(Some(2), DrawingKind::Horizontal, vec![c.anchor_at(m.0, m.1).unwrap()]);
+        // Made before the zone, and so under it.
+        c.set_drawings(vec![line, c.drawings[0].clone()]);
+        let y = c.place(&c.drawings[0], false).unwrap().points[0].1;
+        assert_eq!((c.drawing_at(m.0, y + 3.0), c.drawing_at(m.0, y + 20.0)), (Some(2), Some(6)));
+    }
+
+    #[test]
+    fn words_that_do_not_fit_their_shape_are_not_shown_but_while_typed() {
+        let says = |style: &[(&str, &str)], words: &str| {
+            let (mut c, ..) = zoned(style, Some(words));
+            c.render(0).texts.iter().any(|t| words.starts_with(t.text.as_str()) && !t.text.is_empty())
+        };
+        let (long, mid) = ("a great many words that are wider than it", ("textV", "middle"));
+        assert!(says(&[mid], "Supply") && says(&[], "Supply"));
+        assert!(!says(&[mid], long) && !says(&[("textV", "inner")], long) && !says(&[], long), "two hundred pixels are too few");
+        assert!(says(&[("textV", "top")], long) && says(&[("textV", "bottom")], long), "over and under it there is room");
+        assert!(says(&[mid, ("typing", "1")], long), "typed, they are seen");
+        assert!(!says(&[mid], "a\nb\nc\nd\ne\nf\ng\nh\ni\nj"), "nor taller than it");
     }
 
     #[test]

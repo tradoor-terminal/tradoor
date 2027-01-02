@@ -59,3 +59,19 @@ Deno.test('indicators taken off are a step of their own, kept when the market ch
   assertEquals(h.takeUndo().map((s) => s.kind), ['indicators'], "the old market's drawings are not brought here");
   assertEquals(h.canUndo, false);
 });
+
+Deno.test('a slider pulled along or a word typed is one step, two settings or a pause are two', () => {
+  const h = new DrawingHistory();
+  const ref = h.ref(1);
+  const style = (width: number, color = '#fff') => ({ style: { color, width } });
+  for (let w = 1; w < 5; w++) h.record({ kind: 'change', ref, before: style(w), after: style(w + 1) }, w * 100);
+  h.record({ kind: 'change', ref, before: style(5), after: style(5, '#000') }, 500);
+  assertEquals(h.takeUndo()[0], { kind: 'change', ref, before: style(5), after: style(5, '#000') });
+  assertEquals(h.takeUndo()[0], { kind: 'change', ref, before: style(1), after: style(5) });
+  assertEquals(h.canUndo, false);
+  h.record({ kind: 'change', ref, before: style(1), after: style(2) }, 1_000);
+  h.record({ kind: 'change', ref, before: style(2), after: style(3) }, 2_500);
+  h.record({ kind: 'change', ref, before: { points: [] }, after: { points: [] } }, 2_600);
+  h.record({ kind: 'change', ref, before: { points: [] }, after: { points: [] } }, 2_700);
+  assertEquals([1, 2, 3, 4].map(() => h.takeUndo().length), [1, 1, 1, 1], 'moves are each their own');
+});

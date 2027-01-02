@@ -21,6 +21,10 @@
 //! A rule alert may name a watchlist (`markets`): the rule is weighed on each,
 //! a trigger names its market, and an alert running once stops for that market
 //! alone, then for good when every market has fired (`alert_fired`).
+//!
+//! A price alert may be set on a drawing (`drawing`): a level, a trendline, a
+//! zone or a channel (`alert_shape`). It is where its drawing is, moved with it
+//! and deleted with it.
 
 use std::collections::HashMap;
 
@@ -34,9 +38,10 @@ use tradoor_core::ChartTimeframe;
 use tradoor_store::now_ms;
 use tradoor_venues::MarketRef;
 
+use crate::alert_shape::{self, Shape, BAND, LEVEL};
 use crate::api::{owner, ApiError, ApiResult, AppState};
+use crate::drawings::Point;
 
-pub const CONDITIONS: [&str; 5] = ["crossing", "crossing_up", "crossing_down", "greater", "less"];
 /// Alerts one account keeps: indicator and script alerts, and price alerts.
 pub const MAX_INDICATOR: i64 = 200;
 pub const MAX_PRICE: i64 = 1000;
@@ -48,10 +53,10 @@ const MAX_RULE: usize = 4000;
 /// Markets one watchlist alert may name.
 pub const MAX_MARKETS: usize = 50;
 
-const COLUMNS: &str = "id, market, condition, price, message, active, created_at, triggered_at, trigger_price, start_price, style, rule, timeframe, repeat, last_bar, markets, script_name, source, inputs, error, armed, scripts";
+const COLUMNS: &str = "id, market, condition, price, message, active, created_at, triggered_at, trigger_price, start_price, style, rule, timeframe, repeat, last_bar, markets, script_name, source, inputs, error, armed, scripts, drawing, price2, line";
 /// A price alert firing every time fires again no sooner than this.
 pub const EVERY_TIME_GAP_MS: i64 = 60_000;
-const LOG_COLUMNS: &str = "id, alert_id, market, condition, price, message, time, value, start_price, rule, timeframe, text";
+const LOG_COLUMNS: &str = "id, alert_id, market, condition, price, message, time, value, start_price, rule, timeframe, text, price2, slanted";
 /// What a script alert's trigger may say, from its alert(…) calls.
 const MAX_FIRED_TEXT: usize = 400;
 
@@ -108,6 +113,7 @@ fn row_json(r: &tokio_postgres::Row) -> Value {
         "error": r.get::<_, Option<String>>(19),
         "armed": r.get::<_, bool>(20),
         "scripts": r.get::<_, Option<Value>>(21),
+        "drawing": r.get::<_, Option<i64>>(22), "price2": r.get::<_, Option<f64>>(23), "line": r.get::<_, Option<Vec<f64>>>(24),
     })
 }
 
@@ -117,6 +123,7 @@ fn log_json(r: &tokio_postgres::Row) -> Value {
         "price": r.get::<_, f64>(4), "message": r.get::<_, Option<String>>(5), "time": r.get::<_, i64>(6), "value": r.get::<_, f64>(7),
         "startPrice": r.get::<_, Option<f64>>(8), "rule": r.get::<_, Option<String>>(9), "title": rule_title(r.get::<_, Option<String>>(9).as_deref(), &[]),
         "timeframe": r.get::<_, Option<String>>(10), "text": r.get::<_, Option<String>>(11),
+        "price2": r.get::<_, Option<f64>>(12), "slanted": r.get::<_, bool>(13),
     })
 }
 
@@ -140,6 +147,8 @@ pub struct AlertInput {
     pub script: Option<ScriptInput>,
     /// The scripts a rule alert's rule reads lines of.
     pub scripts: Vec<RuleScript>,
+    /// The drawing it is set on, and whether on a log scale: its prices are read off the drawing then.
+    pub drawing: Option<(i64, bool)>,
 }
 
 /// A script a rule reads lines of, as the alert keeps it.
@@ -284,8 +293,9 @@ fn price(v: Option<&Value>) -> Result<f64, String> {
     v.and_then(Value::as_f64).filter(|p| p.is_finite() && *p > 0.0).ok_or_else(|| "price must be a positive number".to_string())
 }
 
-fn condition(v: Option<&Value>) -> Result<String, String> {
-    v.and_then(Value::as_str).filter(|c| CONDITIONS.contains(c)).map(str::to_string).ok_or_else(|| format!("condition must be one of {}", CONDITIONS.join(", ")))
+/// A condition off the wire, one of those that what it is on takes.
+fn condition(v: Option<&Value>, of: &[&str]) -> Result<String, String> {
+    v.and_then(Value::as_str).filter(|c| of.contains(c)).map(str::to_string).ok_or_else(|| format!("condition must be one of {}", of.join(", ")))
 }
 
 fn message(v: Option<&Value>) -> Result<Option<String>, String> {
@@ -336,7 +346,7 @@ pub fn parse_body(body: &Value) -> Result<AlertInput, String> {
             Some(list) => watchlist(list),
             None => (market, None),
         };
-        return Ok(AlertInput { market, condition: "script".into(), price: 0.0, message: message(b.get("message"))?, at_price: None, style, rule: Some((String::new(), timeframe)), repeat, markets, script: Some(script), scripts: Vec::new() });
+        return Ok(AlertInput { market, condition: "script".into(), price: 0.0, message: message(b.get("message"))?, at_price: None, style, rule: Some((String::new(), timeframe)), repeat, markets, script: Some(script), scripts: Vec::new(), drawing: None });
     }
     if b.contains_key("rule") {
         let rule = rule_of(b.get("rule"), b.get("timeframe"))?;
@@ -345,9 +355,16 @@ pub fn parse_body(body: &Value) -> Result<AlertInput, String> {
             Some(list) => watchlist(list),
             None => (market, None),
         };
-        return Ok(AlertInput { market, condition: "rule".into(), price: 0.0, message: message(b.get("message"))?, at_price: None, style, rule: Some(rule), repeat, markets, script: None, scripts });
+        return Ok(AlertInput { market, condition: "rule".into(), price: 0.0, message: message(b.get("message"))?, at_price: None, style, rule: Some(rule), repeat, markets, script: None, scripts, drawing: None });
     }
-    Ok(AlertInput { market, condition: condition(b.get("condition"))?, price: price(b.get("price"))?, message: message(b.get("message"))?, at_price, style, rule: None, repeat, markets: None, script: None, scripts: Vec::new() })
+    // On a drawing its prices are the drawing's, and which conditions it takes is known once that is read.
+    let drawing = match b.get("drawing").filter(|d| !d.is_null()) {
+        Some(d) => Some((d.as_i64().ok_or("drawing must be a drawing's id")?, b.get("log").and_then(Value::as_bool).unwrap_or(false))),
+        None => None,
+    };
+    let price = if drawing.is_some() { 0.0 } else { price(b.get("price"))? };
+    let of: &[&str] = if drawing.is_some() { &[&LEVEL[..], &BAND[..]].concat() } else { &LEVEL };
+    Ok(AlertInput { market, condition: condition(b.get("condition"), of)?, price, message: message(b.get("message"))?, at_price, style, rule: None, repeat, markets: None, script: None, scripts: Vec::new(), drawing })
 }
 
 pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
@@ -447,12 +464,17 @@ pub async fn create(State(state): State<AppState>, headers: HeaderMap, Json(body
     let source = input.script.as_ref().map(|s| &s.source);
     let inputs = input.script.as_ref().map(|s| &s.inputs);
     let scripts = scripts_json(&input.scripts);
+    let on = match input.drawing {
+        Some((id, log)) => shape_of(&client, &owner, id, &input, log).await?,
+        None => Shape { price: input.price, price2: None, line: None },
+    };
+    let drawing = input.drawing.map(|d| d.0);
     let same = client
         .query_opt(
             "SELECT 1 FROM alert WHERE owner = $1 AND active AND market = $2 AND condition = $3 AND price = $4
                AND rule IS NOT DISTINCT FROM $5 AND timeframe IS NOT DISTINCT FROM $6 AND markets IS NOT DISTINCT FROM $7
-               AND source IS NOT DISTINCT FROM $8 AND inputs IS NOT DISTINCT FROM $9 AND scripts IS NOT DISTINCT FROM $10 LIMIT 1",
-            &[&owner, &input.market, &input.condition, &input.price, &rule, &timeframe, &input.markets, &source, &inputs, &scripts],
+               AND source IS NOT DISTINCT FROM $8 AND inputs IS NOT DISTINCT FROM $9 AND scripts IS NOT DISTINCT FROM $10 AND drawing IS NOT DISTINCT FROM $11 LIMIT 1",
+            &[&owner, &input.market, &input.condition, &on.price, &rule, &timeframe, &input.markets, &source, &inputs, &scripts, &drawing],
         )
         .await?;
     if same.is_some() {
@@ -460,12 +482,12 @@ pub async fn create(State(state): State<AppState>, headers: HeaderMap, Json(body
     }
     let row = client
         .query_one(
-            &format!("INSERT INTO alert (owner, market, condition, price, message, created_at, start_price, style, rule, timeframe, repeat, markets, script_name, source, inputs, scripts) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING {COLUMNS}"),
+            &format!("INSERT INTO alert (owner, market, condition, price, message, created_at, start_price, style, rule, timeframe, repeat, markets, script_name, source, inputs, scripts, drawing, price2, line) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19) RETURNING {COLUMNS}"),
             &[
                 &owner,
                 &input.market,
                 &input.condition,
-                &input.price,
+                &on.price,
                 &input.message,
                 &now_ms(),
                 &input.at_price,
@@ -478,10 +500,52 @@ pub async fn create(State(state): State<AppState>, headers: HeaderMap, Json(body
                 &input.script.as_ref().map(|s| &s.source),
                 &input.script.as_ref().map(|s| &s.inputs),
                 &scripts,
+                &drawing,
+                &on.price2,
+                &on.line,
             ],
         )
         .await?;
     Ok((StatusCode::CREATED, Json(json!({ "alert": answered(&client, &owner, &row).await? }))))
+}
+
+/// What the drawing an alert is asked for gives it to watch: the reader's own,
+/// among the candles of the alert's market.
+async fn shape_of(client: &tokio_postgres::Client, owner: &str, id: i64, input: &AlertInput, log: bool) -> ApiResult<Shape> {
+    let row = client.query_opt("SELECT market, chart, kind, points, style ->> 'pane' FROM drawing WHERE id = $1 AND owner = $2", &[&id, &owner]).await?;
+    let row = row.ok_or_else(|| ApiError::not_found(format!("drawing {id} not found")))?;
+    if row.get::<_, String>(0) != input.market || row.get::<_, String>(1) == "training" {
+        return Err(ApiError::bad_request("the drawing is not on this market's chart"));
+    }
+    if row.get::<_, Option<String>>(4).is_some_and(|pane| !pane.is_empty()) {
+        return Err(ApiError::bad_request("the drawing is on an indicator, not among the prices"));
+    }
+    let on = alert_shape::of_drawing(row.get(2), &points_of(row.get(3)), log).map_err(ApiError::bad_request)?;
+    if !on.conditions().contains(&input.condition.as_str()) {
+        return Err(ApiError::bad_request(format!("condition must be one of {}", on.conditions().join(", "))));
+    }
+    Ok(on)
+}
+
+/// A drawing's points as its row keeps them.
+fn points_of(v: Value) -> Vec<Point> {
+    serde_json::from_value(v).unwrap_or_default()
+}
+
+/// A drawing was moved: its alerts with it, those stopped too. One moved to where nothing can be watched keeps its last.
+pub async fn follow_drawing(client: &tokio_postgres::Client, owner: &str, id: i64, kind: &str, points: Value) -> Result<(), tokio_postgres::Error> {
+    let on_it = client.query("SELECT id, line FROM alert WHERE drawing = $1 AND owner = $2", &[&id, &owner]).await?;
+    if on_it.is_empty() {
+        return Ok(());
+    }
+    let points = points_of(points);
+    for row in on_it {
+        let log = row.get::<_, Option<Vec<f64>>>(1).is_some_and(|l| l.get(4).is_some_and(|l| *l > 0.0));
+        if let Ok(on) = alert_shape::of_drawing(kind, &points, log) {
+            client.execute("UPDATE alert SET price = $2, price2 = $3, line = $4 WHERE id = $1", &[&row.get::<_, i64>(0), &on.price, &on.price2, &on.line]).await?;
+        }
+    }
+    Ok(())
 }
 
 /// Stop an alert at the price that met it and write its log line, returning
@@ -583,13 +647,17 @@ pub async fn record_error(client: &tokio_postgres::Client, id: i64, error: &str)
 async fn write_log(client: &tokio_postgres::Client, owner: &str, id: i64, fired: &tokio_postgres::Row, market: Option<&str>, value: f64, now: i64, from: Option<f64>, text: Option<&str>) -> Result<tokio_postgres::Row, tokio_postgres::Error> {
     // The log outlives the alert and holds no script: a rule that reads one is kept there by its title, as a script alert is by its script's name.
     let rule: Option<String> = if scripts_of(fired).is_empty() { fired.get(11) } else { title_of(fired) };
+    // A slanted line as it was at the time.
+    let (price2, line): (Option<f64>, Option<Vec<f64>>) = (fired.get(23), fired.get(24));
+    let (low, high) = alert_shape::edges(fired.get(3), price2, line.as_deref(), now);
+    let high = price2.map(|_| high);
     let log = client
         .query_one(
             &format!(
-                "INSERT INTO alert_log (owner, alert_id, market, condition, price, message, time, value, start_price, rule, timeframe, text) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10, $13), $11, $12)
+                "INSERT INTO alert_log (owner, alert_id, market, condition, price, message, time, value, start_price, rule, timeframe, text, price2, slanted) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10, $13), $11, $12, $14, $15)
                  RETURNING {LOG_COLUMNS}"
             ),
-            &[&owner, &id, &market.map_or_else(|| fired.get::<_, String>(1), str::to_string), &fired.get::<_, String>(2), &fired.get::<_, f64>(3), &fired.get::<_, Option<String>>(4), &now, &value, &from, &rule, &fired.get::<_, Option<String>>(12), &text, &fired.get::<_, Option<String>>(16)],
+            &[&owner, &id, &market.map_or_else(|| fired.get::<_, String>(1), str::to_string), &fired.get::<_, String>(2), &low, &fired.get::<_, Option<String>>(4), &now, &value, &from, &rule, &fired.get::<_, Option<String>>(12), &text, &fired.get::<_, Option<String>>(16), &high, &line.is_some()],
         )
         .await?;
     client
@@ -650,12 +718,16 @@ pub async fn update(State(state): State<AppState>, headers: HeaderMap, Path(id):
     if on_close(row.get(2)) {
         return update_rule(&client, &owner, id, &row, b).await;
     }
+    let drawn = row.get::<_, Option<i64>>(22).is_some();
+    if drawn && b.contains_key("price") {
+        return Err(ApiError::bad_request("an alert on a drawing is where its drawing is; move that"));
+    }
     let new_price = match b.get("price") {
         Some(v) => price(Some(v)).map_err(ApiError::bad_request)?,
         None => row.get(3),
     };
     let new_condition = match b.get("condition") {
-        Some(v) => condition(Some(v)).map_err(ApiError::bad_request)?,
+        Some(v) => condition(Some(v), if row.get::<_, Option<f64>>(23).is_some() { &BAND } else { &LEVEL }).map_err(ApiError::bad_request)?,
         None => row.get(2),
     };
     let new_message = match b.get("message") {
@@ -1051,7 +1123,7 @@ mod tests {
     #[test]
     fn an_alert_needs_a_market_a_condition_and_a_price() {
         let ok = parse_body(&json!({ "market": "binance-perp:BTCUSDT", "condition": "crossing", "price": 75547.8, "message": "  " })).unwrap();
-        assert_eq!(ok, AlertInput { market: "binance-perp:BTCUSDT".into(), condition: "crossing".into(), price: 75547.8, message: None, at_price: None, style: json!({}), rule: None, repeat: false, markets: None, script: None, scripts: vec![] });
+        assert_eq!(ok, AlertInput { market: "binance-perp:BTCUSDT".into(), condition: "crossing".into(), price: 75547.8, message: None, at_price: None, style: json!({}), rule: None, repeat: false, markets: None, script: None, scripts: vec![], drawing: None });
         let styled = parse_body(&json!({ "market": "binance-perp:BTCUSDT", "condition": "crossing", "price": 1, "style": { "color": "#F23645", "width": 2 } })).unwrap();
         assert_eq!(styled.style, json!({ "color": "#f23645", "width": 2.0 }), "made in the style last used");
         assert!(parse_body(&json!({ "market": "binance-perp:BTCUSDT", "condition": "crossing", "price": 1, "style": { "dash": "wavy" } })).unwrap_err().contains("dash"));
@@ -1059,6 +1131,9 @@ mod tests {
         assert_eq!(placed.at_price, Some(83_000.0), "the price it was set from");
         assert_eq!(parse_body(&json!({ "market": "binance-perp:BTCUSDT", "condition": "crossing", "price": 1, "atPrice": 0 })).unwrap().at_price, None);
         assert!(parse_body(&json!({ "market": "nowhere", "condition": "crossing", "price": 1 })).unwrap_err().contains("market"));
+        let drawn = parse_body(&json!({ "market": "binance-perp:BTCUSDT", "condition": "entering", "drawing": 7, "log": true })).unwrap();
+        assert_eq!((drawn.drawing, drawn.price), (Some((7, true)), 0.0), "on a drawing: its prices are read off it");
+        assert!(parse_body(&json!({ "market": "binance-perp:BTCUSDT", "condition": "entering", "price": 1 })).unwrap_err().contains("condition"), "a bare price has no inside");
         assert!(parse_body(&json!({ "market": "binance-perp:BTCUSDT", "condition": "above", "price": 1 })).unwrap_err().contains("condition"));
         assert!(parse_body(&json!({ "market": "binance-perp:BTCUSDT", "condition": "less", "price": -1 })).unwrap_err().contains("price"));
         assert!(parse_body(&json!({ "market": "binance-perp:BTCUSDT", "condition": "less", "price": 1, "message": "x".repeat(300) })).unwrap_err().contains("message"));

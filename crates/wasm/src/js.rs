@@ -11,8 +11,15 @@ pub fn obj() -> Object {
     Object::new()
 }
 
+/// Never written out where it is called: there are some hundred and fifty calls.
+#[inline(never)]
 pub fn set(o: &Object, key: &str, value: impl Into<JsValue>) {
-    let _ = Reflect::set(o, &JsValue::from_str(key), &value.into());
+    put(o, key, value.into());
+}
+
+#[inline(never)]
+fn put(o: &Object, key: &str, value: JsValue) {
+    let _ = Reflect::set(o, &JsValue::from_str(key), &value);
 }
 
 pub fn get(o: &JsValue, key: &str) -> Option<JsValue> {

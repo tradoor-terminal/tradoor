@@ -16,6 +16,19 @@ export interface Level {
 
 export type Dash = 'solid' | 'dashed' | 'dotted';
 
+/** What a kind has to be set: a line alone; a border and a background. */
+export const LINE_KINDS = new Set(['trendline', 'ray', 'horizontal', 'vertical', 'cross', 'path', 'brush', 'arc', 'curve', 'dcurve', 'fibtime', 'fibcircles', 'fibfan', 'gannfan', 'elliott5', 'elliott3', 'elliotttri', 'elliottwxy', 'elliottwxyxz', 'cyclic', 'sine', 'fibtimeext', 'fibspiral', 'fibarcs', 'fibwedge']);
+/** What reads the bars: inputs of their own, as the indicators have. */
+export const PROFILE_KINDS = new Set(['vprofile', 'avprofile']);
+export const STUDY_KINDS = new Set(['avwap', 'vprofile', 'avprofile']);
+/** Marks drawn in one colour. */
+export const MARK_KINDS = new Set(['barspattern', 'ghostfeed', 'marker', 'markup', 'markdown', 'pricelabel', 'pricenote', 'pin', 'flag']);
+export const SHAPE_KINDS = new Set(['rotrect', 'disk', 'ellipse', 'triangle', 'regression', 'flat', 'disjoint', 'pitchfork', 'schiff', 'mschiff', 'gannbox', 'xabcd', 'cypher', 'headshoulders', 'abcd', 'tripattern', 'threedrives', 'timecycles', 'insidepitchfork', 'pitchfan', 'gannsquare', 'sector', 'polyline']);
+/** Kinds whose words are theirs to set beside their look, with no tab for a label. */
+export const WORD_KINDS = new Set(['text', 'note', 'table', 'emoji', 'image']);
+/** Kinds with a background, or what they enclose, to fill. */
+export const FILLED = new Set([...SHAPE_KINDS, 'rect', 'channel', 'measure', 'avwap']);
+
 export const KIND_NAMES: Record<string, string> = {
   path: 'Path',
   brush: 'Brush',

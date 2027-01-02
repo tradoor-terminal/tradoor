@@ -96,8 +96,11 @@ row.
    liquidation feed (`render_feed`). A pointer moving or a second gone by
    redraws that layer alone, whatever the candles and studies under it cost;
    the chart (`render_base`) is drawn again only where the pointer comes onto
-   something drawn another way for it (`Pointed`: a drawing, an alert, a TPO
-   profile, a flow mark, the footprint table's edge). A hit sliding in or
+   something drawn another way for it (`Pointed`: a position or another drawing
+   that shows more under it, an alert, a TPO profile, a flow mark, the footprint
+   table's edge). The dots a drawing is held by, shown under a mouse, are on the
+   layer. Words typed in a drawing come one drawing at a time (`set_words`), not
+   with the list of them all. A hit sliding in or
    fading redraws its pane of the layer — in a cascade, hits arrive faster than
    the price moves. `render` draws it all in one frame, for a picture. A chart
    not seen — its tab switched away, or the workspace under the journal or
@@ -240,7 +243,7 @@ The file format is described in [format.md](format.md).
 | `GET POST /api/snapshots` · `DELETE /api/snapshots/{id}` | a signed-in reader's chart pictures shared by link: listed; one kept (PNG or JPEG, a megabyte at most, kept six months, the newest 200 an account); taken down |
 | `GET /share/{id}` · `GET /share/{id}.png` | a shared picture's page, with the tags a link preview reads, and the picture itself, from `data/snapshots`; for anyone with the link |
 | `GET POST DELETE /api/drawings?market=&timeframe=` | list, create, clear — every timeframe of the market; `timeframe` records where it was drawn |
-| `PATCH DELETE /api/drawings/{id}` | move, relabel or restyle one drawing; remove it |
+| `PATCH DELETE /api/drawings/{id}` | move, relabel or restyle one drawing, its alerts moving with it; remove it, and them |
 | `POST /api/pictures` · `GET /api/pictures/{id}` | a signed-in reader's pictures on charts: one kept (WebP, PNG or JPEG, a megabyte at most, 50 MB an account) in `data/pictures`, and read back by its owner alone; one no drawing names for a week is removed |
 | `GET /api/liquidations/{ticker}/live` | every exchange's liquidations of a followed ticker as they happen, as server-sent events |
 | `GET /api/liquidation-exchanges?coin=&from=&to=` | how much of a followed coin's liquidations was on each exchange, longs and shorts in dollars; within the last 24 hours, before which only their sum is kept |
@@ -251,7 +254,7 @@ The file format is described in [format.md](format.md).
 | `GET /api/trades?coin=&of=&step=&from=` | what market orders of some sizes bought and sold in each step (`of=trades-100k-max` in coins, `trades-usd-0-10k` in dollars), on every exchange kept or those named after it (`sizes.rs`) |
 | `GET /api/orders?market=&days=&min=&coins=` | the largest single orders of the last 1, 2, 7 or 34 days and today, for the chart's bubbles: the 200 largest, or up to 1,000 past `min` |
 | `GET /api/depth?coin=&of=&step=&from=` | how BTC's, ETH's or SOL's order book leans within 1, 2.5 or 5 percent of the price as each step closed, over every exchange (`of=depth-1`) or those named after it, and how many were counted: one is only where its book reaches that far (`depth.rs`) |
-| `GET POST DELETE /api/alerts` | this browser's price alerts and their log; create; delete the stopped, active or all |
+| `GET POST DELETE /api/alerts` | this browser's price alerts and their log; create, at a price or on a drawing (`drawing`); delete the stopped, active or all |
 | `GET PATCH /api/telegram` · `POST /api/telegram/link` · `POST /api/telegram/test` · `DELETE /api/telegram/{chat}` | the bot's state and this browser's chats; the reader's zone and how long messages stay; a link code; a test message; unlink |
 | `PATCH DELETE /api/alerts/{id}` | edit, restart or record a trigger (which stops it and logs it); delete |
 | `POST /api/alerts/restart` · `DELETE /api/alerts/log` | restart every stopped alert; clear the log |
@@ -785,6 +788,16 @@ seven days by default (Settings, General: one to thirty), the database's size
 is shown there per market, and any market or all of them can be deleted. A
 chart folds the minutes as it folds the server's, and a bar no recording reached
 is its thin candle alone.
+
+An alert can be on a drawing (`alert_shape`): a level, a line between two points
+read at the time of each trade, straight on the scale it was made on, or the band
+between two edges, which adds Entering, Exiting, Inside and Outside. Its row keeps
+what it watches, so the watchers never look at the drawing.
+
+A drawing changed is sent by `lib/drawing-saves.ts`: one request at a time for
+each, what changes meanwhile put together in the next, and tried again until the
+server is reached. One just drawn can be moved, restyled and written in before it
+has its id.
 
 Price alerts are rows per browser id, like drawings (`/api/alerts`); the
 browser watches the prices, each alert market's daily candle stream, and fires

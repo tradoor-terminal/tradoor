@@ -7,12 +7,14 @@
  * and gets a new id from the server, and every step about it must follow.
  */
 import type { DrawingPoint } from '../engine/protocol';
-import type { Drawing } from './api';
+import type { Alert, Drawing } from './api';
 import type { Style } from './drawing-style';
 import type { Indicators } from './study-style';
 
 export interface DrawingRef {
   id: number;
+  /** The alerts that were on it as it was deleted: brought back, it has them again. */
+  alerts?: Alert[];
 }
 
 export interface DrawingChange {
@@ -30,11 +32,18 @@ export type Step =
   | { kind: 'indicators'; before: Indicators; after: Indicators; cleared?: boolean };
 
 const LIMIT = 100;
+/** Changes of one setting this close together are one step: a slider pulled along, a word typed. */
+const RUN_MS = 1_000;
+
+/** What a change is of, where it is of the look or the words alone. */
+const part = ({ before, after }: { before: DrawingChange; after: DrawingChange }): string | undefined =>
+  after.points ? undefined : after.style && before.style && !('label' in after) ? Object.keys({ ...before.style, ...after.style }).filter((k) => before.style![k] !== after.style![k]).join() : after.style ? undefined : 'label';
 
 export class DrawingHistory {
   private done: Step[] = [];
   private undone: Step[] = [];
   private refs = new Map<number, DrawingRef>();
+  private at = 0;
 
   /** `changed`: told whenever what can be undone or redone may have changed, for the buttons. */
   constructor(private changed: () => void = () => {}) {}
@@ -57,8 +66,12 @@ export class DrawingHistory {
   }
 
   /** A new action: it can be undone, and whatever was undone can no longer be redone. */
-  record(step: Step): void {
-    this.done.push(step);
+  record(step: Step, now = performance.now()): void {
+    const last = this.done.at(-1);
+    const run = step.kind === 'change' && last?.kind === 'change' && last.ref === step.ref && now - this.at < RUN_MS && part(step) !== undefined && part(step) === part(last);
+    if (run) last.after = step.after;
+    else this.done.push(step);
+    this.at = now;
     if (this.done.length > LIMIT) this.done.shift();
     this.undone = [];
     this.changed();

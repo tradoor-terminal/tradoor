@@ -17,12 +17,13 @@ import { DrawFavs, DrawingRail, favsOnChart, hintOf, pickTool } from './RailFram
 import { call, debugClient, heardAt, holdChart, lastPrice, releaseChart, send, type SlotHandlers } from '../engine/client';
 import type { ChartEvent, ChartStatus, DrawingPoint, Legend, LiveStatus, PointerKind, ReplayState, StudyMeta, TpoHover } from '../engine/protocol';
 import type { BacktestState } from '../lib/backtest-state';
-import { api, catalog, errorText, type AlertStyle, type ChartKind, type Drawing, type Product } from '../lib/api';
+import { api, ApiError, catalog, errorText, type AlertCondition, type AlertStyle, type ChartKind, type Drawing, type Product } from '../lib/api';
 import type { DrawingPatch } from '../components/DrawingSettings';
 import { defaultStyle, engineKind, rememberLook, visibleOn, type Style } from '../lib/drawing-style';
-import { invited, midStyle, onMiddle, typable, typed, type Typing } from '../lib/drawing-text';
+import { caretIn, invited, midStyle, typable, typed, type Typing, WATCHED } from '../lib/drawing-text';
 import { orderOf, painted, placed, reorder, type OrderMove } from '../lib/drawing-order';
 import { authHeaders } from '../lib/owner';
+import { arrived, DrawingSaves, trimmed, unreached } from '../lib/drawing-saves';
 import { before, DrawingHistory, type DrawingChange, type DrawingRef, type Step } from '../lib/drawing-history';
 import { demoRate, forceFlatRenderer } from '../lib/demo';
 import { flowFlat, flowQuery, shortUsd } from '../lib/flow';
@@ -67,7 +68,7 @@ import { changeIndicators, dropOwner, indicatorsOf, numberOf, plotStyle, seriali
 import { serializeTpo, tpoValue } from '../lib/tpo-settings';
 import { isRatio, symbolOf, venueLabel } from '../lib/markets';
 import { publishStudies } from '../lib/chart-studies';
-import { alertState, createAlert, deleteAlert, digitsFor, editAlert, styleAlert, titleOf } from '../lib/alerts';
+import { alertState, createAlert, createDrawingAlert, deleteAlert, digitsFor, dropAlerts, editAlert, loadAlerts, styleAlert, titleOf } from '../lib/alerts';
 import { holdLabel, isHeld, keyLabel, wheelWays } from '../lib/keys';
 import { toast } from '../lib/toasts';
 import { ofMinutes, tfLabel, tfMs } from '../lib/timeframes';
@@ -390,12 +391,12 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   const [drawError, setDrawError] = createSignal<string | null>(null);
   /** The drawing whose settings dialog is open. */
   const [editing, setEditing] = createSignal<number | null>(null);
-  /** A shape's words while they are typed on the chart (ShapeText). */
+  /** A drawing's words while they are typed on the chart (ShapeText). */
   const [typing, setTyping] = createSignal<Typing | null>(null);
+  const typingId = createMemo(() => typing()?.id);
+  /** The drawing an alert is being set on, in its bar. */
+  const [alerting, setAlerting] = createSignal<number | null>(null);
   const [snapping, setSnapping] = createSignal(false);
-  let pickedAt = 0;
-  /** The shape that was picked when the pointer was pressed, for a click to type in. */
-  let pressShape: number | null = null;
   /** The chart's menu, the TPO profile it was opened on, if any, and the bar with no footprint it may fill. */
   let menuBox: HTMLDivElement | undefined;
   const [menu, setMenu] = createSignal<{ x: number; y: number; tpo?: TpoHover; fill?: number; axis?: boolean } | null>(null);
@@ -760,7 +761,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   createEffect(() => {
     const draft = alertDraft();
     const list = alertState.alerts
-      .filter((a) => a.active && a.condition !== 'rule' && a.condition !== 'script' && a.market === market())
+      .filter((a) => a.active && a.condition !== 'rule' && a.condition !== 'script' && !a.drawing && a.market === market())
       .map((a) => ({ id: a.id, price: a.price, style: draft?.id === a.id ? draft.style : a.style }));
     send({ t: 'alerts', id: sid, flat: alertLines(list) });
   });
@@ -805,6 +806,8 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
     const f = fillLit() ? null : pickedFill();
     return (f ? blinkedOff(all, f) : all).map((shape, i) => ({ id: shape.id ?? -2_000_000 - i, shape }));
   };
+  /** The same for the chart: the order system tells its lines again at every price, and none told again is not news. */
+  const liveDrawn = createMemo(liveList, [], { equals: (a, b) => !a.length && !b.length });
   const liveById = createMemo(() => new Map(liveList().map((x) => [x.id, x.shape])));
   const liveShape = (id: number) => liveById().get(id);
   /** The price at a height on the chart: the crosshair's when it is there already (the pointer at rest), at
@@ -1444,11 +1447,11 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   createEffect(() => send({ t: 'selected', id: sid, value: selected() }));
   /** The shape picked that has no words yet: it offers to take some. Not in a picture of the chart. */
   const inviting = createMemo(() => {
-    const d = typing() || editing() !== null || snapping() || mobile() || tool() !== '' || chartView().lockDrawings ? null : drawings().find((x) => x.id === selected());
+    const d = typingId() !== undefined || editing() !== null || snapping() || mobile() || tool() !== '' || chartView().lockDrawings ? null : drawings().find((x) => x.id === selected());
     return d && !d.label && typable(d) ? d.id : null;
   });
   createEffect(() => inviting() !== null && void loadShapeText());
-  createEffect(() => typing() && selected() !== typing()!.id && endTyping());
+  createEffect(() => typingId() !== undefined && selected() !== typingId() && endTyping());
   // One thing is picked at a time: an indicator lets a drawing go, and a drawing the indicator.
   createEffect(() => selected() !== null && pickStudy(''));
   createEffect(on(pickedStudy, (value) => (value && setSelected(null), send({ t: 'pickStudy', id: sid, value })), { defer: true }));
@@ -1466,14 +1469,15 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
         ...painted(view.hideDrawings ? [] : drawings())
           .filter((d) => visibleOn(d.style, tf) && !d.style.hidden)
           .map((d) => {
-            const { label, style } = typing()?.id === d.id ? typed(d, typing()!) : inviting() === d.id ? invited(d, tl('Add text')) : d;
+            // Each letter typed goes to the engine alone (`words`): all of them are not sent again for it.
+            const { label, style } = typingId() === d.id ? typed(d, untrack(typing)!) : inviting() === d.id ? invited(d, tl('Add text')) : previewed && untrack(editing) === d.id ? { ...d, label: previewed.label } : d;
             return { id: d.id, kind: d.kind, points: d.points, label, style: view.lockDrawings ? { ...style, locked: true } : style, timeframe: d.timeframe };
           }),
         ...(p ? patternParts(p).map((d, i) => ({ id: -1_000_000 - i, ...d, style: { ...d.style, locked: true } })) : []),
         ...(view.hidePositions ? [] : (traded()?.parts ?? [])).map((d, i) => ({ id: -3_000_000 - i, ...d, style: { ...d.style, locked: true } })),
         // The order system's lines that a drag acts on stay unlocked (`live`), and its fills' marks (`tid`), which a
         // hover reads and a click shows in Trades; the rest the pointer passes through.
-        ...(view.hidePositions ? [] : liveList().map(({ id, shape: d }) => ({ id, ...d, style: { ...d.style, locked: !d.style.live && !d.style.tid } }))),
+        ...(view.hidePositions ? [] : liveDrawn().map(({ id, shape: d }) => ({ id, ...d, style: { ...d.style, locked: !d.style.live && !d.style.tid } }))),
         // Training's closed trades, beside the order system's lines of its account.
         ...(props.training?.overlay() ?? []).map((d, i) => ({ id: -4_000_000 - i, ...d, style: { ...d.style, locked: true } })),
       ],
@@ -1628,22 +1632,26 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   // ---------------------------------------------------------------- drawings
 
   let drawingsRequest = 0;
+  let drawingsRead = false;
+  onCleanup(() => drawingsRequest++);
   async function loadDrawings(): Promise<void> {
     const req = ++drawingsRequest;
+    const before = new Set(given);
     try {
       const res = await api.drawings(market(), timeframe(), chartKind());
       if (req !== drawingsRequest) return;
+      drawingsRead = true;
       batch(() => {
-        // One still on its way to the server stays: read as gone, its answer would delete it.
-        setDrawings((list) => [...res.drawings, ...list.filter((d) => d.id < 0)]);
+        // What has yet to reach the server stands over what it read; one not there yet, or saved since it was asked, stays.
+        const read = new Set(res.drawings.map((d) => d.id));
+        setDrawings((list) => [...res.drawings.flatMap((d) => saves.current(d)), ...list.filter((d) => d.id < 0 || (given.has(d.id) && !before.has(d.id) && !read.has(d.id)))]);
         setOffline(null);
       });
     } catch (e) {
       if (req !== drawingsRequest) return;
-      batch(() => {
-        setDrawings([]);
-        setOffline(errorText(e));
-      });
+      // Read before, they stay as they are; a chart whose drawings were never read takes no new ones, and asks again.
+      if (!drawingsRead) setOffline(errorText(e));
+      if (unreached(e)) setTimeout(() => req === drawingsRequest && void loadDrawings(), 5_000);
     }
   }
 
@@ -1661,6 +1669,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
       if (!prev || prev[0] !== m || prev[2] !== kind) {
         // Steps are about this chart's drawings.
         setDrawings([]);
+        drawingsRead = false;
         history.reset();
         void loadDrawings();
       }
@@ -1695,16 +1704,46 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   };
 
   /* Every change is applied here first and sent afterwards, so a drawing appears
-     under the pointer the moment it is placed rather than a round trip later. A
-     rejected change is rolled back and the server's list is re-read. */
+     under the pointer the moment it is placed rather than a round trip later. One
+     the server cannot be reached for is kept and tried again (DrawingSaves); one
+     it refuses is rolled back: its list is re-read. */
+  const saves = new DrawingSaves<ChartKind>({
+    update: async (drawingId, patch) => (await api.updateDrawing(drawingId, patch)).drawing,
+    remove: (drawingId) => api.deleteDrawing(drawingId),
+    saved(drawing, kind) {
+      setDrawError(null);
+      // As it is shown already, all but always: the chart is not drawn again for it.
+      const look = (d: Drawing) => JSON.stringify([d.points, d.style, d.label]);
+      if (drawings().some((d) => d.id === drawing.id && look(d) !== look(drawing))) setDrawings((list) => list.map((d) => (d.id === drawing.id ? drawing : d)));
+      tellCharts(drawing.market, kind, { saved: drawing });
+      if (alertState.alerts.some((a) => a.drawing === drawing.id)) void loadAlerts();
+    },
+    refused(e, kind) {
+      // One deleted from another device goes, without a word.
+      if (!(e instanceof ApiError && e.status === 404)) setDrawError(errorText(e));
+      void loadDrawings();
+      tellCharts(market(), kind, {});
+    },
+    away: (is) => setDrawError(is ? tl('Not saved yet: the server cannot be reached. Trying again…') : null),
+  });
   let pending = 0;
+  /** Drawings the server has yet to take, as they are now: one undone meanwhile is not here. */
+  const drafts = new Map<number, Drawing>();
+  /** The ids it gave. */
+  const given = new Set<number>();
+  /** A clear on its way: what is drawn after it is sent after it, or it would go with the rest. */
+  let clearing: Promise<unknown> | undefined;
   const onSameChart = (m: string, kind: ChartKind = chartKind()) => m === market() && kind === chartKind();
   // Read again by the undo and redo buttons whenever the history moves.
   const [moved, setMoved] = createSignal(0);
   const history = new DrawingHistory(() => setMoved((n) => n + 1));
 
+  /** The one a tool has just drawn. */
+  let fresh = 0;
+
   /** Save a drawing. `ref`: one undo is bringing back, which keeps its steps. */
   async function saveDrawing(input: { kind: string; points: DrawingPoint[]; label?: string | null; style: Style; timeframe?: string }, ref?: DrawingRef): Promise<void> {
+    input = { ...input, points: trimmed(input.points) };
     const m = market();
     const kind = chartKind();
     const tf = input.timeframe ?? timeframe();
@@ -1712,26 +1751,47 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
     const r = ref ?? history.ref(temporary.id);
     history.rekey(r, temporary.id);
     if (!ref) history.record({ kind: 'create', ref: r, drawing: temporary });
+    drafts.set(temporary.id, temporary);
     setDrawings((list) => [...list, temporary]);
     try {
-      const { drawing } = await api.createDrawing(m, tf, kind, { kind: input.kind, points: input.points, label: input.label ?? undefined, style: input.style });
+      const known = drawings().map((d) => d.id);
+      await clearing?.catch(() => {});
+      let asked = false;
+      const drawing = await saves.reach(async () => {
+        // Asked before and no answer heard: it may be there all the same.
+        const there = asked ? arrived((await api.drawings(m, tf, kind)).drawings, input, new Set([...known, ...given])) : undefined;
+        asked = true;
+        return there ?? (await api.createDrawing(m, tf, kind, { kind: input.kind, points: input.points, label: input.label ?? undefined, style: input.style })).drawing;
+      });
+      given.add(drawing.id);
       setDrawError(null);
-      const kept = onSameChart(m, kind) && drawings().some((d) => d.id === temporary.id);
-      if (!kept) {
-        // Undone, or the chart moved on, before the server answered.
-        void api.deleteDrawing(drawing.id).catch(() => {});
-        return;
-      }
-      history.rekey(r, drawing.id);
+      const now = drafts.get(temporary.id);
+      // Undone before the server answered.
+      if (!now) return saves.remove(drawing.id, kind);
+      drafts.delete(temporary.id);
       // Moved or restyled before the server answered: that change stands, and is sent now under its id.
-      const now = drawings().find((d) => d.id === temporary.id);
-      const changed = now !== undefined && (now.points !== temporary.points || now.style !== temporary.style || now.label !== temporary.label);
-      const saved = changed ? { ...drawing, points: now.points, style: now.style, label: now.label } : drawing;
-      setDrawings((list) => list.map((d) => (d.id === temporary.id ? saved : d)));
-      if (selected() === temporary.id) setSelected(drawing.id);
+      const { points, style, label } = now;
+      const changed = points !== temporary.points || style !== temporary.style || label !== temporary.label;
+      if (changed) saves.change(drawing.id, { points, style, label }, kind);
+      const saved = changed ? { ...drawing, points, style, label } : drawing;
       tellCharts(m, kind, { saved });
-      if (changed) void changeDrawing(drawing.id, { points: now.points, style: now.style, label: now.label }, false);
+      if (!onSameChart(m, kind)) return;
+      history.rekey(r, drawing.id);
+      batch(() => {
+        // Gone to another market and back meanwhile, the chart has read it, or not yet.
+        setDrawings((list) => {
+          const rest = list.filter((d) => d.id !== drawing.id);
+          return rest.some((d) => d.id === temporary.id) ? rest.map((d) => (d.id === temporary.id ? saved : d)) : [...rest, saved];
+        });
+        // Words begun in it go on under its id.
+        setTyping((t) => (t?.id === temporary.id ? { ...t, id: drawing.id } : t));
+        if (selected() === temporary.id) setSelected(drawing.id);
+      });
+      if (wordsAsked === temporary.id && selected() === drawing.id) typeOf(saved);
+      for (const a of r.alerts?.splice(0) ?? []) void createDrawingAlert(m, { id: drawing.id, log: a.line?.[4] === 1 }, a.condition as AlertCondition, a.message, price()?.price, a.repeat).catch(() => {});
     } catch (e) {
+      drafts.delete(temporary.id);
+      if (typingId() === temporary.id) setTyping(null);
       setDrawError(errorText(e));
       history.forget(r);
       if (onSameChart(m, kind)) setDrawings((list) => list.filter((d) => d.id !== temporary.id));
@@ -1742,45 +1802,39 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   const createDrawing = (kind: string, points: DrawingPoint[], label?: string, pane?: string, look = kind, style?: Style) => saveDrawing({ kind, points, label, style: { ...defaultStyle(look), ...(pane && { pane }), ...style } });
 
   /** `previous`: what the change replaces, when the list already shows it (a dialog's preview). */
-  async function changeDrawing(drawingId: number, patch: DrawingChange, record = true, previous?: DrawingChange): Promise<void> {
-    const m = market();
-    const kind = chartKind();
+  function changeDrawing(drawingId: number, patch: DrawingChange, record = true, previous?: DrawingChange): void {
+    if (patch.points) patch = { ...patch, points: trimmed(patch.points) };
     const current = drawings().find((d) => d.id === drawingId);
     // An undo of a step on one deleted since, on another chart.
     if (!current) return;
     if (record) history.record({ kind: 'change', ref: history.ref(drawingId), before: previous ?? before(current, patch), after: patch });
     setDrawings((list) => list.map((d) => (d.id === drawingId ? { ...d, ...patch } : d)));
-    if (drawingId < 0) return; // still being created; its own request carries the points
-    try {
-      const { drawing } = await api.updateDrawing(drawingId, patch);
-      setDrawError(null);
-      if (onSameChart(m, kind)) setDrawings((list) => list.map((d) => (d.id === drawingId ? drawing : d)));
-      tellCharts(m, kind, { saved: drawing });
-    } catch (e) {
-      setDrawError(errorText(e));
-      if (onSameChart(m, kind)) void loadDrawings();
-    }
+    if (drawingId >= 0) return saves.change(drawingId, patch, chartKind());
+    // Still being created: sent once it has an id.
+    const draft = drafts.get(drawingId);
+    if (draft) drafts.set(drawingId, { ...draft, ...patch });
   }
 
-  async function deleteDrawing(drawingId: number, record = true): Promise<void> {
+  /** The alerts a drawing goes with, kept for it to come back with. */
+  const takeAlerts = (drawingId: number) => {
+    const on = alertState.alerts.filter((a) => a.drawing === drawingId);
+    if (!on.length) return;
+    history.ref(drawingId).alerts = on.filter((a) => a.active);
+    dropAlerts(drawingId);
+  };
+
+  function deleteDrawing(drawingId: number, record = true): void {
     const current = drawings().find((d) => d.id === drawingId);
     if (!current) return;
     if (record) history.record({ kind: 'delete', ref: history.ref(drawingId), drawing: current });
     setDrawings((list) => list.filter((d) => d.id !== drawingId));
     if (selected() === drawingId) setSelected(null);
     if (editing() === drawingId) setEditing(null);
-    if (drawingId < 0) return;
+    if (drawingId < 0) return void drafts.delete(drawingId);
+    takeAlerts(drawingId);
     // Off the other charts with it, at once; should the server refuse, they read it back.
-    const [m, kind] = [market(), chartKind()];
-    tellCharts(m, kind, { gone: drawingId });
-    try {
-      await api.deleteDrawing(drawingId);
-      setDrawError(null);
-    } catch (e) {
-      setDrawError(errorText(e));
-      void loadDrawings();
-      tellCharts(m, kind, {});
-    }
+    tellCharts(market(), chartKind(), { gone: drawingId });
+    saves.remove(drawingId, chartKind());
   }
 
   /** Put a removed drawing back as it was, under the ref its steps know it by. */
@@ -1872,6 +1926,30 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
     return d ?? null;
   };
   const startTyping = (d: Drawing) => setTyping({ id: d.id, text: d.label ?? '', at: d.label?.length ?? 0 });
+  /** What the settings dialog last showed on the chart. */
+  let previewed: DrawingPatch | undefined;
+  /** The tab its settings open on: none is its first. */
+  const [editTab, setEditTab] = createSignal<string>();
+  createEffect(() => editing() === null && ((previewed = undefined), setEditTab(undefined)));
+  /** Its words, asked for from its bar: typed on the chart, or in its settings where they stand in a box of their own, and on a phone, whose keyboard would cover them. */
+  const typeOf = (d: Drawing) => {
+    if (!mobile() && !/^(text|note|callout|signpost|comment)$/.test(d.kind)) return startTyping(d);
+    // Its settings need it saved: they open as soon as it is.
+    if (d.id < 0) return void (wordsAsked = d.id);
+    setEditTab('text');
+    setEditing(d.id);
+  };
+  let wordsAsked = 0;
+  const cloneDrawing = (d: Drawing) => void saveDrawing({ kind: d.kind, points: d.points, label: d.label, style: d.style, timeframe: d.timeframe });
+  const hideDrawing = (d: Drawing) => {
+    if (selected() === d.id) setSelected(null);
+    void changeDrawing(d.id, { style: { ...d.style, hidden: true } });
+  };
+  const typeOn = (id: number, text: string, at: number) => {
+    const t = { id, text, at };
+    setTyping(t);
+    send({ t: 'words', id: sid, drawing: id, label: caretIn(t) });
+  };
   function endTyping(keep = true): void {
     const t = typing();
     setTyping(null);
@@ -1904,8 +1982,13 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
   };
 
   /** The settings dialog shows each change on the chart before it is saved. */
-  const previewDrawing = (drawingId: number, patch: DrawingPatch) =>
+  const previewDrawing = (drawingId: number, patch: DrawingPatch) => {
+    const was = previewed;
+    previewed = patch;
+    // A letter more in its words goes to the engine alone, as one typed on the chart does.
+    if (was?.label && patch.label && was.style === patch.style && was.points === patch.points) return send({ t: 'words', id: sid, drawing: drawingId, label: patch.label });
     setDrawings((list) => list.map((d) => (d.id === drawingId ? { ...d, style: patch.style, label: patch.label, points: patch.points } : d)));
+  };
 
   function commitDrawing(d: Drawing, patch: DrawingPatch): Promise<void> {
     setEditing(null);
@@ -1913,7 +1996,8 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
     const label = /^(text|table|emoji)$/.test(d.kind) && patch.label === null ? d.label : patch.label;
     if (patch.style) rememberLook(d.kind, patch.style);
     // `d` is the drawing as the dialog opened on it: what undo goes back to.
-    return changeDrawing(d.id, { style: patch.style, points: patch.points, label }, true, { style: d.style, points: d.points, label: d.label });
+    changeDrawing(d.id, { style: patch.style, points: patch.points, label }, true, { style: d.style, points: d.points, label: d.label });
+    return saves.settled(d.id);
   }
 
   // Cleared drawings, kept a day in this browser by market and chart kind: the
@@ -1951,11 +2035,13 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
       setClearedTick((n) => n + 1);
       toast({ tone: 'info', title: tlf('{0} drawings cleared on {1}', n, symbolOf(market())), body: tl('Every timeframe · tap here to bring them back'), action: () => void undo() }, 8_000);
     }
+    for (const d of list) d.id < 0 ? drafts.delete(d.id) : takeAlerts(d.id);
     setDrawings([]);
     setSelected(null);
     const [m, kind] = [market(), chartKind()];
     try {
-      await api.clearDrawings(m, timeframe(), kind);
+      const tf = timeframe();
+      await (clearing = saves.reach(() => api.clearDrawings(m, tf, kind)));
       setDrawError(null);
       tellCharts(m, kind, {});
     } catch (e) {
@@ -1991,7 +2077,11 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             }),
           );
         // A preset (a ray, an extended line) is saved as its kind with the preset's look.
-        else void createDrawing(e.kind, points, undefined, pane, engineKind(tool()) === e.kind ? tool() : e.kind);
+        else {
+          void createDrawing(e.kind, points, undefined, pane, engineKind(tool()) === e.kind ? tool() : e.kind);
+          // The brush draws on.
+          if (e.kind !== 'brush') fresh = pending;
+        }
         break;
       }
       case 'selection': {
@@ -2001,10 +2091,14 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
         if (s?.live) setSelected(null), fingered() && picked === null && send({ t: 'selected', id: sid, value: null });
         // The engine is told outright: the page's pick may be none already, and the engine would drag the mark.
         else if (s?.tid) setSelected(null), send({ t: 'selected', id: sid, value: null });
-        else {
-          if (e.id !== selected()) pickedAt = performance.now();
-          setSelected(e.id);
-        }
+        // A click that names a price or a bar is that field's: the zone it landed in is not picked.
+        else if (e.id !== null && (pricePick() || replayPicking())) send({ t: 'selected', id: sid, value: selected() });
+        else setSelected(e.id);
+        break;
+      }
+      case 'inside': {
+        const d = drawings().find((x) => x.id === e.id);
+        if (d && typable(d) && e.id === selected() && editing() === null && !pricePick() && !replayPicking() && !chartView().lockDrawings) startTyping(d);
         break;
       }
       case 'drawingChanged':
@@ -2027,6 +2121,8 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
         break;
       }
       case 'editRequested':
+        // The second click of two inside a shape is not for its settings: its words are being typed.
+        if (typingId() === e.id) break;
         endTyping();
         if (e.id >= 0) setEditing(e.id);
         break;
@@ -2036,6 +2132,9 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
         break;
       case 'toolFinished':
         setTool('');
+        // One just drawn is picked: its bar is there, and a click in it is for its words.
+        if (fresh) setSelected(fresh);
+        fresh = 0;
         break;
       case 'paneWeights':
         // A separator dragged: what it shows now is the layout, folded panes and all.
@@ -2591,8 +2690,6 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             }
             replayPress = local(e);
             holdPointer(e.pointerId);
-            const on = e.button === 0 && e.pointerType !== 'touch' && !chartView().lockDrawings && performance.now() - pickedAt > 400 ? selectedDrawing() : null;
-            pressShape = on && typable(on) ? on.id : null;
             fingerLast = e.pointerType === 'touch';
             setFingered(fingerLast);
             setHolding(null);
@@ -2700,15 +2797,6 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             else if (clicked) void clickedStudy(p.x, p.y).then(pickStudy, () => {});
             // On a legend row it is not the chart's: nothing under it is picked, and no crosshair pinned.
             if (e.button !== 2) pointer(rowClicked ? 'leave' : 'up', e);
-            // A shape that was picked already, clicked in its middle: its words are typed there, and it stays picked. Not
-            // with the click that picked it, nor the next of a double one.
-            const [shape, time] = [pressShape, legend()?.time ?? 0];
-            pressShape = null;
-            if (shape && clicked && !rowClicked)
-              void Promise.all([priceAtY(p.y + 14), priceAtY(p.y - 14)]).then(([low, high]) => {
-                const d = drawings().find((x) => x.id === shape);
-                if (d && low !== null && high !== null && onMiddle(d, time, low, high)) setSelected(shape), startTyping(d);
-              });
             // A fill's mark clicked (not dragged): its trades, in the Positions panel's Trades tab.
             // The read-out comes a move behind the pointer: the mark under it now, read where the click is, is the one.
             const press = pressFill;
@@ -2924,10 +3012,37 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
             )}
           </Show>
           <Show when={editing() === null && selectedDrawing()}>
-            {(d) => <DrawingToolbar drawing={d()} onRestyle={(patch) => restyle(d(), patch)} onPreset={(style) => dress(d(), style)} onSettings={() => setEditing(d().id)} canMove={(move) => canMove(d().id, move)} onMove={(move) => moveDrawing(d().id, move)} onDelete={() => void deleteDrawing(d().id)} />}
+            {(d) => (
+              <DrawingToolbar
+                drawing={d()}
+                // A ratio is no market an alert can watch, and a training chart's prices are played back.
+                alerts={props.training || isRatio(market()) ? null : { log: scaleOf(props.panel) === 'log', price: price()?.price }}
+                alerting={alerting() === d().id}
+                onAlerting={(on) => setAlerting(on ? d().id : null)}
+                onRestyle={(patch) => restyle(d(), patch)}
+                onPreset={(style) => dress(d(), style)}
+                onSettings={() => setEditing(d().id)}
+                onType={() => typeOf(d())}
+                canMove={(move) => canMove(d().id, move)}
+                onMove={(move) => moveDrawing(d().id, move)}
+                onClone={() => cloneDrawing(d())}
+                onCopy={() => copyDrawing(d())}
+                onHide={() => hideDrawing(d())}
+                onDelete={() => deleteDrawing(d().id)}
+              />
+            )}
           </Show>
-          <Show when={typing()?.id} keyed>
-            {(of) => <ShapeText text={typing()!.text} onType={(text, at) => typing() && setTyping({ id: of, text, at })} onEnd={endTyping} onDelete={() => (endTyping(false), void deleteDrawing(of))} />}
+          <Show when={typingId() !== undefined}>
+            <ShapeText
+              text={typing()!.text}
+              onType={(text, at) => typing() && typeOn(typing()!.id, text, at)}
+              onEnd={endTyping}
+              onDelete={() => {
+                const of = typingId();
+                endTyping(false);
+                if (of !== undefined) deleteDrawing(of);
+              }}
+            />
           </Show>
           <Show when={tool() === 'zoom'}>
             <ZoomBox left={plotLeft()} right={plotRight()} bottom={box.clientHeight - 26} tops={[...paneTops().values()].sort((a, b) => a - b)} onZoom={zoom} />
@@ -3217,7 +3332,13 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                     <Icon name="settings" size={14} />
                     {tl('Settings')}
                   </button>
-                  <button onClick={act(() => void saveDrawing({ kind: d.kind, points: d.points, label: d.label, style: d.style, timeframe: d.timeframe }))}>
+                  <Show when={WATCHED.test(d.kind) && !d.style.pane && d.id >= 0 && !props.training && !isRatio(market())}>
+                    <button onClick={act(() => (setSelected(d.id), setAlerting(d.id)))}>
+                      <Icon name="alarm" size={14} />
+                      {tl('Add alert')}
+                    </button>
+                  </Show>
+                  <button onClick={act(() => cloneDrawing(d))}>
                     <Icon name="copy" size={14} />
                     {tl('Clone')}
                   </button>
@@ -3237,12 +3358,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
                     <Icon name={d.style.locked ? 'unlock' : 'lock'} size={14} />
                     {d.style.locked ? tl('Unlock') : tl('Lock')}
                   </button>
-                  <button
-                    onClick={act(() => {
-                      if (selected() === d.id) setSelected(null);
-                      set({ hidden: true });
-                    })}
-                  >
+                  <button onClick={act(() => hideDrawing(d))}>
                     <Icon name="eyeOff" size={14} />
                     {tl('Hide')}
                   </button>
@@ -3533,6 +3649,7 @@ function ChartPanelMount(props: ChartPanelProps & { lost: () => void }) {
               {(drawing) => (
                 <DrawingSettings
                   drawing={drawing()}
+                  tab={untrack(editTab)}
                   points={() => drawings().find((x) => x.id === editId)?.points}
                   precision={untrack(() => price()?.precision ?? 2)}
                   tradable={!props.training && !isRatio(market())}

@@ -1471,27 +1471,58 @@ table.venues tr.off td { color: var(--dim); }
 .palette .grid { display: grid; grid-template-columns: repeat(10, 1fr); gap: 3px; }
 .palette .grid button { aspect-ratio: 1; border: 1px solid #0006; }
 .palette .grid button.cur { outline: 2px solid var(--primary); outline-offset: 1px; }
+.palette .own { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+.palette .own button { background: linear-gradient(var(--c, transparent), var(--c, transparent)), repeating-conic-gradient(#555 0 25%, #333 0 50%) 0 0 / 8px 8px; }
+.palette .own .add { display: inline-flex; align-items: center; justify-content: center; border-color: var(--border); background: none; color: var(--muted); font-size: .8125rem; line-height: 1; }
+.palette .own .add:hover { border-color: var(--primary); color: var(--primary); }
+.palette .own .add span { text-box: trim-both cap alphabetic; }
 .palette .custom, .palette .opacity { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--muted); font-size: .6875rem; }
 .palette .custom input { width: 26px; height: 22px; padding: 0; border: 1px solid var(--border); background: none; }
+.palette .custom input[type='checkbox'] { width: 16px; height: 16px; margin: 0 5px; }
+.palette label > span, .dalert label > span, .dpop .sub > span { text-box: trim-both cap alphabetic; }
 .palette .opacity input { flex: 1; }
-.dtoolbar { position: absolute; top: 6px; left: 50%; z-index: 7; display: flex; align-items: center; gap: 4px; width: max-content; max-width: calc(100% - 8px); box-sizing: border-box; transform: translateX(-50%); padding: 3px 4px 3px 8px; border: 1px solid var(--border); background: var(--surface); box-shadow: 0 6px 20px #0009; font-size: .6875rem; }
+/* The picked drawing's bar (DrawingToolbar): `--x` and `--y` of the way across and down the room there is for it. */
+.dtoolbar { position: absolute; top: calc(6px + var(--y) * (100% - 12px)); left: calc(4px + var(--x) * (100% - 8px)); z-index: 7; display: flex; align-items: center; gap: 1px; width: max-content; max-width: calc(100% - 8px); box-sizing: border-box; transform: translate(calc(var(--x) * -100%), calc(var(--y) * -100%)); padding: 2px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); box-shadow: 0 6px 20px #0009; font-size: .6875rem; overflow-x: auto; scrollbar-width: none; }
+/* Over the favourites bar where the two meet on a small chart. A phone has none, and sheets that go over this one. */
+.workspace:not(.mobile) .dtoolbar { z-index: 31; }
 .dtoolbar > * { flex: none; }
-.dtoolbar .name { flex: 0 1 auto; min-width: 0; margin-right: 4px; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
-.dtoolbar > button { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; color: var(--muted); }
-.dtoolbar > button:hover:not(:disabled) { color: var(--primary); background: var(--surface-3); }
-.dtoolbar > button.del:hover { color: var(--bear); }
-.dtoolbar > button.lock.on { color: var(--primary); background: var(--surface-3); }
-.dtoolbar .swatchbtn { width: 22px; height: 22px; }
-.dtoolbar .dinput { height: 24px; }
-.dtoolbar .dstyles { position: relative; display: flex; }
-.dtoolbar .dstyles > button { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; color: var(--muted); }
-.dtoolbar .dstyles > button:hover, .dtoolbar .dstyles > button.on { color: var(--primary); background: var(--surface-3); }
-/* From the strip's right end, which is on screen where a phone's strip is as wide as it is. */
-.dtoolbar .dstyles:has(> .menu:not(.order)) { position: static; }
-.dtoolbar .dstyles > .menu { top: calc(100% + 1px); right: -1px; left: auto; width: 230px; }
-.dtoolbar .dstyles > .menu.order { right: 0; left: auto; width: auto; min-width: 150px; }
-.dtoolbar .menu.order button.sub { padding-left: 10px; }
-@media (pointer: coarse) { .dtoolbar .menu.order button.sub { padding: 9px 12px; } }
+.dtoolbar .grip { width: 10px; height: 26px; margin: 0 2px; cursor: grab; touch-action: none; background: radial-gradient(circle, var(--dim) 1px, transparent 1.5px) 0 0 / 5px 5px; }
+.dtoolbar .grip:active { cursor: grabbing; }
+.dtoolbar button { display: flex; align-items: center; justify-content: center; min-width: 27px; height: 27px; border-radius: 4px; color: var(--muted); }
+.dtoolbar button:hover:not(:disabled), .dtoolbar button.on { color: var(--primary); background: var(--surface-3); }
+.dtoolbar button:disabled { opacity: 0.4; }
+.dtoolbar button.del:hover { color: var(--bear); }
+.dcoloured { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.dcoloured > i { width: 15px; height: 3px; border-radius: 1px; background: var(--c); box-shadow: 0 0 0 1px color-mix(in oklab, var(--muted) 45%, transparent); }
+.dwidth { display: flex; align-items: center; gap: 5px; padding: 0 5px; }
+.dwidth > i, .ddash, .dlines i { display: block; width: 14px; border-top: 1px solid currentColor; }
+.dwidth > span { text-box: trim-both cap alphabetic; font-variant-numeric: tabular-nums; }
+.ddash { width: 15px; border-top-width: 2px; }
+/* What one of its buttons opens: a box the size of the button, over everything, and the menu under it or over it. */
+.dpop { position: fixed; z-index: 60; width: 0; }
+.dpop > .menu { min-width: 0; max-width: calc(100vw - 16px); box-sizing: border-box; border-radius: 6px; }
+.dpop > .tall { max-height: none; }
+.dpop .dlines button, .dpop .dwords > button { justify-content: flex-start; gap: 10px; padding: 7px 10px; }
+.dpop .dlines i { width: 34px; color: var(--text); }
+.dpop .dlines span, .dpop .dwords span, .dpop .draw-menu span { text-box: trim-both cap alphabetic; }
+.dpop .draw-menu button { min-width: 0; padding: 6px 10px; }
+.dpop .draw-menu button.sub { padding-left: 32px; }
+.dpop .dwords .dwords-row { display: flex; align-items: center; gap: 6px; padding: 6px 10px 8px; border-top: 1px solid var(--border); }
+.dpop .dwords .dwords-row button { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; }
+.dpop .dwords .dwords-row .dinput { width: 58px; }
+.dpop .dwords .dfaces .on { border-color: var(--primary); color: var(--primary); }
+.dpop .al-form { margin: 0; padding: 10px; border: 0; background: none; }
+.dpop .al-form button { display: inline-flex; width: auto; justify-content: center; }
+.dpop .al-form .tb { min-height: 22px; padding: 0 9px; }
+.dpop .al-form .tb > span { text-box: trim-both cap alphabetic; }
+.dalert-row { display: flex; align-items: center; gap: 6px; min-height: 22px; color: var(--text); }
+.dalert-row .grow { flex: 1; min-width: 0; text-box: trim-both cap alphabetic; }
+@media (pointer: coarse) {
+  .dtoolbar button { min-width: 28px; height: 32px; }
+  .dtoolbar .grip { height: 32px; }
+  .dpop .menu button { padding-top: 10px; padding-bottom: 10px; }
+  .dpop .dwords .dwords-row button { padding: 0; }
+}
 /* A kind's saved styles (StyleMenu): a row each, and a name to save the look under. */
 .presets { display: flex; flex-direction: column; width: 230px; max-width: 100%; box-sizing: border-box; padding: 2px 0; }
 .presets .cap { display: flex; flex: none; justify-content: space-between; padding: 6px 10px 3px; color: var(--dim); font-size: .625rem; letter-spacing: 0.14em; text-transform: uppercase; }

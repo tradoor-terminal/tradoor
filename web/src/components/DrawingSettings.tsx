@@ -31,11 +31,18 @@ import {
   type Dash,
   type Level,
   type ProfileLine,
+  LINE_KINDS,
+  MARK_KINDS,
+  PROFILE_KINDS,
+  SHAPE_KINDS,
+  STUDY_KINDS,
+  WORD_KINDS,
 } from '../lib/drawing-options';
-import { ACROSS, downOf, FACES, spotOf } from '../lib/drawing-text';
+import { ACROSS, downOf, spotOf } from '../lib/drawing-text';
 import { defaultStyle, factoryStyle, hiddenUnits, rangeOf, UNIT_MAX, type Style } from '../lib/drawing-style';
 import { useDismiss } from '../lib/dismiss';
 import { ColorField, joinColor, splitColor } from './ColorField';
+import { FaceButtons, SizeSelect } from './drawing-fields';
 import { PositionTicket } from './PositionTicket';
 import { tableFit, TableGrid } from './TableGrid';
 import { tl, tlf } from '../lib/i18n';
@@ -49,21 +56,12 @@ export interface DrawingPatch {
 
 type Tab = 'inputs' | 'style' | 'text' | 'coordinates' | 'visibility';
 
-const LINE_KINDS = new Set(['trendline', 'ray', 'horizontal', 'vertical', 'cross', 'path', 'brush', 'arc', 'curve', 'dcurve', 'fibtime', 'fibcircles', 'fibfan', 'gannfan', 'elliott5', 'elliott3', 'elliotttri', 'elliottwxy', 'elliottwxyxz', 'cyclic', 'sine', 'fibtimeext', 'fibspiral', 'fibarcs', 'fibwedge']);
-/** What reads the bars: inputs of their own, as the indicators have. */
-const PROFILE_KINDS = new Set(['vprofile', 'avprofile']);
-const STUDY_KINDS = new Set(['avwap', 'vprofile', 'avprofile']);
-/** Closed shapes: a border and a background, as a zone has. */
-/** Marks drawn in one colour. */
-const MARK_KINDS = new Set(['barspattern', 'ghostfeed', 'marker', 'markup', 'markdown', 'pricelabel', 'pricenote', 'pin', 'flag']);
-const SHAPE_KINDS = new Set(['rotrect', 'disk', 'ellipse', 'triangle', 'regression', 'flat', 'disjoint', 'pitchfork', 'schiff', 'mschiff', 'gannbox', 'xabcd', 'cypher', 'headshoulders', 'abcd', 'tripattern', 'threedrives', 'timecycles', 'insidepitchfork', 'pitchfan', 'gannsquare', 'sector', 'polyline']);
-/** Kinds whose words are theirs to set beside their look, with no tab for a label. */
-const WORD_KINDS = new Set(['text', 'note', 'table', 'emoji', 'image']);
-
 export function DrawingSettings(props: {
   drawing: Drawing;
   /** Where the chart has it now: dragged there while the dialog is open. */
   points(): DrawingPoint[] | undefined;
+  /** The tab to open on, where its kind has it. */
+  tab?: string;
   /** The instrument's price decimals: one tick is 10^-precision. */
   precision: number;
   /** Whether a long or short drawn here is a trade in the journal: not on a training chart, nor on a ratio's. */
@@ -81,7 +79,7 @@ export function DrawingSettings(props: {
   const [label, setLabelState] = createSignal<string | null>(original.label);
   const [points, setPointsState] = createSignal<DrawingPoint[]>(original.points);
   const tabs: Tab[] = isPosition(kind) ? ['inputs', 'style', 'visibility'] : STUDY_KINDS.has(kind) ? ['inputs', 'style', 'coordinates', 'visibility'] : WORD_KINDS.has(kind) ? ['style', 'coordinates', 'visibility'] : ['style', 'text', 'coordinates', 'visibility'];
-  const [tab, setTab] = createSignal<Tab>(tabs[0]!);
+  const [tab, setTab] = createSignal<Tab>(tabs.find((t) => t === props.tab) ?? tabs[0]!);
   const [templateMenu, setTemplateMenu] = createSignal<true | null>(null);
   useDismiss(templateMenu, () => setTemplateMenu(null));
   const [presetMenu, setPresetMenu] = createSignal<true | null>(null);
@@ -584,21 +582,6 @@ function VwapInputs(props: Read) {
   );
 }
 
-/** Bold, italic, underlined: each on or off. */
-function FaceButtons(props: { value: number; onChange(v: number): void }) {
-  return (
-    <span class="dfaces">
-      <For each={FACES}>
-        {([bit, letter, name]) => (
-          <button class={`dbtn f${letter}`} classList={{ on: (props.value & bit) > 0 }} aria-pressed={(props.value & bit) > 0} aria-label={tl(name)} data-tip={name} onClick={() => props.onChange(props.value ^ bit)}>
-            {letter}
-          </button>
-        )}
-      </For>
-    </span>
-  );
-}
-
 function AcrossSelect(props: { value: string; onChange(v: string): void }) {
   return (
     <select class="dinput narrow" value={props.value} onChange={(e) => props.onChange(e.currentTarget.value)}>
@@ -908,14 +891,6 @@ function ExtendChecks(props: { flag(key: string, fallback?: boolean): boolean; s
 }
 
 // ---------------------------------------------------------------- pieces
-
-function SizeSelect(props: { value: number; onChange(v: number): void }) {
-  return (
-    <select class="dinput narrow" value={String(props.value)} onChange={(e) => props.onChange(Number(e.currentTarget.value))}>
-      <For each={[8, 10, 11, 12, 14, 16, 20, 24, 28, 32, 40]}>{(s) => <option value={s}>{s}</option>}</For>
-    </select>
-  );
-}
 
 function ExtendRow(props: { flag(key: string, fallback?: boolean): boolean; set(key: string, v: boolean): void }) {
   const value = () => (props.flag('extendLeft') ? (props.flag('extendRight') ? 'both' : 'left') : props.flag('extendRight') ? 'right' : 'none');

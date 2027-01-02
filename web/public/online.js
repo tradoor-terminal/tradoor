@@ -875,10 +875,13 @@
   };
   // The days counted: a preset (days back from today, 0 for all), or the two dates typed; UTC days, both ends counted.
   let tcDays = 30;
+  let tcAll = false;
   const DAY = 86_400_000;
+  /** Today's start, UTC, off one look at the clock: two looks a millisecond apart could say yesterday. */
+  const today0 = () => Math.floor(Date.now() / DAY) * DAY;
   const ymd = (ms) => new Date(ms).toISOString().slice(0, 10);
   const tcQuery = () => {
-    const today = Date.now() - (Date.now() % DAY);
+    const today = today0();
     if (tcDays > 0) return `?from=${today - (tcDays - 1) * DAY}&to=${today}`;
     if (tcDays === 0) return `?from=0&to=${today}`;
     const from = Date.parse($('tc-from').value);
@@ -912,7 +915,7 @@
     const inRange = tcDays === 1 ? 'today' : `in ${n(span)} ${span === 1 ? 'day' : 'days'}`;
     set('tc-span', `${n(span)} ${span === 1 ? 'day' : 'days'}, UTC`);
     // Today's part said only when the range reaches today.
-    const withToday = (body.to ?? 0) >= Date.now() - (Date.now() % DAY);
+    const withToday = (body.to ?? 0) >= today0();
     const plus = (text) => (withToday ? ` · ${text} today` : '');
     const sum = (list, k) => list.reduce((a, r) => a + (r[k] ?? 0), 0);
     // Real money alone: testnets and demo accounts are not counted.
@@ -939,13 +942,60 @@
     );
     const label = (ms) => new Date(ms).toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', timeZone: 'UTC' });
     const days = body.days ?? [];
-    const top = Math.max(1, ...days.map((d) => d.volume));
-    const bar = (d) => {
-      const i = el('i', live(d) ? '' : 'test');
+    // A column an exchange that filled in these days, in the order of the table above, and a row a day, those without a fill too.
+    const at = (r) => `${r.venue} ${r.network}`;
+    const filled = new Set(days.map(at));
+    const columns = [...rows.filter((r) => filled.has(at(r)) && live(r)), ...rows.filter((r) => filled.has(at(r)) && !live(r))];
+    const byDay = new Map();
+    for (const d of days) byDay.set(d.day, (byDay.get(d.day) ?? new Map()).set(at(d), d));
+    const list = [];
+    for (let day = Math.max(...byDay.keys()), last = Math.min(...byDay.keys()); day >= last; day -= DAY) {
+      const cells = byDay.get(day) ?? new Map();
+      const real = [...cells.values()].filter(live);
+      list.push({ day, cells, fills: sum(real, 'fills'), volume: sum(real, 'volume') });
+    }
+    const top = Math.max(1, ...list.map((d) => d.volume));
+    const most = Math.max(1, ...days.map((d) => d.volume));
+    const named = (r) => `${NAMES[r.venue] ?? r.venue}${live(r) ? '' : ', test money'}`;
+    const head = columns.map((r) => {
+      const th = el('th', live(r) ? 'of' : 'of test');
+      const logo = el('img');
+      logo.alt = logo.title = named(r);
+      logo.src = `/exchanges/${r.venue}.svg`;
+      th.append(logo);
+      return th;
+    });
+    $('tc-days-head').replaceChildren(el('th', '', 'day'), el('th', '', 'fills'), el('th', 'all', 'volume'), ...head);
+    const total = (d) => {
+      const [line, track, i] = [el('span'), el('span', 'track'), el('i')];
       i.style.width = `${Math.round((100 * d.volume) / top)}%`;
-      return [[i], 'tc-bar'];
+      if (d.volume) track.append(i);
+      line.append(track, el('b', d.volume ? '' : 'zero', d.volume ? usd(d.volume) : '–'));
+      return [[line], 'all'];
     };
-    $('tc-days').replaceChildren(...(days.length ? days.map((d) => tr([[label(d.day)], [place(d), 'left'], [n(d.fills)], [usd(d.volume)], bar(d)])) : [tr([['No fills in these days.', 'zero', 5]])]));
+    const row = (d) => {
+      const line = tr([[label(d.day), d.cells.size ? '' : 'zero'], dim(d.fills, d.fills ? n(d.fills) : '–'), total(d), ...columns.map((r) => [[], live(r) ? 'of' : 'of test'])]);
+      columns.forEach((r, i) => {
+        const c = d.cells.get(at(r));
+        if (!c) return;
+        const box = el('span');
+        box.style.setProperty('--part', String(Math.round(8 + (42 * c.volume) / most)));
+        box.append(el('b', '', c.volume.toLocaleString('en-US', { style: 'currency', currency: 'USD', notation: 'compact' })));
+        line.children[i + 3].append(box);
+        line.children[i + 3].title = `${named(r)}, ${label(d.day)}: ${usd(c.volume)}, ${n(c.fills)} ${c.fills === 1 ? 'fill' : 'fills'}`;
+      });
+      return line;
+    };
+    // A month of rows at first; the rest at a press, and then for as long as the page is open.
+    const shown = tcAll ? list : list.slice(0, 31);
+    $('tc-days').replaceChildren(...(list.length ? shown.map(row) : [tr([['No fills in these days.', 'zero', 3]])]));
+    $('tc-days-all').hidden = shown.length === list.length;
+    $('tc-days-all').firstElementChild.textContent = `Show all ${n(list.length)} days`;
+    $('tc-days-all').onclick = () => {
+      tcAll = true;
+      $('tc-days').replaceChildren(...list.map(row));
+      $('tc-days-all').hidden = true;
+    };
   }
 
   // ---- Gate's own count of what came in under tradoor's channel id, for the same days.
@@ -979,7 +1029,7 @@
       $(`gc-${id}`).classList.toggle('none', !value);
       set(`gc-${id}-sub`, sub);
     };
-    const withToday = tcDays !== 1 && (body.to ?? 0) >= Date.now() - (Date.now() % DAY);
+    const withToday = tcDays !== 1 && (body.to ?? 0) >= today0();
     stat('rebate', rebate, usd(rebate), `${withToday ? `${usd(body.rebateToday)} today · ` : ''}${usd(body.rebateEver)} since the start`);
     stat('volume', volume, usd(volume), withToday ? `${usd(body.volumeToday)} today` : '');
     stat('fees', fees, usd(fees), fees > 0 ? `${share(rebate, fees)} of them paid back` : '');

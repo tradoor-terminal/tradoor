@@ -120,6 +120,8 @@ export type ChartEvent =
   /** A canvas over the chart's own is asked for, for what stands on a layer of its own (stickers.ts): `layer` hands it over. */
   | { type: 'layer' }
   | { type: 'editRequested'; id: number }
+  /** A click within a shape that was picked already, clear of its edge. */
+  | { type: 'inside'; id: number }
   | { type: 'toolFinished' }
   | { type: 'needHistory'; before: number }
   /** A chart far back in its history asked for its newest bars. */
@@ -386,6 +388,8 @@ export type ToWorker =
   | { t: 'tool'; id: string; value: string; style: Record<string, string | number | boolean> }
   | { t: 'magnet'; id: string; value: MagnetMode }
   | { t: 'drawings'; id: string; list: DrawingShape[] }
+  /** One drawing's words as they are typed, its caret in them. */
+  | { t: 'words'; id: string; drawing: number; label: string }
   /** `auth`: what the reader's own pictures are asked for with. */
   | { t: 'layer'; id: string; canvas: OffscreenCanvas; auth: Record<string, string> }
   /** A box drawn on a pane's plot, its top left corner and the one across, to zoom in on; none for back from the last one. */
