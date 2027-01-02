@@ -67,7 +67,7 @@ export function PromoCard(props: { promo: Promo }) {
         {props.promo.cta || props.promo.sponsor}
         <Icon name="external" size={11} />
       </a>
-      {/* Nothing pops up over trading (App's `trading`): said, with the way there. */}
+      {/* Nothing pops up once an exchange is connected (`liveAccount`): said, with the way there. */}
       <button class="stop" onClick={() => (closePromo(), void import('../trade/AccountSwitcher').then((m) => m.manageAccounts(true)))}>
         {tl('Connect an exchange to hide this')}
       </button>

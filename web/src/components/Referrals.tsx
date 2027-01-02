@@ -286,7 +286,7 @@ export function ReferralCard() {
       <p class="or">{tl('Or open an account through our partners: no extra cost, with new-user rewards.')}</p>
       <Partners card />
       <footer>
-        {/* Nothing pops up over trading (App's `trading`): said, with the way there. */}
+        {/* Nothing pops up once an exchange is connected (`liveAccount`): said, with the way there. */}
         <button class="stop" onClick={() => (dismissReferralCard(), void import('../trade/AccountSwitcher').then((m) => m.manageAccounts(true)))}>
           {tl('Connect an exchange to hide this')}
         </button>

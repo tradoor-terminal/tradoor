@@ -12,7 +12,7 @@
 import { createSignal } from 'solid-js';
 // It tells the worker, too, when the page is back in view: its lines are tested then (venues/reach.ts).
 import '../engine/reach';
-import { mobile } from '../app/ui';
+import { mobile, setLiveAccount } from '../app/ui';
 import { parseMarket } from '../lib/markets';
 import { authHeaders, session } from '../lib/owner';
 import { readJson, writePref } from '../lib/prefs';
@@ -152,7 +152,9 @@ export function start(): Worker {
         // Counted without Training's: it alone starts nothing on the next visit, and opens no trading menus.
         writePref(COUNT_KEY, String(m.accounts.filter((a) => a.venue !== 'paper').length));
         // Real money alone (no testnet, demo or Training): the announcement popup leaves these readers be.
-        writePref(LIVE_KEY, String(m.accounts.filter((a) => a.venue !== 'paper' && a.network === 'mainnet').length));
+        const real = m.accounts.filter((a) => a.venue !== 'paper' && a.network === 'mainnet').length;
+        writePref(LIVE_KEY, String(real));
+        setLiveAccount(real > 0);
         setTradeOn(m.accounts.some((a) => a.venue !== 'paper'));
         sendFollow();
         return;

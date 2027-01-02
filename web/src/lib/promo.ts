@@ -3,7 +3,7 @@
 
 /**
  * The sponsors' cards (bins/server promos), set on the status page: one shown
- * at a time in the bottom-right corner, each in turn. First a few minutes into
+ * at a time in the bottom-right corner, each in turn. First ten minutes into
  * a visit, then two hours after the last was closed or used; never while the
  * support card is up (whichever came first stays, the other waits), never in a
  * hidden tab, never where the owner switched the support card off
@@ -17,7 +17,7 @@ export type { Promo };
 
 const KEY = 'promo';
 const LAST = 'promoLast';
-const FIRST_MS = 3 * 60_000;
+const FIRST_MS = 10 * 60_000;
 const AGAIN_MS = 2 * 3_600_000;
 
 const [promo, setPromo] = createSignal<Promo | null>(null);

@@ -2,8 +2,8 @@
 // Tradoor Terminal © 2026 rsalianto, https://github.com/tradoor-terminal/tradoor (terms: LICENSING.md)
 
 /**
- * The support card: GitHub Sponsors, then the partner exchanges. Offered a
- * minute into a visit, and again twelve hours after it was last closed or
+ * The support card: GitHub Sponsors, then the partner exchanges. Offered five
+ * minutes into a visit, and again four hours after it was last closed or
  * used. The links themselves, and the dialog that keeps them at hand, load
  * only when shown (components/Referrals).
  *
@@ -14,8 +14,8 @@ import { createSignal } from 'solid-js';
 import { readPref, writePref } from './prefs';
 
 const KEY = 'referral';
-const DELAY_MS = 60_000;
-const AGAIN_MS = 12 * 3_600_000;
+const DELAY_MS = 5 * 60_000;
+const AGAIN_MS = 4 * 3_600_000;
 
 export const [referralCard, setReferralCard] = createSignal(false);
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -38,7 +38,7 @@ export function startReferral(): void {
   offer(import.meta.env.DEV && url.searchParams.has('referral') ? 500 : DELAY_MS);
 }
 
-/** Closed, or a link in it used: offered again twelve hours on. */
+/** Closed, or a link in it used: offered again four hours on. */
 export function dismissReferralCard(): void {
   setReferralCard(false);
   if (readPref(KEY) === 'off') return;

@@ -158,6 +158,8 @@ export const panelSteps = new Map<string, (step: number) => boolean>();
 export const [mobile, setMobile] = createSignal(false);
 /** Whether that menu is open. */
 export const [mobileMenu, setMobileMenu] = createSignal(false);
+/** Whether a real account (no testnet, demo or Training) is connected in this browser: kept by trade/client, read before it loads. */
+export const [liveAccount, setLiveAccount] = createSignal(Number(readPref('tradeLiveAccounts')) > 0);
 /** Whether the trading journal covers the workspace. */
 export const [journalOpen, setJournalOpen] = createSignal(false);
 /** The training view over the workspace, and the id its chart goes by. */

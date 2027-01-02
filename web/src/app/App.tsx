@@ -29,7 +29,6 @@ import { toast } from '../lib/toasts';
 import { session, takeNotice } from '../lib/owner';
 import { insertMarket, isSection, visible } from '../lib/watchlist';
 import { referralCard, startReferral } from '../lib/referral';
-import { readPref } from '../lib/prefs';
 import { promo, promoVisible, startPromos } from '../lib/promo';
 import { editing, loadFormulas, setEditing } from '../lib/formulas';
 import { noteAccount } from '../lib/username';
@@ -63,7 +62,7 @@ import {
   toggleMaximized,
   update,
 } from '../workspace/store';
-import { chartControllers, closeOverlay, covered, cycleMagnet, idle, isTypingTarget, journalOpen, linked, mobile, mobileMenu, overlay, panelSteps, ready, setJournalOpen, setOverlay, setTrainingOpen, TRAINING_CHART, trainingOpen } from './ui';
+import { chartControllers, closeOverlay, covered, cycleMagnet, idle, isTypingTarget, journalOpen, linked, liveAccount, mobile, mobileMenu, overlay, panelSteps, ready, setJournalOpen, setOverlay, setTrainingOpen, TRAINING_CHART, trainingOpen } from './ui';
 import { tl, tlf, tlx } from '../lib/i18n';
 
 // Dialogs opened now and then load when first opened: nobody needs them to see a chart.
@@ -611,8 +610,6 @@ const IS_CRAWLER = /bot\b|crawler|spider|slurp|facebookexternalhit|bingpreview|e
 
 export function App() {
   const [engineError, setEngineError] = createSignal<string | null>(null);
-  /** Nothing pops up over trading: on a desktop with a Trade panel, a tab behind another included, and on every one once a real account is connected in this browser (trade/client keeps the count). */
-  const trading = () => Object.values(doc.panels).some((p) => p.type === 'trade') || Number(readPref('tradeLiveAccounts')) > 0;
   /** The top bar's two layout menus: the saved and recommended layouts, and the charts on screen. */
   const [topMenu, setTopMenu] = createSignal<'layouts' | 'grid' | null>(null);
   useDismiss(topMenu, () => setTopMenu(null));
@@ -756,12 +753,12 @@ export function App() {
       <Show when={editing()} keyed>
         {(e) => <FormulaEditor id={e.id} seed={e.seed} panelId={e.panelId} />}
       </Show>
-      {/* Offered once, and never over a dialog, the phone's menu or the journal. */}
-      <Show when={referralCard() && !promoVisible() && !overlay() && !mobileMenu() && !journalOpen() && !trainingOpen() && !trading()}>
+      {/* Never over a dialog, the phone's menu or the journal, nor once a real account is connected; a Trade panel with none does not stop it. */}
+      <Show when={referralCard() && !promoVisible() && !overlay() && !mobileMenu() && !journalOpen() && !trainingOpen() && !liveAccount()}>
         <ReferralCard />
       </Show>
       {/* A sponsor's card: one at a time with the support card, whichever came first staying. */}
-      <Show when={(!referralCard() || promoVisible()) && !overlay() && !mobileMenu() && !journalOpen() && !trainingOpen() && !trading() && promo()} keyed>
+      <Show when={(!referralCard() || promoVisible()) && !overlay() && !mobileMenu() && !journalOpen() && !trainingOpen() && !liveAccount() && promo()} keyed>
         {(p) => <PromoCard promo={p} />}
       </Show>
       <Toasts />
